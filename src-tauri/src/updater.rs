@@ -1,0 +1,371 @@
+//! 便携版在线更新：读取 GitHub Releases Atom 源（不走 API，避免 60 次/小时的限流），
+//! 下载便携 zip，解压后通过临时 PowerShell 脚本等待当前进程退出并替换 exe / WebView2Loader.dll，再重启应用。
+use serde::Serialize;
+use std::fs::{self, File};
+use std::io::copy;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+const REPO: &str = "Dylan8c/Minmap";
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub available: bool,
+    pub current_version: String,
+    pub version: String,
+    pub name: String,
+    pub notes: String,
+    pub download_url: Option<String>,
+    pub asset_name: Option<String>,
+    pub size: u64,
+    pub published_at: String,
+}
+
+fn parse_version(raw: &str) -> Vec<u64> {
+    raw.trim()
+        .trim_start_matches(['v', 'V'])
+        .split('.')
+        .map(|part| {
+            let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+            digits.parse::<u64>().unwrap_or(0)
+        })
+        .collect()
+}
+
+fn is_newer(latest: &str, current: &str) -> bool {
+    let a = parse_version(latest);
+    let b = parse_version(current);
+    let len = a.len().max(b.len());
+    for i in 0..len {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+fn extract_between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
+    let i = text.find(start)? + start.len();
+    let rest = &text[i..];
+    let j = rest.find(end)?;
+    Some(&rest[..j])
+}
+
+fn decode_xml_entities(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+}
+
+/// 把 Release 说明的 HTML 粗略转为纯文本（保留段落换行，去掉标签）
+fn html_to_text(html: &str) -> String {
+    let decoded = decode_xml_entities(html);
+    let normalized = decoded
+        .replace("</p>", "\n")
+        .replace("</li>", "\n")
+        .replace("<br/>", "\n")
+        .replace("<br />", "\n")
+        .replace("<br>", "\n");
+    let mut out = String::new();
+    let mut in_tag = false;
+    for ch in normalized.chars() {
+        if ch == '<' {
+            in_tag = true;
+        } else if ch == '>' {
+            in_tag = false;
+        } else if !in_tag {
+            out.push(ch);
+        }
+    }
+    let lines: Vec<&str> = out.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    lines.join("\n")
+}
+
+/// 从 GitHub Releases Atom feed 解析最新版本（纯函数，便于单元测试）
+pub fn update_info_from_atom(current: &str, xml: &str) -> Result<UpdateInfo, String> {
+    let entry_start = xml
+        .find("<entry>")
+        .ok_or_else(|| "Release 订阅源中没有发布记录".to_string())?;
+    let entry_rel_end = xml[entry_start..]
+        .find("</entry>")
+        .ok_or_else(|| "Release 订阅源格式异常".to_string())?;
+    let entry = &xml[entry_start..entry_start + entry_rel_end];
+
+    // <link rel="alternate" type="text/html" href="https://github.com/.../releases/tag/v0.2.0"/>
+    let href = entry
+        .find("href=\"")
+        .and_then(|i| extract_between(&entry[i..], "href=\"", "\""))
+        .ok_or_else(|| "Release 订阅源缺少版本链接".to_string())?;
+    let tag = href
+        .rsplit("/tag/")
+        .next()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s != href)
+        .ok_or_else(|| "无法解析发布标签".to_string())?;
+    let version = tag.trim_start_matches(['v', 'V']).to_string();
+    if version.is_empty() {
+        return Err("无法解析发布版本号".to_string());
+    }
+
+    let title = extract_between(entry, "<title>", "</title>")
+        .map(decode_xml_entities)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("Minmap v{version}"));
+    let updated = extract_between(entry, "<updated>", "</updated>")
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let notes = extract_between(entry, "<content", "</content>")
+        .and_then(|rest| rest.find('>').map(|i| &rest[i + 1..]))
+        .map(html_to_text)
+        .unwrap_or_default();
+
+    // 便携包命名由打包脚本固定生成：Minmap-<version>-win-x64-portable.zip
+    let asset_name = format!("Minmap-{version}-win-x64-portable.zip");
+    let download_url = format!(
+        "https://github.com/{REPO}/releases/download/{tag}/{asset_name}"
+    );
+    let available = is_newer(&version, current);
+    Ok(UpdateInfo {
+        available,
+        current_version: current.to_string(),
+        version,
+        name: title,
+        notes,
+        download_url: Some(download_url),
+        asset_name: Some(asset_name),
+        size: 0,
+        published_at: updated,
+    })
+}
+
+fn run_curl(args: &[&str]) -> Result<String, String> {
+    let mut cmd = Command::new("curl");
+    cmd.args(args);
+    cmd.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().map_err(|e| format!("调用系统 curl 失败：{e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(format!("网络请求失败：{err}"));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+pub fn check_update_impl() -> Result<UpdateInfo, String> {
+    // Atom feed 不受 GitHub API 60 次/小时限流影响
+    let url = format!("https://github.com/{REPO}/releases.atom");
+    let text = run_curl(&[
+        "-fsSL",
+        "--max-time",
+        "15",
+        "-H",
+        "User-Agent: Minmap-Updater",
+        &url,
+    ])?;
+    update_info_from_atom(env!("CARGO_PKG_VERSION"), &text)
+}
+
+fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+/// 提取便携 zip 中的 Minmap.exe 与可选的 WebView2Loader.dll
+fn extract_portable_zip(zip_path: &Path, out_dir: &Path) -> Result<(PathBuf, Option<PathBuf>), String> {
+    fs::create_dir_all(out_dir).map_err(|e| format!("创建临时目录失败：{e}"))?;
+    let file = File::open(zip_path).map_err(|e| format!("打开更新包失败：{e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("更新包不是有效的 zip：{e}"))?;
+    let mut exe_out: Option<PathBuf> = None;
+    let mut dll_out: Option<PathBuf> = None;
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("读取更新包条目失败：{e}"))?;
+        let entry_name = entry.name().to_string();
+        let base = entry_name.rsplit('/').next().unwrap_or("").to_lowercase();
+        let target = if base == "minmap.exe" {
+            Some(out_dir.join("Minmap.exe"))
+        } else if base == "webview2loader.dll" {
+            Some(out_dir.join("WebView2Loader.dll"))
+        } else {
+            None
+        };
+        if let Some(target) = target {
+            let mut out = File::create(&target).map_err(|e| format!("释放更新文件失败：{e}"))?;
+            copy(&mut entry, &mut out).map_err(|e| format!("写入更新文件失败：{e}"))?;
+            if base == "minmap.exe" {
+                exe_out = Some(target);
+            } else {
+                dll_out = Some(target);
+            }
+        }
+    }
+    let exe = exe_out.ok_or_else(|| "更新包中未找到 Minmap.exe".to_string())?;
+    Ok((exe, dll_out))
+}
+
+fn ps_quote(path: &Path) -> String {
+    path.to_string_lossy().replace('\'', "''")
+}
+
+#[cfg(windows)]
+fn write_update_script(
+    script_path: &Path,
+    pid: u32,
+    src_exe: &Path,
+    src_dll: Option<&Path>,
+    dst_exe: &Path,
+    dst_dir: &Path,
+    zip_path: &Path,
+) -> Result<(), String> {
+    let dst_dll = dst_dir.join("WebView2Loader.dll");
+    let src_dll_str = src_dll.map(ps_quote).unwrap_or_default();
+    let script = include_str!("update_helper.ps1")
+        .replace("__PID__", &pid.to_string())
+        .replace("__SRC_EXE__", &ps_quote(src_exe))
+        .replace("__SRC_DLL__", &src_dll_str)
+        .replace("__DST_EXE__", &ps_quote(dst_exe))
+        .replace("__DST_DLL__", &ps_quote(&dst_dll))
+        .replace("__DST_DIR__", &ps_quote(dst_dir))
+        .replace("__ZIP__", &ps_quote(zip_path))
+        .replace("__SCRIPT__", &ps_quote(script_path));
+    // PowerShell 5 需要 BOM 才能正确识别 UTF-8 路径（支持中文用户名目录）
+    let mut bytes = vec![0xEFu8, 0xBB, 0xBF];
+    bytes.extend_from_slice(script.as_bytes());
+    fs::write(script_path, bytes).map_err(|e| format!("写入更新脚本失败：{e}"))
+}
+
+pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
+    // 只允许从本仓库的 Release 下载，避免被任意链接利用
+    let prefix = format!("https://github.com/{REPO}/releases/download/");
+    if !url.starts_with(&prefix) {
+        return Err("更新地址无效：仅允许从 Minmap 官方 GitHub Release 下载".to_string());
+    }
+    let current_exe = std::env::current_exe().map_err(|e| format!("获取程序路径失败：{e}"))?;
+    let dst_dir = current_exe
+        .parent()
+        .ok_or_else(|| "获取程序所在目录失败".to_string())?
+        .to_path_buf();
+    let dst_name = current_exe
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Minmap.exe".to_string());
+    let dst_exe = dst_dir.join(&dst_name);
+
+    let work_dir = std::env::temp_dir().join(format!("minmap-update-{}-{}", version, now_ms()));
+    fs::create_dir_all(&work_dir).map_err(|e| format!("创建更新临时目录失败：{e}"))?;
+    let zip_path = work_dir.join("update.zip");
+    let zip_str = zip_path.to_string_lossy().to_string();
+    run_curl(&[
+        "-fsSL",
+        "--max-time",
+        "180",
+        "--retry",
+        "2",
+        "-o",
+        &zip_str,
+        url,
+    ])?;
+    let meta = fs::metadata(&zip_path).map_err(|e| format!("下载更新包失败：{e}"))?;
+    if meta.len() < 100_000 {
+        return Err("下载的更新包异常（文件过小）".to_string());
+    }
+    let (src_exe, src_dll) = extract_portable_zip(&zip_path, &work_dir.join("new"))?;
+
+    #[cfg(windows)]
+    {
+        let script_path = work_dir.join("apply-update.ps1");
+        write_update_script(
+            &script_path,
+            std::process::id(),
+            &src_exe,
+            src_dll.as_deref(),
+            &dst_exe,
+            &dst_dir,
+            &zip_path,
+        )?;
+        let mut cmd = Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+            &script_path.to_string_lossy(),
+        ]);
+        cmd.stdin(Stdio::null());
+        cmd.stdout(Stdio::null());
+        cmd.stderr(Stdio::null());
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.spawn().map_err(|e| format!("启动更新脚本失败：{e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (src_exe, src_dll, dst_exe, dst_dir);
+        Err("当前仅支持 Windows 在线更新".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_compare() {
+        assert!(is_newer("0.2.0", "0.1.0"));
+        assert!(is_newer("v0.10.0", "0.9.9"));
+        assert!(!is_newer("0.1.0", "0.1.0"));
+        assert!(!is_newer("0.1.0-beta", "0.1.0"));
+        assert!(is_newer("1.0.0", "0.9.9"));
+    }
+
+    #[test]
+    fn parse_atom_feed() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>tag:github.com,2008:Repository/123/v0.2.0</id>
+    <updated>2026-12-24T00:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/Dylan8c/Minmap/releases/tag/v0.2.0"/>
+    <title>Minmap v0.2.0</title>
+    <content type="html">&lt;h2&gt;更新说明&lt;/h2&gt;&lt;p&gt;新增在线更新&lt;/p&gt;&lt;ul&gt;&lt;li&gt;支持备注预览&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+</feed>"#;
+        let info = update_info_from_atom("0.1.0", xml).unwrap();
+        assert!(info.available);
+        assert_eq!(info.version, "0.2.0");
+        assert_eq!(info.name, "Minmap v0.2.0");
+        assert_eq!(info.asset_name.as_deref(), Some("Minmap-0.2.0-win-x64-portable.zip"));
+        assert_eq!(
+            info.download_url.as_deref(),
+            Some("https://github.com/Dylan8c/Minmap/releases/download/v0.2.0/Minmap-0.2.0-win-x64-portable.zip")
+        );
+        assert!(info.notes.contains("更新说明"));
+        assert!(info.notes.contains("支持备注预览"));
+        assert!(!info.notes.contains('<'));
+
+        let same = update_info_from_atom("0.2.0", xml).unwrap();
+        assert!(!same.available);
+    }
+}

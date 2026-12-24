@@ -570,6 +570,14 @@ async function main() {
     await sleep(500)
     await shot('8-dark-sample')
 
+    // 9.5) 在线更新检查（GitHub Releases Atom 源）
+    results.checkUpdate = await js(`(async () => {
+      const hasBtn = !!document.querySelector('.update-check-btn');
+      const info = await window.api.checkUpdate();
+      const ok = hasBtn && !info.error && info.currentVersion === '0.1.0' && info.version === '0.1.0' && !info.available;
+      return (ok ? 'ok:' : 'bad:') + JSON.stringify({ hasBtn, error: info.error || '', current: info.currentVersion, latest: info.version, available: info.available });
+    })()`)
+
     // 10) 草稿持久化验证（Rust 侧 store.json）
     await sleep(500)
     results.draftPersisted = await js(`(async () => { const d = await window.api.draftGet(); return !!(d && d.doc && d.doc.sheets.length >= 2) })()`)

@@ -1,4 +1,5 @@
 mod store;
+mod updater;
 mod xmind;
 
 use std::path::{Path, PathBuf};
@@ -212,6 +213,28 @@ fn draft_save(state: State<'_, AppStore>, draft: Value) -> Result<(), String> {
     Ok(())
 }
 
+/// 检查 GitHub Latest Release 是否有新版本
+#[tauri::command]
+async fn check_update() -> Result<updater::UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(updater::check_update_impl)
+        .await
+        .map_err(|e| format!("检查更新失败：{e}"))?
+}
+
+/// 下载并安装便携版更新（调用后会启动替换脚本，前端随后应调用 quit_app 退出）
+#[tauri::command]
+async fn install_update(url: String, version: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || updater::install_update_impl(&url, &version))
+        .await
+        .map_err(|e| format!("安装更新失败：{e}"))?
+}
+
+/// 立即退出应用（用于在线更新替换文件）
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 /// 使用系统默认浏览器打开超链接（仅允许 http(s) / mailto）
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
@@ -279,7 +302,10 @@ pub fn run() {
             recent_remove,
             draft_get,
             draft_save,
-            open_url
+            open_url,
+            check_update,
+            install_update,
+            quit_app
         ])
         .run(tauri::generate_context!())
         .expect("启动 Minmap 失败");

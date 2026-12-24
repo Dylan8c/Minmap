@@ -121,6 +121,19 @@ export interface RecentItem {
   openedAt: number
 }
 
+export interface UpdateInfo {
+  available: boolean
+  currentVersion: string
+  version: string
+  name: string
+  notes: string
+  downloadUrl?: string | null
+  assetName?: string | null
+  size: number
+  publishedAt: string
+  error?: string
+}
+
 /** 单个已打开文档的标签页状态 */
 export interface DocTab {
   id: string
@@ -163,6 +176,9 @@ declare global {
       draftGet(): Promise<Draft | null>
       draftSave(draft: Draft): Promise<boolean>
       openUrl(url: string): Promise<boolean>
+      checkUpdate(): Promise<UpdateInfo>
+      installUpdate(url: string, version: string): Promise<void>
+      quitApp(): Promise<void>
     }
   }
 }

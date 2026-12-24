@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Draft, MapDoc, RecentItem, SaveResult, XmindOpenResult } from '../types'
+import type { Draft, MapDoc, RecentItem, SaveResult, UpdateInfo, XmindOpenResult } from '../types'
 
 interface OpenedFile {
   path: string
@@ -102,5 +102,32 @@ export const api: Window['api'] = {
       window.alert(String(err))
       return false
     }
+  },
+
+  async checkUpdate(): Promise<UpdateInfo> {
+    try {
+      return await invoke<UpdateInfo>('check_update')
+    } catch (err) {
+      return {
+        available: false,
+        currentVersion: '',
+        version: '',
+        name: '',
+        notes: '',
+        downloadUrl: null,
+        assetName: null,
+        size: 0,
+        publishedAt: '',
+        error: String(err),
+      }
+    }
+  },
+
+  async installUpdate(url: string, version: string): Promise<void> {
+    await invoke('install_update', { url, version })
+  },
+
+  async quitApp(): Promise<void> {
+    await invoke('quit_app')
   },
 }

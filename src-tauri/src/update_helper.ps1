@@ -1,0 +1,46 @@
+$ErrorActionPreference = 'Stop'
+$pidToWait = __PID__
+$srcExe = '__SRC_EXE__'
+$srcDll = '__SRC_DLL__'
+$dstExe = '__DST_EXE__'
+$dstDll = '__DST_DLL__'
+$dstDir = '__DST_DIR__'
+$zip = '__ZIP__'
+$script = '__SCRIPT__'
+$bak = Join-Path $env:TEMP 'minmap-old-exe.bak'
+
+try {
+  $p = Get-Process -Id $pidToWait -ErrorAction SilentlyContinue
+  if ($p) {
+    $p.WaitForExit(20000) | Out-Null
+  }
+  Start-Sleep -Milliseconds 500
+  if (Test-Path -LiteralPath $dstExe) {
+    Copy-Item -LiteralPath $dstExe -Destination $bak -Force
+  }
+  Copy-Item -LiteralPath $srcExe -Destination $dstExe -Force
+  if ($srcDll -and (Test-Path -LiteralPath $srcDll)) {
+    Copy-Item -LiteralPath $srcDll -Destination $dstDll -Force
+  }
+  Start-Process -FilePath $dstExe -WorkingDirectory $dstDir
+} catch {
+  try {
+    if (Test-Path -LiteralPath $bak) {
+      Copy-Item -LiteralPath $bak -Destination $dstExe -Force
+    }
+  } catch {}
+  try {
+    Start-Process -FilePath $dstExe -WorkingDirectory $dstDir
+  } catch {}
+}
+
+Start-Sleep -Seconds 2
+try {
+  if (Test-Path -LiteralPath $srcExe) {
+    Remove-Item -LiteralPath (Split-Path -Parent $srcExe) -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Split-Path -Parent $zip) -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue
+} catch {}

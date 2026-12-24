@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useStore } from './store'
 import { THEMES, THEME_ORDER } from './lib/themes'
-import type { LayoutMode, ThemeName } from './types'
+import type { LayoutMode, ThemeName, UpdateInfo } from './types'
 import { getActiveSheet } from './lib/tree'
 import Sidebar from './components/Sidebar'
 import Editor from './components/Editor'
@@ -89,6 +89,67 @@ export default function App() {
 
   const [dragging, setDragging] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+
+  // 在线更新（便携版自动更新）
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
+  const [updateModalOpen, setUpdateModalOpen] = useState(false)
+  const [updateChecking, setUpdateChecking] = useState(false)
+  const [updateInstalling, setUpdateInstalling] = useState(false)
+  const [updateProgress, setUpdateProgress] = useState('')
+  const [updateError, setUpdateError] = useState('')
+  const autoUpdateChecked = useRef(false)
+
+  const runUpdateCheck = async (manual: boolean) => {
+    if (updateChecking || updateInstalling) return
+    setUpdateChecking(true)
+    const info = await window.api.checkUpdate()
+    setUpdateChecking(false)
+    if (info.error) {
+      if (manual) useStore.setState({ notice: `检查更新失败：${info.error}` })
+      return
+    }
+    setUpdateInfo(info)
+    if (info.available) {
+      setUpdateError('')
+      setUpdateModalOpen(true)
+    } else if (manual) {
+      useStore.setState({ notice: `当前已是最新版本 v${info.currentVersion || '0.1.0'}` })
+    }
+  }
+
+  useEffect(() => {
+    if (!ready || autoUpdateChecked.current) return
+    autoUpdateChecked.current = true
+    const timer = setTimeout(() => {
+      void runUpdateCheck(false)
+    }, 2500)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready])
+
+  const startUpdate = async () => {
+    if (!updateInfo?.downloadUrl || updateInstalling) return
+    setUpdateError('')
+    setUpdateInstalling(true)
+    setUpdateProgress('正在保存当前文档…')
+    const saved = await useStore.getState().ensureAllSaved()
+    if (!saved) {
+      setUpdateInstalling(false)
+      setUpdateProgress('')
+      return
+    }
+    setUpdateProgress('正在下载更新包并准备替换文件…')
+    try {
+      await window.api.installUpdate(updateInfo.downloadUrl, updateInfo.version)
+      setUpdateProgress('更新已就绪，正在重启应用…')
+      await new Promise((r) => setTimeout(r, 600))
+      await window.api.quitApp()
+    } catch (err) {
+      setUpdateError(String(err instanceof Error ? err.message : err))
+      setUpdateInstalling(false)
+      setUpdateProgress('')
+    }
+  }
 
   useEffect(() => {
     if (!shortcutsOpen) return
@@ -268,6 +329,19 @@ export default function App() {
             ))}
           </select>
         </div>
+
+        <button
+          className={`update-check-btn${updateInfo?.available ? ' has-update' : ''}`}
+          onClick={() => void runUpdateCheck(true)}
+          disabled={updateChecking || updateInstalling}
+          title="从 GitHub Release 检查新版本"
+        >
+          {updateChecking
+            ? '检查中…'
+            : updateInfo?.available
+              ? `发现 v${updateInfo.version}`
+              : '检查更新'}
+        </button>
       </header>
 
       {notice && (
@@ -369,6 +443,49 @@ export default function App() {
               ))}
             </div>
             <div className="shortcuts-foot">按 Esc 或点击空白处关闭</div>
+          </div>
+        </div>
+      )}
+
+      {updateModalOpen && updateInfo && (
+        <div
+          className="modal-mask"
+          role="dialog"
+          aria-modal="true"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !updateInstalling) setUpdateModalOpen(false)
+          }}
+        >
+          <div className="modal update-modal">
+            <h3>发现新版本 v{updateInfo.version}</h3>
+            <div className="update-versions">
+              当前版本 v{updateInfo.currentVersion} → 最新版本 v{updateInfo.version}
+            </div>
+            {updateInfo.notes && <pre className="update-notes">{updateInfo.notes}</pre>}
+            <div className="update-meta">
+              {updateInfo.assetName ? `更新包：${updateInfo.assetName}` : ''}
+              {updateInfo.size > 0 ? ` · ${(updateInfo.size / 1024 / 1024).toFixed(1)} MB` : ''}
+              <div>点击「立即更新」会自动下载并重启应用，替换为最新版本。</div>
+            </div>
+            {updateError && <div className="update-error">{updateError}</div>}
+            {updateInstalling && (
+              <div className="update-progress">
+                <span className="update-spinner" />
+                {updateProgress}
+              </div>
+            )}
+            <div className="actions">
+              <button onClick={() => setUpdateModalOpen(false)} disabled={updateInstalling}>
+                稍后
+              </button>
+              <button
+                className="primary"
+                onClick={() => void startUpdate()}
+                disabled={updateInstalling || !updateInfo.downloadUrl}
+              >
+                {updateInstalling ? '正在更新…' : '立即更新'}
+              </button>
+            </div>
           </div>
         </div>
       )}

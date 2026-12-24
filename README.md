@@ -4,7 +4,7 @@
 
 打开就是一张干净的点阵画布，专注于编辑本身：快速记录、整理层级、切换布局、导出图片，数据全部保存在你自己的电脑上。
 
-![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)
+![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)
 ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey.svg)
 
 ![Minmap 界面截图](docs/screenshot.png)
@@ -117,4 +117,19 @@ minmap/
 
 ## 开源协议
 
-本项目基于 [Apache License 2.0](LICENSE) 开源。
+本项目基于 [GNU Affero General Public License v3.0](LICENSE) 开源，并依据 AGPL-3.0 第 7 条附加署名要求。
+
+**署名要求（二次开发必读）**
+
+- 任何复制、修改、分发本项目的源码或二进制，以及通过网络提供本项目或其衍生作品的服务，都必须完整保留以下署名信息，不得删除或隐藏：
+
+  ```
+  Minmap — Copyright (C) 2026 Dylan8c
+  https://github.com/Dylan8c/Minmap
+  ```
+
+- 修改过的文件需标明修改内容与日期；若衍生作品含「关于 / 版权 / 帮助」等界面或文档，须在其中展示上述署名，并注明「本项目基于 Minmap 修改」及原项目地址。
+- 不得以原作者名义为衍生作品背书。无法遵守上述条款时，不得分发、修改本作品或通过网络提供服务。
+
+完整条款见 [LICENSE](LICENSE) 末尾的「Additional terms under Section 7」。
+

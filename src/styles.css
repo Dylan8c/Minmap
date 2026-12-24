@@ -1397,8 +1397,9 @@ kbd {
   position: absolute;
   z-index: 95;
   width: 226px;
-  max-height: calc(100% - 12px);
+  max-height: min(calc(100% - 12px), calc(100vh - 40px));
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 5px;
   background: var(--panel);
   border: 1px solid var(--border);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import type { DropPosition, Topic } from '../types'
 import { useStore } from '../store'
@@ -17,6 +17,7 @@ import {
   relationshipSamples,
   taskCheckboxRect,
   resizeHandleRect,
+  subtreeBounds,
 } from '../lib/render'
 import { exportDoc, type ExportKind } from '../lib/exporters'
 import { renderNoteHtml } from '../lib/richtext'
@@ -32,7 +33,7 @@ interface Transform {
 type DragState =
   | { kind: 'pan'; startX: number; startY: number; origX: number; origY: number; moved: boolean }
   | { kind: 'node'; id: string; startX: number; startY: number; moved: boolean; lastX: number; lastY: number }
-  | { kind: 'resize'; id: string; startX: number; startW: number; moved: boolean }
+  | { kind: 'resize'; id: string; startX: number; startW: number; moved: boolean; lastW: number }
   | null
 
 interface ContextMenuState {
@@ -70,7 +71,6 @@ export default function MindMap() {
   const editRequest = useStore((s) => s.editRequest)
   const wheelZoom = useStore((s) => s.wheelZoom)
   const selectTopic = useStore((s) => s.selectTopic)
-  const resizeTopicLive = useStore((s) => s.resizeTopicLive)
   const setTopicWidth = useStore((s) => s.setTopicWidth)
   const toggleCollapse = useStore((s) => s.toggleCollapse)
   const moveTopicTo = useStore((s) => s.moveTopicTo)
@@ -80,7 +80,13 @@ export default function MindMap() {
 
   const sheet = getActiveSheet(doc)
   const palette = THEMES[theme]
-  const layout = useMemo(() => computeLayout(sheet.root, sheet.structure), [sheet.root, sheet.structure])
+  /** 拖动宽度手柄时的临时宽度（仅影响布局预览，松手才写入文档） */
+  const [liveResize, setLiveResize] = useState<{ id: string; w: number } | null>(null)
+  const layout = useMemo(
+    () =>
+      computeLayout(sheet.root, sheet.structure, liveResize ? { widthOverride: { [liveResize.id]: liveResize.w } } : {}),
+    [sheet.root, sheet.structure, liveResize],
+  )
   const layoutRef = useRef(layout)
   layoutRef.current = layout
   const sheetRef = useRef(sheet)
@@ -94,6 +100,8 @@ export default function MindMap() {
   transformRef.current = transform
 
   const [dragId, setDragId] = useState<string | null>(null)
+  /** 鼠标悬停在宽度手柄上的节点：仅此时在右边缘显示细线 */
+  const [resizeHintId, setResizeHintId] = useState<string | null>(null)
   const [dropTargetId, setDropTargetId] = useState<string | null>(null)
   const [dropPos, setDropPos] = useState<DropPosition>('child')
   const dropRef = useRef<{ id: string; pos: DropPosition } | null>(null)
@@ -334,9 +342,10 @@ export default function MindMap() {
       matchIds,
       viewport,
       sheet,
+      resizeHintId,
     })
     ctx.restore()
-  }, [layout, transform, selectedId, dragId, dropTargetId, dropPos, palette, size, matchIds, sheet, imgNonce])
+  }, [layout, transform, selectedId, dragId, dropTargetId, dropPos, palette, size, matchIds, sheet, imgNonce, resizeHintId])
 
   // Ctrl+F 打开搜索，Esc 关闭
   useEffect(() => {
@@ -492,8 +501,47 @@ export default function MindMap() {
     return null
   }
 
-  const updateDropTarget = (clientX: number, clientY: number, draggedId: string) => {
-    const hit = hitTest(clientX, clientY)
+  // 命中概要标签：双击标签直接编辑概要文字
+  const hitSummaryLabel = (
+    clientX: number,
+    clientY: number,
+  ): { id: string; topicId: string; lx: number; ly: number } | null => {
+    const cur = sheetRef.current
+    if (!cur.summaries?.length) return null
+    const canvas = canvasRef.current
+    if (!canvas) return null
+    const rect = canvas.getBoundingClientRect()
+    const t = transformRef.current
+    const wx = (clientX - rect.left - t.x) / t.k
+    const wy = (clientY - rect.top - t.y) / t.k
+    const layout = layoutRef.current
+    const byId = new Map<string, NodeBox>()
+    for (const b of layout.boxes) byId.set(b.topic.id, b)
+    for (const s of cur.summaries) {
+      const box = byId.get(s.topicId)
+      if (!box) continue
+      const r = subtreeBounds(s.topicId, layout) || { x: box.x, y: box.y, w: box.w, h: box.h }
+      const title = s.title || '概要'
+      const w = Math.max(46, title.length * 11 + 14)
+      let lx: number
+      let ly: number
+      if (layout.mode !== 'org') {
+        const leftSide = layout.mode === 'logical-left' || box.dir < 0
+        const bx = leftSide ? r.x - 18 : r.x + r.w + 18
+        lx = leftSide ? bx - 46 : bx + 46
+        ly = r.y + r.h / 2
+      } else {
+        lx = r.x + r.w / 2
+        ly = r.y + r.h + 40
+      }
+      if (Math.abs(wx - lx) <= w / 2 + 8 && Math.abs(wy - ly) <= 18) {
+        return { id: s.id, topicId: s.topicId, lx, ly }
+      }
+    }
+    return null
+  }
+
+  const updateDropTarget = (clientX: number, clientY: number, draggedId: string) => {    const hit = hitTest(clientX, clientY)
     if (hit.box && hit.box.topic.id !== draggedId) {
       const root = sheetRef.current.root
       const dragged = findTopic(root, draggedId)
@@ -590,7 +638,9 @@ export default function MindMap() {
       return
     }
     if (hit.resize) {
-      dragRef.current = { kind: 'resize', id: hit.resize.topic.id, startX: e.clientX, startW: hit.resize.w, moved: false }
+      const canvas = canvasRef.current
+      if (canvas) canvas.style.cursor = 'ew-resize'
+      dragRef.current = { kind: 'resize', id: hit.resize.topic.id, startX: e.clientX, startW: hit.resize.w, moved: false, lastW: hit.resize.w }
       return
     }
     if (hit.box && hit.note) {
@@ -665,16 +715,19 @@ export default function MindMap() {
       if (canvas) {
         const h = hitTest(e.clientX, e.clientY)
         canvas.style.cursor = h.resize ? 'ew-resize' : ''
+        const nextHint = h.resize ? h.resize.topic.id : null
+        if (nextHint !== resizeHintId) setResizeHintId(nextHint)
       }
       return
     }
     if (noteHover) setNoteHover(null)
     if (d.kind === 'resize') {
       const t = transformRef.current
-      const nextW = Math.max(80, Math.min(900, d.startW + (e.clientX - d.startX) / t.k))
+      const nextW = Math.max(60, Math.min(900, d.startW + (e.clientX - d.startX) / t.k))
       if (!d.moved && Math.abs(nextW - d.startW) < 2) return
       d.moved = true
-      resizeTopicLive(d.id, nextW)
+      d.lastW = nextW
+      setLiveResize({ id: d.id, w: nextW })
       return
     }
     if (d.kind === 'pan') {
@@ -710,10 +763,8 @@ export default function MindMap() {
     if (d.kind === 'resize') {
       const canvas = canvasRef.current
       if (canvas) canvas.style.cursor = ''
-      if (d.moved) {
-        const box = layoutRef.current.boxes.find((b) => b.topic.id === d.id)
-        if (box) setTopicWidth(d.id, box.w)
-      }
+      setLiveResize(null)
+      if (d.moved) setTopicWidth(d.id, d.lastW)
       return
     }
     const drop = dropRef.current
@@ -768,7 +819,14 @@ export default function MindMap() {
     const hit = hitTest(e.clientX, e.clientY)
     if (hit.resize) {
       // 双击手柄：恢复按内容自动的宽度
+      setLiveResize(null)
       setTopicWidth(hit.resize.topic.id, null)
+      return
+    }
+    // 双击概要标签：直接编辑概要文字
+    const sum = hitSummaryLabel(e.clientX, e.clientY)
+    if (sum) {
+      openLabelEdit('summary', sum.topicId, { x: sum.lx, y: sum.ly })
       return
     }
     if (hit.box) {
@@ -807,11 +865,32 @@ export default function MindMap() {
     const hit = hitTest(e.clientX, e.clientY)
     if (hit.box) selectTopic(hit.box.topic.id)
     setCtxMenu({
-      x: Math.max(6, Math.min(e.clientX - rect.left, rect.width - 236)),
-      y: Math.max(6, Math.min(e.clientY - rect.top, Math.max(6, rect.height - 420))),
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
       topicId: hit.box ? hit.box.topic.id : null,
     })
   }
+
+  // 菜单弹出后按实际尺寸回收到可视区域内，避免靠右下角的节点菜单被裁掉
+  useLayoutEffect(() => {
+    const el = ctxMenuRef.current
+    const wrap = wrapRef.current
+    if (!ctxMenu || !el || !wrap) return
+    const wr = wrap.getBoundingClientRect()
+    const mr = el.getBoundingClientRect()
+    const margin = 8
+    let x = ctxMenu.x
+    let y = ctxMenu.y
+    const overRight = mr.right - (wr.right - margin)
+    const overBottom = mr.bottom - (wr.bottom - margin)
+    const overLeft = wr.left + margin - mr.left
+    const overTop = wr.top + margin - mr.top
+    if (overRight > 0) x = Math.max(margin, x - overRight)
+    if (overLeft > 0) x = Math.min(x + overLeft, Math.max(margin, wr.width - mr.width - margin))
+    if (overBottom > 0) y = Math.max(margin, y - overBottom)
+    if (overTop > 0) y = Math.min(y + overTop, Math.max(margin, wr.height - mr.height - margin))
+    if (Math.abs(x - ctxMenu.x) > 0.5 || Math.abs(y - ctxMenu.y) > 0.5) setCtxMenu({ ...ctxMenu, x, y })
+  }, [ctxMenu])
 
   const zoomBy = (factor: number) => {
     const t = transformRef.current
@@ -857,18 +936,28 @@ export default function MindMap() {
     useStore.getState().updateRelationship(cur.id, cur.text)
   }
 
-  /** 打开概要 / 外框标题编辑框（定位在对应节点上方） */
-  const openLabelEdit = (kind: 'summary' | 'boundary', topicId: string) => {
+  /** 打开概要 / 外框标题编辑框（可指定锚点，默认定位在节点上方） */
+  const openLabelEdit = (kind: 'summary' | 'boundary', topicId: string, anchor?: { x: number; y: number }) => {
     const curSheet = sheetRef.current
-    const item =
+    let item =
       kind === 'summary'
         ? curSheet.summaries?.find((s) => s.topicId === topicId)
         : curSheet.boundaries?.find((b) => b.topicId === topicId)
+    if (!item) {
+      // 刚添加的概要 / 外框可能还没随渲染同步到 sheetRef，回退到最新 store 状态
+      const latest = getActiveSheet(useStore.getState().doc)
+      item =
+        kind === 'summary'
+          ? latest.summaries?.find((s) => s.topicId === topicId)
+          : latest.boundaries?.find((b) => b.topicId === topicId)
+    }
     if (!item) return
     const box = layoutRef.current.boxes.find((b) => b.topic.id === topicId)
     const t = transformRef.current
-    const sx = box ? (box.x + box.w / 2) * t.k + t.x - 70 : 48
-    const sy = box ? (box.y - 32) * t.k + t.y : 48
+    const ax = anchor?.x ?? (box ? box.x + box.w / 2 : 0)
+    const ay = anchor?.y ?? (box ? box.y - 32 : 0)
+    const sx = box || anchor ? ax * t.k + t.x - 70 : 48
+    const sy = box || anchor ? ay * t.k + t.y : 48
     setLabelEdit({ kind, id: item.id, text: item.title || '', sx: Math.max(8, sx), sy: Math.max(8, sy) })
     requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.rel-label-input')?.focus())
   }
@@ -1289,7 +1378,11 @@ export default function MindMap() {
                 onClick={() => {
                   closeMenu()
                   if (hasSummary) useStore.getState().removeSummaryByTopic(ctxTopic.id)
-                  else useStore.getState().addSummary(ctxTopic.id, '概要')
+                  else {
+                    useStore.getState().addSummary(ctxTopic.id, '')
+                    // 添加后直接进入文字编辑，不用再右键一次
+                    setTimeout(() => openLabelEdit('summary', ctxTopic.id), 0)
+                  }
                 }}
               >
                 <span>{hasSummary ? '移除概要' : '添加概要'}</span>

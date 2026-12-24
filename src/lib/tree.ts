@@ -78,7 +78,7 @@ export function normalizeTopic(topic: Topic): Topic {
   const oy = typeof topic.offsetY === 'number' && Number.isFinite(topic.offsetY) ? Math.round(topic.offsetY) : 0
   const tw =
     typeof topic.width === 'number' && Number.isFinite(topic.width) && topic.width > 0
-      ? Math.min(900, Math.max(80, Math.round(topic.width)))
+      ? Math.min(900, Math.max(60, Math.round(topic.width)))
       : 0
   const task = cleanTask(topic.task)
   return {

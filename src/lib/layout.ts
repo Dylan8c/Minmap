@@ -4,6 +4,8 @@ export interface LayoutOptions {
   hGap: number
   vGap: number
   maxWidth: number
+  /** 拖动宽度手柄时的临时覆盖（不入文档，避免每帧深拷贝） */
+  widthOverride?: Record<string, number>
 }
 
 export const DEFAULT_LAYOUT: LayoutOptions = { hGap: 54, vGap: 14, maxWidth: 360 }
@@ -185,9 +187,14 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
     const lineHeight = Math.floor(fontSize * 1.5)
     const icon = topic.icon?.trim() || undefined
     const iconWidth = icon ? Math.ceil(fontSize * 1.25) + 6 : 0
-    // 手动宽度：拖动节点右侧手柄后固定换行宽度
+    // 手动宽度：拖动节点右侧手柄后固定换行宽度（拖动中走 widthOverride 预览）
+    const overrideW = opts.widthOverride?.[topic.id]
     const manualW =
-      typeof topic.width === 'number' && Number.isFinite(topic.width) && topic.width > 0 ? Math.round(topic.width) : 0
+      typeof overrideW === 'number' && Number.isFinite(overrideW) && overrideW > 0
+        ? Math.round(overrideW)
+        : typeof topic.width === 'number' && Number.isFinite(topic.width) && topic.width > 0
+          ? Math.round(topic.width)
+          : 0
     const limit = manualW
       ? Math.max(20, manualW - iconWidth - padX * 2)
       : Math.max(60, (depth === 0 ? opts.maxWidth + 30 : opts.maxWidth) - iconWidth)
@@ -216,11 +223,11 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
 
     // 任务行：勾选框 + 进度条 + 负责人 / 截止日期
     const taskRowH = topic.task ? 18 : 0
-    if (taskRowH) w = Math.max(w, 204)
+    if (taskRowH && !manualW) w = Math.max(w, 204)
 
     // 图片区域：节点内展示缩略图
     const imageH = topic.image?.src ? 96 : 0
-    if (imageH) w = Math.max(w, 188)
+    if (imageH && !manualW) w = Math.max(w, 188)
 
     const h = lines.length * lineHeight + padY * 2 + labelHeight + taskRowH + imageH
 

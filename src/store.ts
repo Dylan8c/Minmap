@@ -246,8 +246,6 @@ interface AppState {
   deleteTopic(id: string): void
   toggleCollapse(id: string): void
   setTopicStyle(id: string, patch: Partial<TopicStyle> | null): void
-  /** 拖动中实时调整节点宽度（不入撤销历史） */
-  resizeTopicLive(id: string, width: number): void
   /** 提交节点宽度；传 null 恢复按内容自动 */
   setTopicWidth(id: string, width: number | null): void
   setBranchColor(topicId: string, color: string | undefined): void
@@ -1085,23 +1083,12 @@ export const useStore = create<AppState>((set, get) => {
       commit(doc, id)
     },
 
-    resizeTopicLive(id, width) {
-      const cur = get()
-      if (!cur.hasDoc) return
-      const doc = cloneDoc(cur.doc)
-      const topic = findTopic(getActiveSheet(doc).root, id)
-      if (!topic) return
-      topic.width = Math.max(80, Math.min(900, Math.round(width)))
-      patchActive({ doc, dirty: true })
-      scheduleDraft()
-    },
-
     setTopicWidth(id, width) {
       const doc = cloneDoc(get().doc)
       const topic = findTopic(getActiveSheet(doc).root, id)
       if (!topic) return
       if (width === null) delete topic.width
-      else topic.width = Math.max(80, Math.min(900, Math.round(width)))
+      else topic.width = Math.max(60, Math.min(900, Math.round(width)))
       commit(doc, id)
     },
 

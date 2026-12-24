@@ -1,6 +1,6 @@
 import type { GraphLayout, NodeBox } from './layout'
 import type { EdgeStyle, NodeShape, Sheet, ThemePalette } from '../types'
-import { branchColor, boxFill, boxTextColor } from './render'
+import { branchColor, boxFill, boxTextColor, subtreeBounds } from './render'
 
 const FONT_FAMILY = "'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif"
 const EMOJI_FAMILY = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif"
@@ -139,6 +139,8 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
   for (const s of sheet?.summaries || []) {
     const box = byId.get(s.topicId)
     if (!box) continue
+    // 概要范围与画布一致：目标节点 + 全部可见子孙
+    const r = subtreeBounds(s.topicId, layout) || { x: box.x, y: box.y, w: box.w, h: box.h }
     const color = branchColor(palette, box)
     const horizontal = layout.mode !== 'org'
     let d = ''
@@ -146,17 +148,17 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
     let labelY = 0
     if (horizontal) {
       const leftSide = layout.mode === 'logical-left' || box.dir < 0
-      const bx = leftSide ? box.x - 18 : box.x + box.w + 18
+      const bx = leftSide ? r.x - 18 : r.x + r.w + 18
       const tickX = leftSide ? bx - 8 : bx + 8
-      const outerX = leftSide ? box.x - 8 : box.x + box.w + 8
-      const midY = box.y + box.h / 2
-      d = `M${outerX} ${box.y} L${bx} ${box.y} L${bx} ${box.y + box.h} L${outerX} ${box.y + box.h} M${bx} ${midY} L${tickX} ${midY}`
+      const outerX = leftSide ? r.x - 8 : r.x + r.w + 8
+      const midY = r.y + r.h / 2
+      d = `M${outerX} ${r.y} L${bx} ${r.y} L${bx} ${r.y + r.h} L${outerX} ${r.y + r.h} M${bx} ${midY} L${tickX} ${midY}`
       labelX = leftSide ? bx - 46 : bx + 46
       labelY = midY
     } else {
-      const by = box.y + box.h + 18
-      const midX = box.x + box.w / 2
-      d = `M${box.x} ${box.y + box.h + 8} L${box.x} ${by} L${box.x + box.w} ${by} L${box.x + box.w} ${box.y + box.h + 8} M${midX} ${by} L${midX} ${by + 8}`
+      const by = r.y + r.h + 18
+      const midX = r.x + r.w / 2
+      d = `M${r.x} ${r.y + r.h + 8} L${r.x} ${by} L${r.x + r.w} ${by} L${r.x + r.w} ${r.y + r.h + 8} M${midX} ${by} L${midX} ${by + 8}`
       labelX = midX
       labelY = by + 22
     }

@@ -22,6 +22,8 @@ export interface DrawOptions {
   viewport?: Viewport
   /** 当前画布（用于绘制连线样式、关系线、外框、概要） */
   sheet?: Sheet
+  /** 鼠标悬停在宽度手柄上的节点 id（仅此时显示细线提示） */
+  resizeHintId?: string | null
 }
 
 export const TOGGLE_RADIUS = 7.5
@@ -447,6 +449,36 @@ function drawBoundaries(ctx: CanvasRenderingContext2D, layout: GraphLayout, pale
   }
 }
 
+/** 计算某节点及其全部可见子孙的包围盒（世界坐标），概要 / 外框共用 */
+export function subtreeBounds(
+  topicId: string,
+  layout: GraphLayout,
+): { x: number; y: number; w: number; h: number } | null {
+  const parentOf = new Map<string, string | null>()
+  for (const b of layout.boxes) parentOf.set(b.topic.id, b.parentId)
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  let found = false
+  for (const b of layout.boxes) {
+    let cur: string | null = b.topic.id
+    let guard = 0
+    while (cur && guard++ < 5000) {
+      if (cur === topicId) {
+        found = true
+        minX = Math.min(minX, b.x)
+        minY = Math.min(minY, b.y)
+        maxX = Math.max(maxX, b.x + b.w)
+        maxY = Math.max(maxY, b.y + b.h)
+        break
+      }
+      cur = parentOf.get(cur) || null
+    }
+  }
+  return found ? { x: minX, y: minY, w: maxX - minX, h: maxY - minY } : null
+}
+
 function drawSummaries(ctx: CanvasRenderingContext2D, layout: GraphLayout, palette: ThemePalette, vp: Viewport | undefined, sheet?: Sheet) {
   if (!sheet?.summaries?.length) return
   const byId = new Map<string, NodeBox>()
@@ -454,6 +486,8 @@ function drawSummaries(ctx: CanvasRenderingContext2D, layout: GraphLayout, palet
   for (const s of sheet.summaries) {
     const box = byId.get(s.topicId)
     if (!box) continue
+    // 概要范围：目标节点 + 全部可见子孙，与外框一致
+    const r = subtreeBounds(s.topicId, layout) || { x: box.x, y: box.y, w: box.w, h: box.h }
     const color = branchColor(palette, box)
     const title = s.title || '概要'
     ctx.save()
@@ -465,38 +499,39 @@ function drawSummaries(ctx: CanvasRenderingContext2D, layout: GraphLayout, palet
     let labelY = 0
     const horizontal = layout.mode !== 'org'
     if (horizontal) {
-      const leftSide = layout.mode === 'logical-left' || (layout.mode !== 'mindmap' && box.dir < 0) || (layout.mode === 'mindmap' && box.dir < 0)
-      const bx = leftSide ? box.x - 18 : box.x + box.w + 18
+      const leftSide = layout.mode === 'logical-left' || box.dir < 0
+      const bx = leftSide ? r.x - 18 : r.x + r.w + 18
       const tickX = leftSide ? bx - 8 : bx + 8
-      const y1 = box.y
-      const y2 = box.y + box.h
+      const y1 = r.y
+      const y2 = r.y + r.h
       const midY = (y1 + y2) / 2
-      ctx.moveTo(leftSide ? box.x - 8 : box.x + box.w + 8, y1)
+      const outerX = leftSide ? r.x - 8 : r.x + r.w + 8
+      ctx.moveTo(outerX, y1)
       ctx.lineTo(bx, y1)
       ctx.lineTo(bx, y2)
-      ctx.lineTo(leftSide ? box.x - 8 : box.x + box.w + 8, y2)
+      ctx.lineTo(outerX, y2)
       ctx.moveTo(bx, midY)
       ctx.lineTo(tickX, midY)
       labelX = leftSide ? bx - 46 : bx + 46
       labelY = midY
-      if (!rectVisible(box.x - 110, box.y - 20, box.w + 220, box.h + 40, vp, 20)) {
+      if (!rectVisible(r.x - 110, r.y - 20, r.w + 220, r.h + 40, vp, 20)) {
         ctx.restore()
         continue
       }
     } else {
-      const by = box.y + box.h + 18
-      const x1 = box.x
-      const x2 = box.x + box.w
+      const by = r.y + r.h + 18
+      const x1 = r.x
+      const x2 = r.x + r.w
       const midX = (x1 + x2) / 2
-      ctx.moveTo(x1, box.y + box.h + 8)
+      ctx.moveTo(x1, r.y + r.h + 8)
       ctx.lineTo(x1, by)
       ctx.lineTo(x2, by)
-      ctx.lineTo(x2, box.y + box.h + 8)
+      ctx.lineTo(x2, r.y + r.h + 8)
       ctx.moveTo(midX, by)
       ctx.lineTo(midX, by + 8)
       labelX = midX
       labelY = by + 22
-      if (!rectVisible(box.x - 20, box.y, box.w + 40, box.h + 80, vp, 20)) {
+      if (!rectVisible(r.x - 20, r.y, r.w + 40, r.h + 80, vp, 20)) {
         ctx.restore()
         continue
       }
@@ -566,6 +601,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
     exportMode = false,
     viewport,
     sheet,
+    resizeHintId,
   } = opts
   const edgeStyle: EdgeStyle = sheet?.edgeStyle || 'curve'
 
@@ -639,12 +675,14 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
       ctx.strokeStyle = palette.selection
       ctx.lineWidth = 2.4
       ctx.stroke()
+    }
 
-      // 右侧宽度手柄：拖动可加宽 / 收窄节点，改变文字换行
-      const hh = Math.max(18, Math.min(30, box.h * 0.6))
+    // 宽度手柄：仅在鼠标悬停到选中节点右边缘时出现，平时不干扰视觉
+    if (!exportMode && resizeHintId && resizeHintId === box.topic.id) {
+      const hh = Math.max(24, Math.min(46, box.h))
       ctx.beginPath()
-      ctx.roundRect(box.x + box.w - 3, box.y + (box.h - hh) / 2, 6, hh, 3)
-      ctx.fillStyle = palette.selection
+      ctx.roundRect(box.x + box.w - 1, box.y + (box.h - hh) / 2, 2.5, hh, 1.25)
+      ctx.fillStyle = hexToRgba(palette.selection, 0.85)
       ctx.fill()
     }
 

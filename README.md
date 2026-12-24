@@ -1,102 +1,181 @@
-# Minmap
+<div align="center">
 
-一款轻量、本地优先的 XMind 脑图编辑工具，基于 **Tauri v2 + Rust + React + TypeScript** 构建。
+<img src="docs/banner.svg" alt="Minmap — 本地优先的思维导图编辑器" width="100%" />
 
-打开就是一张干净的点阵画布，专注于编辑本身：快速记录、整理层级、切换布局、导出图片，数据全部保存在你自己的电脑上。
+<br/>
 
-![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)
-![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey.svg)
+[![License](https://img.shields.io/badge/license-AGPL--3.0-3f4657?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-3f4657?style=flat-square)](#下载)
+[![Tauri](https://img.shields.io/badge/Tauri-v2-3f4657?style=flat-square)](https://tauri.app)
+[![Rust](https://img.shields.io/badge/Rust-stable-3f4657?style=flat-square)](src-tauri)
+[![React](https://img.shields.io/badge/React-19-3f4657?style=flat-square)](https://react.dev)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3f4657?style=flat-square)](https://www.typescriptlang.org)
 
-![Minmap 界面截图](docs/screenshot.png)
+<br/>
 
-## 下载使用
+一张干净的点阵画布就能开始记录：整理层级、切换布局、导出图片，一气呵成。<br/>
+无需联网，不发起遥测，所有脑图都保存在你自己的磁盘上。
+
+</div>
+
+<br/>
+
+## 界面预览
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png" />
+    <img src="docs/screenshot.png" alt="Minmap 主界面" width="100%" />
+  </picture>
+  <br/>
+  <sub>主界面 · 左侧最近文件、中间点阵画布、顶部工具栏与节点样式栏</sub>
+</p>
+
+<table>
+<tr>
+<td width="33%" align="center" valign="top">
+  <img src="docs/screenshot-dark.png" alt="暗夜主题" width="100%" /><br/>
+  <sub><b>暗夜主题</b> · 六套配色一键切换</sub>
+</td>
+<td width="33%" align="center" valign="top">
+  <img src="docs/screenshot-panel.png" alt="节点属性" width="100%" /><br/>
+  <sub><b>节点属性</b> · 备注、链接与标签</sub>
+</td>
+<td width="33%" align="center" valign="top">
+  <img src="docs/screenshot-org.png" alt="组织结构图" width="100%" /><br/>
+  <sub><b>组织结构图</b> · 与逻辑图随时切换</sub>
+</td>
+</tr>
+</table>
+
+## 核心能力
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**格式互通**<br/>
+直接打开与保存 `.xmind` 文件，兼容 JSON 与 XML 两种结构。
+
+</td>
+<td width="50%" valign="top">
+
+**多文档编辑**<br/>
+标签页并行编辑多个文件，单个文件支持多张画布。
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**布局自由**<br/>
+逻辑图、思维导图、组织结构图，一键展开到 1~6 级。
+
+</td>
+<td width="50%" valign="top">
+
+**样式细节**<br/>
+六套主题、填充与字体配色、节点形状、连线样式、节点图标。
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**快速定位**<br/>
+`Ctrl + F` 查找替换，自动展开折叠分支并高亮命中节点。
+
+</td>
+<td width="50%" valign="top">
+
+**安心的数据**<br/>
+自动草稿、关闭前提示保存、多步撤销重做，画布可导出高清 PNG。
+
+</td>
+</tr>
+</table>
+
+## 下载
 
 前往 [Releases](https://github.com/Dylan8c/Minmap/releases) 下载最新版本：
 
-- `Minmap-<version>-win-x64-portable.zip`：便携版，解压后直接运行 `Minmap.exe`
+| 产物 | 说明 |
+| :--- | :--- |
+| `Minmap-<version>-win-x64-portable.zip` | 便携版，解压后直接运行 `Minmap.exe`，无需安装 |
 
 系统要求：Windows 10 / 11（x64），系统自带或已安装 Microsoft Edge WebView2 Runtime。
 
-> 无需安装 XMind，也无需联网，所有脑图数据仅保存在本地。
-
-## 功能特性
-
-- **兼容 XMind 格式**：支持打开 XMind 2020+（`content.json`）与 XMind 8（`content.xml`）文件，保存为 `.xmind`
-- **多标签页与多画布**：同时打开多个脑图文件，单个文件内支持多张画布
-- **完整节点编辑**：添加子节点 / 同级节点、重命名、删除、折叠与展开
-- **拖拽整理**：鼠标拖拽即可调整节点层级与同级顺序（拖动到节点上/下边缘排序，中间成为子节点）
-- **多种布局结构**：逻辑图（向右 / 向左）、思维导图、组织结构图
-- **展开层级**：一键展开到 1~6 级
-- **节点样式**：填充色、字体颜色、加粗、斜体、字号、节点图标（emoji）
-- **搜索定位**：`Ctrl+F` 搜索节点，自动展开折叠分支并定位高亮
-- **复制粘贴**：`Ctrl+C` / `Ctrl+V` / `Ctrl+X` 复制、粘贴、剪切整棵子树
-- **撤销 / 重做**：支持多步撤销与重做
-- **导出 PNG**：将当前画布导出为高清图片
-- **多套主题**：经典、商务、清新、深色
-
-| 浅色主题 | 深色主题 |
-| --- | --- |
-| ![浅色主题](docs/screenshot.png) | ![深色主题](docs/screenshot-dark.png) |
-- **自动草稿**：意外关闭后重新打开可恢复未保存内容
-- **未保存校验**：关闭标签页或窗口前提示保存 / 不保存 / 取消
-
 ## 快捷键
 
-| 快捷键 | 功能 |
-| --- | --- |
-| `Tab` | 添加子节点 |
-| `Enter` | 添加同级节点 |
-| `F2` / 双击节点 | 编辑节点 |
-| `Delete` / `Backspace` | 删除节点 |
-| `Ctrl + F` | 搜索节点 |
-| `Ctrl + C` / `Ctrl + V` / `Ctrl + X` | 复制 / 粘贴 / 剪切节点 |
-| `Ctrl + Z` / `Ctrl + Y` | 撤销 / 重做 |
-| `Ctrl + S` / `Ctrl + Shift + S` | 保存 / 另存为 |
-| `Ctrl + O` / `Ctrl + N` | 打开文件 / 新建标签页 |
-| `Ctrl + W` | 关闭标签页 |
-| `Ctrl + Tab` | 切换标签页 |
+| 快捷键 | 功能 | 快捷键 | 功能 |
+| :--- | :--- | :--- | :--- |
+| <kbd>Tab</kbd> | 添加子节点 | <kbd>Enter</kbd> | 添加同级节点 |
+| <kbd>F2</kbd> | 编辑节点 | <kbd>Delete</kbd> | 删除节点 |
+| <kbd>Ctrl</kbd>+<kbd>F</kbd> | 查找与替换 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd> | 撤销 / 重做 |
+| <kbd>Ctrl</kbd>+<kbd>S</kbd> | 保存 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | 另存为 |
+| <kbd>Ctrl</kbd>+<kbd>O</kbd> / <kbd>N</kbd> | 打开 / 新建 | <kbd>Ctrl</kbd>+<kbd>W</kbd> | 关闭标签页 |
 
-画布操作：双指滑动或拖拽空白处平移，`Ctrl + 滚轮` 或触控板捏合缩放，双击空白处无需操作。
+拖拽空白处平移画布，<kbd>Ctrl</kbd> + 滚轮或触控板捏合缩放，双击节点直接编辑。
 
-## 技术栈
+## 技术架构
 
-- **桌面容器**：Tauri v2
-- **原生后端**：Rust（`.xmind` ZIP 读写、XMind 8/2020 解析与序列化、系统对话框、PNG 保存、草稿持久化）
-- **前端界面**：React 19 + TypeScript + Zustand
-- **画布渲染**：Canvas 2D（自研布局与绘制引擎）
+```mermaid
+flowchart LR
+    subgraph FE["前端 · React 19 + TypeScript"]
+        UI["工具栏 / 侧栏 / 标签页"]
+        ST["Zustand 状态与撤销栈"]
+        CV["Canvas 2D 布局与渲染引擎"]
+    end
+
+    subgraph BE["原生 · Rust"]
+        CMD["Tauri 命令层"]
+        XM["xmind.rs<br/>.xmind 读写与格式解析"]
+        PS["store.rs<br/>最近文件与草稿持久化"]
+        UD["updater.rs<br/>在线更新与 SHA256 校验"]
+    end
+
+    FS[(".xmind 文件")]
+    NET(["GitHub Releases"])
+
+    UI --> ST --> CV
+    CV -- 结构变更 --> ST
+    ST <--> CMD
+    CMD <--> XM
+    CMD <--> PS
+    CMD <--> UD
+    XM <--> FS
+    UD <--> NET
+```
+
+| 层次 | 技术选型 |
+| :--- | :--- |
+| 桌面容器 | Tauri v2 |
+| 原生后端 | Rust：`.xmind` ZIP 读写、JSON / XML 解析与序列化、系统对话框、PNG 保存、草稿持久化 |
+| 前端界面 | React 19 + TypeScript + Zustand |
+| 画布渲染 | Canvas 2D，自研布局与绘制引擎 |
 
 ## 从源码构建
 
-环境要求：
-
-- Node.js 18+ 与 npm
-- Rust（stable）与 Cargo
-- Windows 构建依赖：Visual Studio Build Tools（MSVC）或 MinGW-w64
+环境要求：Node.js 18+ 与 npm、Rust（stable）与 Cargo、Windows 构建依赖（Visual Studio Build Tools 或 MinGW-w64）。
 
 ```powershell
-# 安装依赖
-npm install
-
-# 开发模式运行
-npm run run
-
-# 仅构建前端
-npm run build
-
-# 构建 Release 并打包便携版
-npm run release
+npm install      # 安装依赖
+npm run run      # 开发模式运行
+npm run build    # 仅构建前端
+npm run release  # 构建 Release 并打包便携版
 ```
 
-`npm run release` 调用 [scripts/build.ps1](scripts/build.ps1)，构建产物输出到：
+`npm run release` 调用 [scripts/build.ps1](scripts/build.ps1)，产物输出到 `release/`：
 
-- `release/Minmap-<version>-win-x64/`（`Minmap.exe` + `WebView2Loader.dll`）
-- `release/Minmap-<version>-win-x64-portable.zip`
+- `Minmap-<version>-win-x64/`（`Minmap.exe` + `WebView2Loader.dll`）
+- `Minmap-<version>-win-x64-portable.zip`
 
-> 该脚本默认使用项目内 `.toolchain` 下的 MinGW 工具链；如果你使用 MSVC 工具链，可直接运行 `npx tauri build`。
+> 脚本默认使用项目内 `.toolchain` 下的 MinGW 工具链；使用 MSVC 工具链时可直接运行 `npx tauri build`。
 >
-> 当前使用 GNU 工具链构建，因此 `Minmap.exe` 依赖同目录的 `WebView2Loader.dll`，分发时请一并携带。
+> GNU 工具链构建的 `Minmap.exe` 依赖同目录的 `WebView2Loader.dll`，分发时请一并携带。
 
-## 项目结构
+<details>
+<summary><b>项目结构</b></summary>
 
 ```
 minmap/
@@ -114,6 +193,8 @@ minmap/
 ├─ samples/demo.xmind      # 示例脑图
 └─ release/                # 本地打包输出（不提交）
 ```
+
+</details>
 
 ## 开源协议
 
@@ -133,3 +214,9 @@ minmap/
 
 完整条款见 [LICENSE](LICENSE) 末尾的「Additional terms under Section 7」。
 
+<div align="center">
+<br/>
+
+[![Star](https://img.shields.io/badge/Star-Minmap-3f4657?style=for-the-badge&logo=github)](https://github.com/Dylan8c/Minmap/stargazers)
+
+</div>

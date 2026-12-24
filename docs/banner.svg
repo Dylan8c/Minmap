@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="340" viewBox="0 0 1280 340" role="img" aria-label="Minmap — 本地优先的思维导图编辑器">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0a0f1e"/>
+      <stop offset="52%" stop-color="#0f1830"/>
+      <stop offset="100%" stop-color="#191436"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="0.16" cy="0.05" r="0.55">
+      <stop offset="0%" stop-color="#2f6fed" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#2f6fed" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="0.86" cy="1" r="0.5">
+      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="logo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4c8dff"/>
+      <stop offset="100%" stop-color="#7c5cff"/>
+    </linearGradient>
+    <pattern id="dots" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="1.4" cy="1.4" r="1.1" fill="#ffffff" fill-opacity="0.09"/>
+    </pattern>
+  </defs>
+
+  <rect width="1280" height="340" fill="url(#bg)"/>
+  <rect width="1280" height="340" fill="url(#dots)"/>
+  <rect width="1280" height="340" fill="url(#glowA)"/>
+  <rect width="1280" height="340" fill="url(#glowB)"/>
+  <rect x="0.5" y="0.5" width="1279" height="339" rx="18" fill="none" stroke="#ffffff" stroke-opacity="0.07"/>
+
+  <g transform="translate(604 56)">
+    <rect x="0" y="0" width="72" height="72" rx="18" fill="url(#logo)"/>
+    <g stroke="#ffffff" stroke-width="4" stroke-linecap="round" fill="none">
+      <path d="M24 36 L48 23"/>
+      <path d="M24 36 L48 49"/>
+    </g>
+    <circle cx="22" cy="36" r="6.5" fill="#ffffff"/>
+    <circle cx="50" cy="21" r="5.5" fill="#ffffff" fill-opacity="0.95"/>
+    <circle cx="50" cy="51" r="5.5" fill="#ffffff" fill-opacity="0.95"/>
+  </g>
+
+  <text x="640" y="200" text-anchor="middle" font-family="Segoe UI, Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, sans-serif" font-size="62" font-weight="700" fill="#ffffff" letter-spacing="0.5">Minmap</text>
+  <text x="640" y="246" text-anchor="middle" font-family="Segoe UI, Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, sans-serif" font-size="21" fill="#9aa6c6">本地优先的思维导图编辑器 · 打开即用，数据只留在自己的磁盘</text>
+</svg>

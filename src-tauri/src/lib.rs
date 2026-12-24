@@ -1,4 +1,5 @@
 mod store;
+mod clipboard;
 mod updater;
 mod xmind;
 
@@ -235,6 +236,18 @@ fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+/// 读取系统剪贴板文本（原生实现，不触发 WebView 权限弹窗）
+#[tauri::command]
+fn clipboard_read_text() -> Result<String, String> {
+    clipboard::read_text()
+}
+
+/// 写入系统剪贴板文本（原生实现，不触发 WebView 权限弹窗）
+#[tauri::command]
+fn clipboard_write_text(text: String) -> Result<(), String> {
+    clipboard::write_text(&text)
+}
+
 /// 使用系统默认浏览器打开超链接（仅允许 http(s) / mailto）
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
@@ -305,7 +318,9 @@ pub fn run() {
             open_url,
             check_update,
             install_update,
-            quit_app
+            quit_app,
+            clipboard_read_text,
+            clipboard_write_text
         ])
         .run(tauri::generate_context!())
         .expect("启动 Minmap 失败");

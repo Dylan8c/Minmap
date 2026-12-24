@@ -131,10 +131,19 @@ try {
   }
   Compress-Archive -Path (Join-Path $outDir '*') -DestinationPath $zipPath -Force
 
+  # 生成 SHA256 校验文件，在线更新时客户端会下载同名的 .sha256 文件做完整性校验
+  $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLower()
+  $shaPath = "$zipPath.sha256"
+  $shaText = "$hash  $(Split-Path -Leaf $zipPath)`n"
+  [System.IO.File]::WriteAllText($shaPath, $shaText, (New-Object System.Text.UTF8Encoding($false)))
+
   Write-Host ''
   Write-Host "打包完成（版本 $target）"
   Write-Host "  解压目录：$outDir"
   Write-Host "  便携压缩包：$zipPath"
+  Write-Host "  SHA256 文件：$shaPath"
+  Write-Host "  SHA256：$hash"
+  Write-Host "  发布提醒：GitHub Release 需要同时上传 .zip 和 .zip.sha256 两个文件，在线更新才能通过校验"
   Write-Host "  建议提交版本：git add -A; git commit -m `"chore: release v$target`"; git tag v$target"
 } finally {
   Pop-Location

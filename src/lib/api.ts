@@ -130,4 +130,20 @@ export const api: Window['api'] = {
   async quitApp(): Promise<void> {
     await invoke('quit_app')
   },
+
+  async clipboardReadText(): Promise<string> {
+    try {
+      return await invoke<string>('clipboard_read_text')
+    } catch {
+      return ''
+    }
+  },
+
+  async clipboardWriteText(text: string): Promise<void> {
+    try {
+      await invoke('clipboard_write_text', { text })
+    } catch {
+      /* 系统剪贴板不可用时仅使用应用内剪贴板 */
+    }
+  },
 }

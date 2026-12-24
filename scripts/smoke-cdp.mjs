@@ -578,6 +578,14 @@ async function main() {
       return (ok ? 'ok:' : 'bad:') + JSON.stringify({ hasBtn, error: info.error || '', current: info.currentVersion, latest: info.version, available: info.available });
     })()`)
 
+    // 9.6) 原生剪贴板读写（不触发 WebView 剪贴板权限弹窗）
+    results.nativeClipboard = await js(`(async () => {
+      const marker = 'MINMAP_TOPIC_V1:{"id":"clip","title":"clip","children":[]}';
+      await window.api.clipboardWriteText(marker);
+      const got = await window.api.clipboardReadText();
+      return got === marker ? 'ok' : ('bad:' + got);
+    })()`)
+
     // 10) 草稿持久化验证（Rust 侧 store.json）
     await sleep(500)
     results.draftPersisted = await js(`(async () => { const d = await window.api.draftGet(); return !!(d && d.doc && d.doc.sheets.length >= 2) })()`)

@@ -179,6 +179,8 @@ declare global {
       checkUpdate(): Promise<UpdateInfo>
       installUpdate(url: string, version: string): Promise<void>
       quitApp(): Promise<void>
+      clipboardReadText(): Promise<string>
+      clipboardWriteText(text: string): Promise<void>
     }
   }
 }

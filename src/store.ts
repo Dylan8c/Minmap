@@ -768,7 +768,7 @@ export const useStore = create<AppState>((set, get) => {
       topicClipboard = structuredClone(topic)
       try {
         const text = CLIP_PREFIX + JSON.stringify(topicClipboard)
-        void navigator.clipboard?.writeText(text).catch(() => {})
+        void window.api.clipboardWriteText(text)
       } catch {
         /* 系统剪贴板不可用时仅使用应用内剪贴板 */
       }
@@ -786,7 +786,7 @@ export const useStore = create<AppState>((set, get) => {
       let topic: Topic | null = topicClipboard
       if (!topic) {
         try {
-          const text = await navigator.clipboard?.readText()
+          const text = await window.api.clipboardReadText()
           topic = parseClipboardTopic(text)
         } catch {
           /* 读取系统剪贴板失败时忽略 */

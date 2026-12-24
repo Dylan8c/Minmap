@@ -1,8 +1,9 @@
 //! 便携版在线更新：读取 GitHub Releases Atom 源（不走 API，避免 60 次/小时的限流），
 //! 下载便携 zip，解压后通过临时 PowerShell 脚本等待当前进程退出并替换 exe / WebView2Loader.dll，再重启应用。
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::copy;
+use std::io::{copy, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -182,6 +183,39 @@ pub fn check_update_impl() -> Result<UpdateInfo, String> {
     update_info_from_atom(env!("CARGO_PKG_VERSION"), &text)
 }
 
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path).map_err(|e| format!("读取更新包失败：{e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| format!("读取更新包失败：{e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    Ok(hex)
+}
+
+/// 解析 .sha256 文件中的哈希值（支持 "hash  filename" 或只写 hash）
+fn parse_expected_sha256(text: &str) -> Result<String, String> {
+    let hash = text
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    if hash.len() != 64 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("更新包 SHA256 校验文件格式异常".to_string());
+    }
+    Ok(hash)
+}
+
 fn now_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -289,6 +323,27 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
     if meta.len() < 100_000 {
         return Err("下载的更新包异常（文件过小）".to_string());
     }
+
+    // 下载同版本的 .sha256 文件并校验更新包完整性，防止下载损坏或被替换
+    let sha_url = format!("{url}.sha256");
+    let sha_text = run_curl(&[
+        "-fsSL",
+        "--max-time",
+        "15",
+        "-H",
+        "User-Agent: Minmap-Updater",
+        &sha_url,
+    ])
+    .map_err(|e| format!("获取 SHA256 校验文件失败（请确认 Release 已上传 .sha256 文件）：{e}"))?;
+    let expected = parse_expected_sha256(&sha_text)?;
+    let actual = sha256_file(&zip_path)?;
+    if actual != expected {
+        let _ = fs::remove_file(&zip_path);
+        return Err(format!(
+            "更新包 SHA256 校验失败，已取消更新（期望 {expected}，实际 {actual}）"
+        ));
+    }
+
     let (src_exe, src_dll) = extract_portable_zip(&zip_path, &work_dir.join("new"))?;
 
     #[cfg(windows)]
@@ -338,6 +393,20 @@ mod tests {
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("0.1.0-beta", "0.1.0"));
         assert!(is_newer("1.0.0", "0.9.9"));
+    }
+
+    #[test]
+    fn parse_sha256_file() {
+        // sha256("abc") 的标准测试向量
+        let hash = parse_expected_sha256(
+            "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  Minmap-0.2.0-win-x64-portable.zip\n",
+        )
+        .unwrap();
+        assert_eq!(
+            hash,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert!(parse_expected_sha256("not-a-hash").is_err());
     }
 
     #[test]

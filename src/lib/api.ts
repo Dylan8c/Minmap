@@ -1,0 +1,96 @@
+import { invoke } from '@tauri-apps/api/core'
+import type { Draft, MapDoc, RecentItem, SaveResult, XmindOpenResult } from '../types'
+
+interface OpenedFile {
+  path: string
+  name: string
+  doc: MapDoc
+}
+
+interface SavedInfo {
+  path: string
+  name: string
+}
+
+/** 与 Electron 版保持一致的 window.api 语义，底层全部走 Tauri invoke（Rust 解析/序列化/ZIP） */
+export const api: Window['api'] = {
+  async openXmindDialog(): Promise<XmindOpenResult | null> {
+    try {
+      const res = await invoke<OpenedFile | null>('open_xmind_dialog')
+      if (!res) return null
+      return { ok: true, path: res.path, name: res.name, doc: res.doc }
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
+  },
+
+  async openXmindPath(filePath: string): Promise<XmindOpenResult> {
+    try {
+      const res = await invoke<OpenedFile>('open_xmind_path', { path: filePath })
+      return { ok: true, path: res.path, name: res.name, doc: res.doc }
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
+  },
+
+  async saveXmind(args): Promise<SaveResult> {
+    try {
+      const res = await invoke<SavedInfo | null>('save_xmind', {
+        path: args.path ?? null,
+        name: args.name ?? null,
+        doc: args.doc,
+        saveAs: !!args.saveAs,
+      })
+      if (!res) return { ok: false, canceled: true }
+      return { ok: true, path: res.path, name: res.name }
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
+  },
+
+  async exportPng(dataUrl: string, suggestedName?: string) {
+    try {
+      const outPath = await invoke<string | null>('export_png', {
+        dataUrl,
+        suggestedName: suggestedName ?? null,
+      })
+      if (!outPath) return { ok: false, canceled: true }
+      return { ok: true, path: outPath }
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
+  },
+
+  async recentList(): Promise<RecentItem[]> {
+    try {
+      return await invoke<RecentItem[]>('recent_list')
+    } catch {
+      return []
+    }
+  },
+
+  async recentRemove(filePath: string): Promise<RecentItem[]> {
+    try {
+      return await invoke<RecentItem[]>('recent_remove', { path: filePath })
+    } catch {
+      return []
+    }
+  },
+
+  async draftGet(): Promise<Draft | null> {
+    try {
+      return await invoke<Draft | null>('draft_get')
+    } catch {
+      return null
+    }
+  },
+
+  async draftSave(draft: Draft): Promise<boolean> {
+    try {
+      await invoke('draft_save', { draft })
+      return true
+    } catch {
+      return false
+    }
+  },
+}

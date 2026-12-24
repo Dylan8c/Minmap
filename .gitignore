@@ -1,0 +1,9 @@
+node_modules/
+dist/
+release/
+src-tauri/target/
+.toolchain/
+*.log
+# 本地用户文档与生成目录
+/*.xmind
+src-tauri/gen/schemas/

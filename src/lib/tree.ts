@@ -1,0 +1,100 @@
+import type { LayoutMode, MapDoc, Sheet, Topic, TopicStyle } from '../types'
+
+export function uid(): string {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
+  return Math.random().toString(36).slice(2) + Date.now().toString(36)
+}
+
+export function createTopic(title: string, extra: Partial<Topic> = {}): Topic {
+  return { id: uid(), title, children: [], ...extra }
+}
+
+export function createSheet(title: string, structure: LayoutMode = 'logical-right', withHints = false): Sheet {
+  const root = createTopic('中心主题')
+  if (withHints) {
+    root.children = ['主题 1', '主题 2', '主题 3'].map((t) => createTopic(t))
+  }
+  return { id: uid(), title, root, structure }
+}
+
+export function createBlankDoc(withHints = true): MapDoc {
+  const sheet = createSheet('画布 1', 'logical-right', withHints)
+  return { sheets: [sheet], activeSheetId: sheet.id }
+}
+
+export function findTopic(root: Topic, id: string | null | undefined): Topic | null {
+  if (!id) return null
+  if (root.id === id) return root
+  for (const c of root.children) {
+    const hit = findTopic(c, id)
+    if (hit) return hit
+  }
+  return null
+}
+
+export function findParent(root: Topic, id: string): Topic | null {
+  for (const c of root.children) {
+    if (c.id === id) return root
+    const hit = findParent(c, id)
+    if (hit) return hit
+  }
+  return null
+}
+
+export function isDescendant(ancestor: Topic, id: string): boolean {
+  for (const c of ancestor.children) {
+    if (c.id === id || isDescendant(c, id)) return true
+  }
+  return false
+}
+
+export function countTopics(topic: Topic): number {
+  return 1 + topic.children.reduce((acc, c) => acc + countTopics(c), 0)
+}
+
+export function hasStyle(style?: TopicStyle): boolean {
+  if (!style) return false
+  return Object.values(style).some((v) => v !== undefined && v !== null && v !== false && v !== '')
+}
+
+/** 规范化主题字段（去掉空样式/空备注），保证落盘干净 */
+export function normalizeTopic(topic: Topic): Topic {
+  const style = topic.style ? cleanStyle(topic.style) : undefined
+  return {
+    id: topic.id || uid(),
+    title: topic.title ?? '',
+    children: (topic.children || []).map(normalizeTopic),
+    collapsed: topic.collapsed || undefined,
+    note: topic.note && topic.note.trim() ? topic.note : undefined,
+    icon: topic.icon && topic.icon.trim() ? topic.icon.trim() : undefined,
+    style: hasStyle(style) ? style : undefined,
+  }
+}
+
+export function cleanStyle(style: TopicStyle): TopicStyle {
+  const out: TopicStyle = {}
+  if (style.fill) out.fill = style.fill
+  if (style.color) out.color = style.color
+  if (style.bold) out.bold = true
+  if (style.italic) out.italic = true
+  if (typeof style.fontSize === 'number' && Number.isFinite(style.fontSize)) out.fontSize = style.fontSize
+  return out
+}
+
+export function getActiveSheet(doc: MapDoc): Sheet {
+  return doc.sheets.find((s) => s.id === doc.activeSheetId) || doc.sheets[0]
+}
+
+export function cloneDoc(doc: MapDoc): MapDoc {
+  return structuredClone(doc)
+}
+
+/** 找到主题所在的根分支索引（用于支路配色），根节点返回 -1 */
+export function branchIndexOf(root: Topic, id: string): number {
+  if (root.id === id) return -1
+  for (let i = 0; i < root.children.length; i++) {
+    const c = root.children[i]
+    if (c.id === id || findTopic(c, id)) return i
+  }
+  return -1
+}

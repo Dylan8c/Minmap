@@ -1,0 +1,32 @@
+{
+  "name": "minmap",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Minmap — 本地 XMind 脑图编辑工具（Tauri v2 + Rust + React + TypeScript + Canvas 2D）",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "tauri": "tauri",
+    "run": "tauri dev",
+    "release": "powershell -ExecutionPolicy Bypass -File scripts/build.ps1",
+    "build:app": "powershell -ExecutionPolicy Bypass -File scripts/build.ps1",
+    "build:debug": "powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -DebugBuild",
+    "sample": "node scripts/make-sample-xmind.mjs",
+    "smoke": "node scripts/smoke-cdp.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.2.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zustand": "^5.0.3"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.2.7",
+    "@types/react": "^19.0.2",
+    "@types/react-dom": "^19.0.2",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.6"
+  }
+}

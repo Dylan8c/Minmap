@@ -1,0 +1,297 @@
+import type { LayoutMode, Topic } from '../types'
+
+export interface LayoutOptions {
+  hGap: number
+  vGap: number
+  maxWidth: number
+}
+
+export const DEFAULT_LAYOUT: LayoutOptions = { hGap: 54, vGap: 14, maxWidth: 360 }
+
+export interface NodeBox {
+  topic: Topic
+  depth: number
+  branchIndex: number
+  /** 相对父节点的方向：-1 向左，1 向右/向下，0 根节点 */
+  dir: -1 | 0 | 1
+  parentId: string | null
+  x: number
+  y: number
+  w: number
+  h: number
+  lines: string[]
+  fontSize: number
+  bold: boolean
+  italic: boolean
+  padX: number
+  padY: number
+  lineHeight: number
+  hasChildren: boolean
+  hiddenCount: number
+  /** 节点图标（emoji），为空表示无图标 */
+  icon?: string
+  /** 图标占用宽度（含与文字的间距） */
+  iconWidth: number
+}
+
+export interface GraphLayout {
+  boxes: NodeBox[]
+  edges: { from: NodeBox; to: NodeBox }[]
+  width: number
+  height: number
+  mode: LayoutMode
+}
+
+let measureCtx: CanvasRenderingContext2D | null = null
+function getCtx(): CanvasRenderingContext2D {
+  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d')!
+  return measureCtx
+}
+
+export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const lines: string[] = []
+  for (const para of text.split(/\r?\n/)) {
+    if (para === '') {
+      lines.push('')
+      continue
+    }
+    let line = ''
+    for (const ch of para) {
+      const test = line + ch
+      if (ctx.measureText(test).width > maxWidth && line !== '') {
+        lines.push(line)
+        line = ch
+      } else {
+        line = test
+      }
+    }
+    if (line !== '') lines.push(line)
+  }
+  return lines.length ? lines : ['']
+}
+
+function countDescendants(topic: Topic): number {
+  return topic.children.reduce((acc, c) => acc + 1 + countDescendants(c), 0)
+}
+
+interface Meta {
+  topic: Topic
+  depth: number
+  branchIndex: number
+  dir: -1 | 0 | 1
+  parentId: string | null
+  lines: string[]
+  w: number
+  h: number
+  fontSize: number
+  bold: boolean
+  italic: boolean
+  padX: number
+  padY: number
+  lineHeight: number
+  hasChildren: boolean
+  hiddenCount: number
+  icon?: string
+  iconWidth: number
+  children: Meta[]
+  x: number
+  y: number
+  span: number
+}
+
+export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Partial<LayoutOptions> = {}): GraphLayout {
+  const opts: LayoutOptions = { ...DEFAULT_LAYOUT, ...partial }
+  const ctx = getCtx()
+  const verticalMode = mode === 'org'
+
+  const measure = (topic: Topic, depth: number, branchIndex: number, dir: -1 | 0 | 1, parentId: string | null): Meta => {
+    const fontSize = topic.style?.fontSize ?? (depth === 0 ? 16 : depth === 1 ? 14 : 13)
+    const bold = topic.style?.bold ?? depth <= 1
+    const italic = !!topic.style?.italic
+    const font = `${italic ? 'italic ' : ''}${bold ? '600 ' : ''}${fontSize}px "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif`
+    const padX = depth === 0 ? 18 : 12
+    const padY = depth === 0 ? 10 : 7
+    const lineHeight = Math.floor(fontSize * 1.5)
+    ctx.font = font
+    const icon = topic.icon?.trim() || undefined
+    const iconWidth = icon ? Math.ceil(fontSize * 1.25) + 6 : 0
+    const limit = Math.max(60, (depth === 0 ? opts.maxWidth + 30 : opts.maxWidth) - iconWidth)
+    const lines = wrapText(ctx, topic.title || ' ', limit)
+    let maxLineW = 0
+    for (const l of lines) maxLineW = Math.max(maxLineW, ctx.measureText(l).width)
+    const w = Math.max(depth === 0 ? 78 : 44, Math.ceil(maxLineW) + iconWidth + padX * 2)
+    const h = lines.length * lineHeight + padY * 2
+
+    const visible = topic.collapsed && topic.children.length > 0 ? [] : topic.children
+    const kids: Meta[] = []
+    const half = Math.ceil(visible.length / 2)
+    visible.forEach((child, i) => {
+      let childDir: -1 | 0 | 1
+      if (mode === 'mindmap') {
+        // 根节点左右分叉；根节点以下的分支必须继承所在侧的方向，否则左侧子树会反向重叠
+        childDir = depth === 0 ? (i < half ? 1 : -1) : dir
+      } else if (mode === 'logical-left') childDir = -1
+      else if (mode === 'org') childDir = 0
+      else childDir = 1
+      kids.push(measure(child, depth + 1, depth === 0 ? i : branchIndex, childDir, topic.id))
+    })
+    return {
+      topic,
+      depth,
+      branchIndex,
+      dir,
+      parentId,
+      lines,
+      w,
+      h,
+      fontSize,
+      bold,
+      italic,
+      padX,
+      padY,
+      lineHeight,
+      hasChildren: topic.children.length > 0,
+      hiddenCount: topic.collapsed ? countDescendants(topic) : 0,
+      icon,
+      iconWidth,
+      children: kids,
+      x: 0,
+      y: 0,
+      span: 0,
+    }
+  }
+
+  const computeSpan = (m: Meta): number => {
+    if (verticalMode) {
+      if (m.children.length === 0) return (m.span = m.w)
+      const total = m.children.reduce((a, c) => a + computeSpan(c), 0) + opts.hGap * (m.children.length - 1)
+      return (m.span = Math.max(m.w, total))
+    }
+    if (m.children.length === 0) return (m.span = m.h)
+    const total = m.children.reduce((a, c) => a + computeSpan(c), 0) + opts.vGap * (m.children.length - 1)
+    return (m.span = Math.max(m.h, total))
+  }
+
+  /** 水平方向布局：逻辑图 / 思维导图（递归，dir 决定向左右延伸） */
+  const placeHorizontal = (m: Meta, xLeft: number, top: number) => {
+    m.x = xLeft
+    m.y = top + (m.span - m.h) / 2
+    if (m.children.length === 0) return
+    const total =
+      m.children.reduce((a, c) => a + c.span, 0) + opts.vGap * Math.max(0, m.children.length - 1)
+    let cy = top + (m.span - total) / 2
+    for (const child of m.children) {
+      const cx = child.dir < 0 ? m.x - opts.hGap - child.w : m.x + m.w + opts.hGap
+      placeHorizontal(child, cx, cy)
+      cy += child.span + opts.vGap
+    }
+  }
+
+  /** 纵向布局：组织结构图（自上而下） */
+  const placeVertical = (m: Meta, left: number, top: number) => {
+    m.x = left + (m.span - m.w) / 2
+    m.y = top
+    if (m.children.length === 0) return
+    const total =
+      m.children.reduce((a, c) => a + c.span, 0) + opts.hGap * Math.max(0, m.children.length - 1)
+    let cx = left + (m.span - total) / 2
+    for (const child of m.children) {
+      placeVertical(child, cx, m.y + m.h + opts.vGap)
+      cx += child.span + opts.hGap
+    }
+  }
+
+  const rootMeta = measure(rootTopic, 0, -1, 0, null)
+
+  if (verticalMode) {
+    computeSpan(rootMeta)
+    placeVertical(rootMeta, 0, 0)
+  } else if (mode === 'mindmap') {
+    // 根节点垂直居中，左右两侧分支分别排版
+    const right = rootMeta.children.filter((c) => c.dir > 0)
+    const left = rootMeta.children.filter((c) => c.dir < 0)
+    const totalOf = (list: Meta[]) =>
+      list.reduce((a, c) => a + computeSpan(c), 0) + opts.vGap * Math.max(0, list.length - 1)
+    const rightTotal = totalOf(right)
+    const leftTotal = totalOf(left)
+    const contentH = Math.max(rootMeta.h, rightTotal, leftTotal)
+
+    rootMeta.x = 0
+    rootMeta.y = (contentH - rootMeta.h) / 2
+    rootMeta.span = contentH
+
+    let cy = (contentH - rightTotal) / 2
+    for (const child of right) {
+      placeHorizontal(child, rootMeta.w + opts.hGap, cy)
+      cy += child.span + opts.vGap
+    }
+    cy = (contentH - leftTotal) / 2
+    for (const child of left) {
+      placeHorizontal(child, -opts.hGap - child.w, cy)
+      cy += child.span + opts.vGap
+    }
+  } else {
+    computeSpan(rootMeta)
+    placeHorizontal(rootMeta, 0, 0)
+  }
+
+  // 归一化坐标到 (0,0)
+  const metas: Meta[] = []
+  const collectMetas = (m: Meta, parentId: string | null) => {
+    metas.push(m)
+    m.parentId = parentId
+    for (const c of m.children) collectMetas(c, m.topic.id)
+  }
+  collectMetas(rootMeta, null)
+  let minX = Infinity
+  let minY = Infinity
+  for (const m of metas) {
+    minX = Math.min(minX, m.x)
+    minY = Math.min(minY, m.y)
+  }
+
+  const boxByMeta = new Map<Meta, NodeBox>()
+  const boxes: NodeBox[] = []
+  for (const m of metas) {
+    const box: NodeBox = {
+      topic: m.topic,
+      depth: m.depth,
+      branchIndex: m.branchIndex,
+      dir: m.dir,
+      parentId: m.parentId,
+      x: m.x - minX,
+      y: m.y - minY,
+      w: m.w,
+      h: m.h,
+      lines: m.lines,
+      fontSize: m.fontSize,
+      bold: m.bold,
+      italic: m.italic,
+      padX: m.padX,
+      padY: m.padY,
+      lineHeight: m.lineHeight,
+      hasChildren: m.hasChildren,
+      hiddenCount: m.hiddenCount,
+      icon: m.icon,
+      iconWidth: m.iconWidth,
+    }
+    boxByMeta.set(m, box)
+    boxes.push(box)
+  }
+
+  const edges: { from: NodeBox; to: NodeBox }[] = []
+  for (const m of metas) {
+    const from = boxByMeta.get(m)!
+    for (const c of m.children) {
+      edges.push({ from, to: boxByMeta.get(c)! })
+    }
+  }
+
+  let width = 0
+  let height = 0
+  for (const b of boxes) {
+    width = Math.max(width, b.x + b.w)
+    height = Math.max(height, b.y + b.h)
+  }
+  return { boxes, edges, width, height, mode }
+}

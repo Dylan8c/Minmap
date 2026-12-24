@@ -1,0 +1,246 @@
+mod store;
+mod xmind;
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use base64::Engine;
+use serde::Serialize;
+use serde_json::Value;
+use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
+
+use store::{AppStore, RecentItem};
+use xmind::MapDoc;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenedFile {
+    path: String,
+    name: String,
+    doc: MapDoc,
+}
+
+#[derive(Serialize)]
+struct SavedInfo {
+    path: String,
+    name: String,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn file_stem_name(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "未命名".to_string())
+}
+
+fn remember_recent(state: &State<'_, AppStore>, path: &Path, name: &str) {
+    let path_str = path.to_string_lossy().to_string();
+    if let Ok(mut data) = state.data.lock() {
+        data.recent.retain(|r| r.path != path_str);
+        data.recent.insert(
+            0,
+            RecentItem {
+                path: path_str,
+                name: name.to_string(),
+                opened_at: now_ms(),
+            },
+        );
+        data.recent.truncate(20);
+    }
+    state.save();
+}
+
+fn open_file_impl(state: &State<'_, AppStore>, path: &Path) -> Result<OpenedFile, String> {
+    let doc = xmind::read_xmind(path)?;
+    let name = file_stem_name(path);
+    remember_recent(state, path, &name);
+    Ok(OpenedFile {
+        path: path.to_string_lossy().to_string(),
+        name,
+        doc,
+    })
+}
+
+fn pick_file_blocking(app: &tauri::AppHandle, xmind: bool) -> Option<PathBuf> {
+    let (tx, rx) = mpsc::channel();
+    let mut builder = app.dialog().file();
+    if xmind {
+        builder = builder.add_filter("XMind 文件", &["xmind"]);
+    }
+    builder.pick_file(move |fp| {
+        let _ = tx.send(fp);
+    });
+    let picked = rx.recv().ok().flatten()?;
+    picked.into_path().ok()
+}
+
+fn save_file_blocking(app: &tauri::AppHandle, filter_name: &str, ext: &str, default_name: &str) -> Option<PathBuf> {
+    let (tx, rx) = mpsc::channel();
+    app.dialog()
+        .file()
+        .add_filter(filter_name, &[ext])
+        .set_file_name(default_name)
+        .save_file(move |fp| {
+            let _ = tx.send(fp);
+        });
+    let picked = rx.recv().ok().flatten()?;
+    let mut target = picked.into_path().ok()?;
+    let has_ext = target
+        .extension()
+        .map(|e| e.eq_ignore_ascii_case(ext))
+        .unwrap_or(false);
+    if !has_ext {
+        target.set_extension(ext);
+    }
+    Some(target)
+}
+
+#[tauri::command]
+async fn open_xmind_dialog(app: tauri::AppHandle) -> Result<Option<OpenedFile>, String> {
+    let Some(path) = pick_file_blocking(&app, true) else {
+        return Ok(None);
+    };
+    let state = app.state::<AppStore>();
+    Ok(Some(open_file_impl(&state, &path)?))
+}
+
+#[tauri::command]
+async fn open_xmind_path(app: tauri::AppHandle, path: String) -> Result<OpenedFile, String> {
+    let state = app.state::<AppStore>();
+    open_file_impl(&state, Path::new(&path))
+}
+
+#[tauri::command]
+async fn save_xmind(
+    app: tauri::AppHandle,
+    path: Option<String>,
+    name: Option<String>,
+    doc: MapDoc,
+    save_as: Option<bool>,
+) -> Result<Option<SavedInfo>, String> {
+    let target = match path {
+        Some(p) if !save_as.unwrap_or(false) && !p.is_empty() => PathBuf::from(p),
+        _ => {
+            let default_name = format!("{}.xmind", name.unwrap_or_else(|| "未命名".to_string()));
+            match save_file_blocking(&app, "XMind 文件", "xmind", &default_name) {
+                Some(p) => p,
+                None => return Ok(None),
+            }
+        }
+    };
+    xmind::write_xmind(&target, &doc)?;
+    let saved_name = file_stem_name(&target);
+    let state = app.state::<AppStore>();
+    remember_recent(&state, &target, &saved_name);
+    Ok(Some(SavedInfo {
+        path: target.to_string_lossy().to_string(),
+        name: saved_name,
+    }))
+}
+
+#[tauri::command]
+async fn export_png(
+    app: tauri::AppHandle,
+    data_url: String,
+    suggested_name: Option<String>,
+) -> Result<Option<String>, String> {
+    let default_name = format!("{}.png", suggested_name.unwrap_or_else(|| "脑图".to_string()));
+    let Some(target) = save_file_blocking(&app, "PNG 图片", "png", &default_name) else {
+        return Ok(None);
+    };
+    let b64 = data_url
+        .split_once(',')
+        .map(|(_, d)| d)
+        .unwrap_or(&data_url);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|e| format!("图片数据无效：{e}"))?;
+    std::fs::write(&target, bytes).map_err(|e| format!("写入 PNG 失败：{e}"))?;
+    Ok(Some(target.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+fn recent_list(state: State<'_, AppStore>) -> Vec<RecentItem> {
+    state
+        .data
+        .lock()
+        .map(|d| d.recent.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn recent_remove(state: State<'_, AppStore>, path: String) -> Vec<RecentItem> {
+    if let Ok(mut data) = state.data.lock() {
+        data.recent.retain(|r| r.path != path);
+    }
+    state.save();
+    state
+        .data
+        .lock()
+        .map(|d| d.recent.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn draft_get(state: State<'_, AppStore>) -> Option<Value> {
+    state.data.lock().ok().and_then(|d| d.draft.clone())
+}
+
+#[tauri::command]
+fn draft_save(state: State<'_, AppStore>, draft: Value) -> Result<(), String> {
+    {
+        let mut data = state.data.lock().map_err(|_| "本地存储锁定失败".to_string())?;
+        data.draft = Some(draft);
+    }
+    state.save();
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let data_env = std::env::var_os("MIND_XMIND_USER_DATA");
+            let dir = match &data_env {
+                Some(v) => PathBuf::from(v),
+                None => app.path().app_data_dir()?,
+            };
+            std::fs::create_dir_all(&dir).ok();
+            app.manage(AppStore::load(&dir));
+
+            // 手动创建主窗口：指定 MIND_XMIND_USER_DATA 时让 WebView2 使用独立数据目录，
+            // 避免测试/隔离运行与已打开的应用实例争用同一个 EBWebView 目录
+            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("Minmap")
+                .inner_size(1440.0, 920.0)
+                .min_inner_size(1024.0, 640.0)
+                .center();
+            if data_env.is_some() {
+                builder = builder.data_directory(dir.join("webview2"));
+            }
+            builder.build()?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            open_xmind_dialog,
+            open_xmind_path,
+            save_xmind,
+            export_png,
+            recent_list,
+            recent_remove,
+            draft_get,
+            draft_save
+        ])
+        .run(tauri::generate_context!())
+        .expect("启动 Minmap 失败");
+}

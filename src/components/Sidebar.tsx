@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useStore } from '../store'
 import Icon from './Icons'
 
@@ -7,6 +8,12 @@ export default function Sidebar() {
   const removeRecent = useStore((s) => s.removeRecent)
   const openFromDialog = useStore((s) => s.openFromDialog)
   const newDoc = useStore((s) => s.newDoc)
+  const [recentQuery, setRecentQuery] = useState('')
+
+  const q = recentQuery.trim().toLowerCase()
+  const filtered = q
+    ? recent.filter((r) => r.name.toLowerCase().includes(q) || r.path.toLowerCase().includes(q))
+    : recent
 
   return (
     <aside className="sidebar">
@@ -14,7 +21,22 @@ export default function Sidebar() {
         <div className="sidebar-title">
           <Icon name="folderOpen" />
           <span>最近文件</span>
-          <span className="head-count">{recent.length}</span>
+          <span className="head-count">{q ? `${filtered.length}/${recent.length}` : recent.length}</span>
+        </div>
+        <div className="recent-search">
+          <Icon name="search" size={13} />
+          <input
+            type="text"
+            value={recentQuery}
+            placeholder="搜索最近文件…"
+            spellCheck={false}
+            onChange={(e) => setRecentQuery(e.target.value)}
+          />
+          {recentQuery && (
+            <button className="recent-search-clear" onClick={() => setRecentQuery('')} title="清空搜索">
+              <Icon name="close" size={11} />
+            </button>
+          )}
         </div>
         <div className="recent-list">
           {recent.length === 0 && (
@@ -26,7 +48,12 @@ export default function Sidebar() {
               <div className="recent-empty-sub">点击「打开」或把 .xmind 拖进窗口</div>
             </div>
           )}
-          {recent.map((r) => (
+          {recent.length > 0 && filtered.length === 0 && (
+            <div className="recent-empty">
+              <div className="recent-empty-sub">没有匹配「{recentQuery.trim()}」的最近文件</div>
+            </div>
+          )}
+          {filtered.map((r) => (
             <div key={r.path} className="recent-item" onClick={() => openPath(r.path)} title={r.path}>
               <span className="recent-icon">
                 <Icon name="map" size={14} />
@@ -48,67 +75,6 @@ export default function Sidebar() {
             </div>
           ))}
         </div>
-      </div>
-
-      <div className="sidebar-section">
-        <div className="sidebar-title">
-          <Icon name="shortcut" />
-          <span>快捷键</span>
-        </div>
-        <ul className="shortcut-list">
-          <li>
-            <kbd>Tab</kbd>
-            <span>添加子节点</span>
-          </li>
-          <li>
-            <kbd>Enter</kbd>
-            <span>添加同级节点</span>
-          </li>
-          <li>
-            <kbd>F2</kbd>
-            <span>编辑节点</span>
-          </li>
-          <li>
-            <kbd>Delete</kbd>
-            <span>删除节点</span>
-          </li>
-          <li>
-            <kbd>Ctrl</kbd>+<kbd>F</kbd>
-            <span>搜索节点</span>
-          </li>
-          <li>
-            <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd>
-            <span>复制粘贴节点</span>
-          </li>
-          <li>
-            <kbd>Ctrl</kbd>+<kbd>Z</kbd>
-            <span>撤销</span>
-          </li>
-          <li>
-            <kbd>Ctrl</kbd>+<kbd>Y</kbd>
-            <span>重做</span>
-          </li>
-          <li>
-            <kbd>Ctrl</kbd>+<kbd>S</kbd>
-            <span>保存</span>
-          </li>
-          <li>
-            <kbd>Ctrl</kbd>+<kbd>O</kbd>
-            <span>打开</span>
-          </li>
-          <li>
-            <kbd>Ctrl</kbd>+<kbd>N</kbd>
-            <span>新建标签页</span>
-          </li>
-          <li>
-            <kbd>Ctrl</kbd>+<kbd>W</kbd>
-            <span>关闭标签页</span>
-          </li>
-          <li>
-            <kbd>Ctrl</kbd>+<kbd>Tab</kbd>
-            <span>切换标签页</span>
-          </li>
-        </ul>
       </div>
 
       <div className="sidebar-foot">

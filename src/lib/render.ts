@@ -1,5 +1,12 @@
 import type { GraphLayout, NodeBox } from './layout'
-import type { DropPosition, LayoutMode, ThemePalette } from '../types'
+import type { DropPosition, EdgeStyle, LayoutMode, NodeShape, Relationship, Sheet, ThemePalette, Topic } from '../types'
+
+export interface Viewport {
+  x: number
+  y: number
+  w: number
+  h: number
+}
 
 export interface DrawOptions {
   selectedId: string | null
@@ -10,12 +17,18 @@ export interface DrawOptions {
   matchIds?: Set<string>
   /** 导出时不画交互态 */
   exportMode?: boolean
+  /** 可视区域（世界坐标），用于只绘制视口内的节点/连线 */
+  viewport?: Viewport
+  /** 当前画布（用于绘制连线样式、关系线、外框、概要） */
+  sheet?: Sheet
 }
 
 export const TOGGLE_RADIUS = 7.5
+export const LINK_BADGE_RADIUS = 10
 
 export function branchColor(palette: ThemePalette, box: NodeBox): string {
   if (box.depth === 0) return palette.rootFill
+  if (box.branchColor) return box.branchColor
   const idx = Math.max(0, box.branchIndex)
   return palette.branchColors[idx % palette.branchColors.length]
 }
@@ -63,6 +76,8 @@ export function boxFill(box: NodeBox, palette: ThemePalette): string {
 
 export function boxTextColor(box: NodeBox, palette: ThemePalette): string {
   if (box.topic.style?.color) return box.topic.style.color
+  // 下划线形状不填充底色，文字使用画布上的常规文字色
+  if (box.topic.style?.shape === 'underline') return palette.nodeText
   if (box.depth === 0) return palette.rootText
   if (box.depth === 1) return contrastText(boxFill(box, palette))
   if (box.topic.style?.fill) return contrastText(box.topic.style.fill)
@@ -73,67 +88,432 @@ export function boxFont(box: NodeBox): string {
   return `${box.italic ? 'italic ' : ''}${box.bold ? '600 ' : ''}${box.fontSize}px "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif`
 }
 
-/** 在已设置好坐标变换的 ctx 上绘制整张脑图（边、节点、折叠按钮、选中/拖拽态） */
-export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, palette: ThemePalette, opts: DrawOptions) {
-  const { selectedId, dragId = null, dropTargetId = null, dropPos = 'child', matchIds, exportMode = false } = opts
+function boxShape(box: NodeBox): NodeShape {
+  const s = box.topic.style?.shape
+  return s === 'rect' || s === 'pill' || s === 'underline' || s === 'rounded' ? s : 'rounded'
+}
 
-  // 1. 连线
-  for (const e of layout.edges) {
-    const color = branchColor(palette, e.to)
-    ctx.strokeStyle = hexToRgba(color, palette.dark ? 0.75 : 0.68)
-    ctx.lineWidth = e.from.depth === 0 ? 2 : 1.6
-    ctx.beginPath()
-    if (layout.mode === 'org') {
-      const x1 = e.from.x + e.from.w / 2
-      const y1 = e.from.y + e.from.h
-      const x2 = e.to.x + e.to.w / 2
-      const y2 = e.to.y
+function shapeRadius(box: NodeBox, shape: NodeShape): number {
+  if (shape === 'rect') return 0
+  if (shape === 'pill') return Math.min(box.h / 2, 22)
+  if (shape === 'underline') return 6
+  return box.depth === 0 ? 12 : 9
+}
+
+/** 超链接徽标圆心（世界坐标） */
+export function linkBadgeCenter(box: NodeBox): { x: number; y: number } {
+  return { x: box.x + box.w - 11, y: box.y + 11 }
+}
+
+/** 备注徽标圆心（世界坐标；有链接时排在链接左侧） */
+export function noteBadgeCenter(box: NodeBox): { x: number; y: number } {
+  return { x: box.x + box.w - (box.topic.href ? 27 : 11), y: box.y + 11 }
+}
+
+function rectVisible(x: number, y: number, w: number, h: number, vp: Viewport | undefined, pad = 24): boolean {
+  if (!vp) return true
+  return x + w >= vp.x - pad && x <= vp.x + vp.w + pad && y + h >= vp.y - pad && y <= vp.y + vp.h + pad
+}
+
+function drawBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number, glyph: string, color: string, textColor = '#ffffff') {
+  ctx.beginPath()
+  ctx.arc(cx, cy, 7, 0, Math.PI * 2)
+  ctx.fillStyle = color
+  ctx.fill()
+  ctx.fillStyle = textColor
+  ctx.font = '700 10px "Segoe UI", "Microsoft YaHei", sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(glyph, cx, cy + 0.5)
+  ctx.textAlign = 'left'
+}
+
+interface Point {
+  x: number
+  y: number
+}
+export interface RelGeometry {
+  p0: Point
+  p1: Point
+  p2: Point
+  mid: Point
+  angle: number
+}
+
+function rectEdgePoint(box: NodeBox, toward: Point): Point {
+  const cx = box.x + box.w / 2
+  const cy = box.y + box.h / 2
+  const dx = toward.x - cx
+  const dy = toward.y - cy
+  if (dx === 0 && dy === 0) return { x: cx, y: cy }
+  const tx = dx !== 0 ? box.w / 2 / Math.abs(dx) : Infinity
+  const ty = dy !== 0 ? box.h / 2 / Math.abs(dy) : Infinity
+  const t = Math.min(tx, ty)
+  return { x: cx + dx * t, y: cy + dy * t }
+}
+
+/** 计算两个节点之间关系线的二次贝塞尔几何，供绘制与命中检测共用 */
+export function relationshipGeometry(from: NodeBox, to: NodeBox): RelGeometry {
+  const c0 = { x: from.x + from.w / 2, y: from.y + from.h / 2 }
+  const c2 = { x: to.x + to.w / 2, y: to.y + to.h / 2 }
+  const dx = c2.x - c0.x
+  const dy = c2.y - c0.y
+  const len = Math.hypot(dx, dy) || 1
+  const ux = dx / len
+  const uy = dy / len
+  const p0 = rectEdgePoint(from, c2)
+  const p2 = rectEdgePoint(to, c0)
+  const mx = (p0.x + p2.x) / 2
+  const my = (p0.y + p2.y) / 2
+  const bend = Math.min(64, Math.max(22, len * 0.16)) * (ux >= 0 ? 1 : -1)
+  const p1 = { x: mx - uy * bend * 0.6, y: my + ux * bend * 0.6 }
+  const mid = {
+    x: 0.25 * p0.x + 0.5 * p1.x + 0.25 * p2.x,
+    y: 0.25 * p0.y + 0.5 * p1.y + 0.25 * p2.y,
+  }
+  const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x)
+  return { p0, p1, p2, mid, angle }
+}
+
+/** 采样关系线，用于双击命中检测 */
+export function relationshipSamples(g: RelGeometry, steps = 24): Point[] {
+  const pts: Point[] = []
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps
+    const mt = 1 - t
+    pts.push({
+      x: mt * mt * g.p0.x + 2 * mt * t * g.p1.x + t * t * g.p2.x,
+      y: mt * mt * g.p0.y + 2 * mt * t * g.p1.y + t * t * g.p2.y,
+    })
+  }
+  return pts
+}
+
+function drawLabelPill(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  cy: number,
+  color: string,
+  palette: ThemePalette,
+) {
+  ctx.font = '600 11px "Segoe UI", "Microsoft YaHei", sans-serif'
+  const tw = ctx.measureText(text).width
+  const w = tw + 14
+  const h = 20
+  ctx.beginPath()
+  ctx.roundRect(cx - w / 2, cy - h / 2, w, h, 10)
+  ctx.fillStyle = palette.dark ? '#2a3040' : '#ffffff'
+  ctx.fill()
+  ctx.strokeStyle = hexToRgba(color, 0.55)
+  ctx.lineWidth = 1.2
+  ctx.stroke()
+  ctx.fillStyle = color
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(text, cx, cy + 0.5)
+  ctx.textAlign = 'left'
+}
+
+function drawEdge(
+  ctx: CanvasRenderingContext2D,
+  from: NodeBox,
+  to: NodeBox,
+  mode: LayoutMode,
+  edgeStyle: EdgeStyle,
+  color: string,
+) {
+  ctx.strokeStyle = hexToRgba(color, 0.72)
+  ctx.lineWidth = from.depth === 0 ? 2 : 1.6
+  ctx.beginPath()
+  if (mode === 'org') {
+    const x1 = from.x + from.w / 2
+    const y1 = from.y + from.h
+    const x2 = to.x + to.w / 2
+    const y2 = to.y
+    if (edgeStyle === 'straight') {
+      ctx.moveTo(x1, y1)
+      ctx.lineTo(x2, y2)
+    } else if (edgeStyle === 'elbow') {
       const midY = y1 + (y2 - y1) / 2
       ctx.moveTo(x1, y1)
       ctx.lineTo(x1, midY)
       ctx.lineTo(x2, midY)
       ctx.lineTo(x2, y2)
     } else {
-      const left = e.to.dir < 0
-      const x1 = left ? e.from.x : e.from.x + e.from.w
-      const y1 = e.from.y + e.from.h / 2
-      const x2 = left ? e.to.x + e.to.w : e.to.x
-      const y2 = e.to.y + e.to.h / 2
+      const c1 = y1 + (y2 - y1) * 0.5
+      const c2 = y1 + (y2 - y1) * 0.5
+      ctx.moveTo(x1, y1)
+      ctx.bezierCurveTo(x1, c1, x2, c2, x2, y2)
+    }
+  } else {
+    const left = to.dir < 0
+    const x1 = left ? from.x : from.x + from.w
+    const y1 = from.y + from.h / 2
+    const x2 = left ? to.x + to.w : to.x
+    const y2 = to.y + to.h / 2
+    if (edgeStyle === 'straight') {
+      ctx.moveTo(x1, y1)
+      ctx.lineTo(x2, y2)
+    } else if (edgeStyle === 'elbow') {
+      const midX = (x1 + x2) / 2
+      ctx.moveTo(x1, y1)
+      ctx.lineTo(midX, y1)
+      ctx.lineTo(midX, y2)
+      ctx.lineTo(x2, y2)
+    } else {
       const mx = (x1 + x2) / 2
       ctx.moveTo(x1, y1)
       ctx.bezierCurveTo(mx, y1, mx, y2, x2, y2)
     }
+  }
+  ctx.stroke()
+}
+
+function drawBoundaries(ctx: CanvasRenderingContext2D, layout: GraphLayout, palette: ThemePalette, vp: Viewport | undefined, sheet?: Sheet) {
+  if (!sheet?.boundaries?.length) return
+  const byId = new Map<string, NodeBox>()
+  const parentOf = new Map<string, string | null>()
+  for (const b of layout.boxes) {
+    byId.set(b.topic.id, b)
+    parentOf.set(b.topic.id, b.parentId)
+  }
+  for (const boundary of sheet.boundaries) {
+    const rootBox = byId.get(boundary.topicId)
+    if (!rootBox) continue
+    let minX = rootBox.x
+    let minY = rootBox.y
+    let maxX = rootBox.x + rootBox.w
+    let maxY = rootBox.y + rootBox.h
+    // 包含该节点及其全部可见子孙节点
+    for (const b of layout.boxes) {
+      let inBranch = b.topic.id === boundary.topicId
+      let cur: string | null = parentOf.get(b.topic.id) || null
+      let guard = 0
+      while (!inBranch && cur && guard++ < 1000) {
+        if (cur === boundary.topicId) inBranch = true
+        cur = parentOf.get(cur) || null
+      }
+      if (!inBranch) continue
+      minX = Math.min(minX, b.x)
+      minY = Math.min(minY, b.y)
+      maxX = Math.max(maxX, b.x + b.w)
+      maxY = Math.max(maxY, b.y + b.h)
+    }
+    const pad = 16
+    const x = minX - pad
+    const y = minY - pad
+    const w = maxX - minX + pad * 2
+    const h = maxY - minY + pad * 2
+    if (!rectVisible(x, y, w, h, vp, 40)) continue
+    const color = branchColor(palette, rootBox)
+    ctx.save()
+    ctx.beginPath()
+    ctx.roundRect(x, y, w, h, 14)
+    ctx.fillStyle = hexToRgba(color, palette.dark ? 0.10 : 0.07)
+    ctx.fill()
+    ctx.setLineDash([6, 4])
+    ctx.strokeStyle = hexToRgba(color, 0.6)
+    ctx.lineWidth = 1.6
     ctx.stroke()
+    ctx.setLineDash([])
+    if (boundary.title) {
+      ctx.font = '600 11px "Segoe UI", "Microsoft YaHei", sans-serif'
+      const pillW = ctx.measureText(boundary.title).width + 14
+      ctx.beginPath()
+      ctx.roundRect(x + 10, y - 10, pillW, 20, 10)
+      ctx.fillStyle = color
+      ctx.fill()
+      ctx.fillStyle = '#ffffff'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(boundary.title, x + 17, y + 0.5)
+    }
+    ctx.restore()
+  }
+}
+
+function drawSummaries(ctx: CanvasRenderingContext2D, layout: GraphLayout, palette: ThemePalette, vp: Viewport | undefined, sheet?: Sheet) {
+  if (!sheet?.summaries?.length) return
+  const byId = new Map<string, NodeBox>()
+  for (const b of layout.boxes) byId.set(b.topic.id, b)
+  for (const s of sheet.summaries) {
+    const box = byId.get(s.topicId)
+    if (!box) continue
+    const color = branchColor(palette, box)
+    const title = s.title || '概要'
+    ctx.save()
+    ctx.strokeStyle = hexToRgba(color, 0.85)
+    ctx.fillStyle = hexToRgba(color, 0.85)
+    ctx.lineWidth = 1.8
+    ctx.beginPath()
+    let labelX = 0
+    let labelY = 0
+    const horizontal = layout.mode !== 'org'
+    if (horizontal) {
+      const leftSide = layout.mode === 'logical-left' || (layout.mode !== 'mindmap' && box.dir < 0) || (layout.mode === 'mindmap' && box.dir < 0)
+      const bx = leftSide ? box.x - 18 : box.x + box.w + 18
+      const tickX = leftSide ? bx - 8 : bx + 8
+      const y1 = box.y
+      const y2 = box.y + box.h
+      const midY = (y1 + y2) / 2
+      ctx.moveTo(leftSide ? box.x - 8 : box.x + box.w + 8, y1)
+      ctx.lineTo(bx, y1)
+      ctx.lineTo(bx, y2)
+      ctx.lineTo(leftSide ? box.x - 8 : box.x + box.w + 8, y2)
+      ctx.moveTo(bx, midY)
+      ctx.lineTo(tickX, midY)
+      labelX = leftSide ? bx - 46 : bx + 46
+      labelY = midY
+      if (!rectVisible(box.x - 110, box.y - 20, box.w + 220, box.h + 40, vp, 20)) {
+        ctx.restore()
+        continue
+      }
+    } else {
+      const by = box.y + box.h + 18
+      const x1 = box.x
+      const x2 = box.x + box.w
+      const midX = (x1 + x2) / 2
+      ctx.moveTo(x1, box.y + box.h + 8)
+      ctx.lineTo(x1, by)
+      ctx.lineTo(x2, by)
+      ctx.lineTo(x2, box.y + box.h + 8)
+      ctx.moveTo(midX, by)
+      ctx.lineTo(midX, by + 8)
+      labelX = midX
+      labelY = by + 22
+      if (!rectVisible(box.x - 20, box.y, box.w + 40, box.h + 80, vp, 20)) {
+        ctx.restore()
+        continue
+      }
+    }
+    ctx.stroke()
+    ctx.restore()
+    drawLabelPill(ctx, title, labelX, labelY, color, palette)
+  }
+}
+
+function drawRelationships(ctx: CanvasRenderingContext2D, layout: GraphLayout, palette: ThemePalette, vp: Viewport | undefined, sheet?: Sheet) {
+  const rels: Relationship[] = sheet?.relationships || []
+  if (!rels.length) return
+  const byId = new Map<string, NodeBox>()
+  for (const b of layout.boxes) byId.set(b.topic.id, b)
+  for (const rel of rels) {
+    const from = byId.get(rel.from)
+    const to = byId.get(rel.to)
+    if (!from || !to) continue
+    const g = relationshipGeometry(from, to)
+    if (
+      !rectVisible(
+        Math.min(from.x, to.x, g.mid.x) - 20,
+        Math.min(from.y, to.y, g.mid.y) - 20,
+        Math.abs(from.x - to.x) + from.w + to.w + 40,
+        Math.abs(from.y - to.y) + from.h + to.h + 40,
+        vp,
+        20,
+      )
+    ) {
+      continue
+    }
+    const color = palette.selection
+    ctx.save()
+    ctx.strokeStyle = color
+    ctx.lineWidth = 1.8
+    ctx.setLineDash([6, 4])
+    ctx.beginPath()
+    ctx.moveTo(g.p0.x, g.p0.y)
+    ctx.quadraticCurveTo(g.p1.x, g.p1.y, g.p2.x, g.p2.y)
+    ctx.stroke()
+    ctx.setLineDash([])
+    // 箭头
+    const headLen = 9
+    ctx.fillStyle = color
+    ctx.beginPath()
+    ctx.moveTo(g.p2.x, g.p2.y)
+    ctx.lineTo(g.p2.x - headLen * Math.cos(g.angle - 0.45), g.p2.y - headLen * Math.sin(g.angle - 0.45))
+    ctx.lineTo(g.p2.x - headLen * Math.cos(g.angle + 0.45), g.p2.y - headLen * Math.sin(g.angle + 0.45))
+    ctx.closePath()
+    ctx.fill()
+    ctx.restore()
+    if (rel.label && rel.label.trim()) {
+      drawLabelPill(ctx, rel.label.trim(), g.mid.x, g.mid.y - 12, color, palette)
+    }
+  }
+}
+
+/** 在已设置好坐标变换的 ctx 上绘制整张脑图（边、节点、折叠按钮、选中/拖拽态） */
+export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, palette: ThemePalette, opts: DrawOptions) {
+  const {
+    selectedId,
+    dragId = null,
+    dropTargetId = null,
+    dropPos = 'child',
+    matchIds,
+    exportMode = false,
+    viewport,
+    sheet,
+  } = opts
+  const edgeStyle: EdgeStyle = sheet?.edgeStyle || 'curve'
+
+  // 0. 外框（分组）在底层
+  drawBoundaries(ctx, layout, palette, viewport, sheet)
+
+  // 1. 连线（只绘制视口附近的）
+  for (const e of layout.edges) {
+    const minX = Math.min(e.from.x, e.to.x)
+    const minY = Math.min(e.from.y, e.to.y)
+    const maxX = Math.max(e.from.x + e.from.w, e.to.x + e.to.w)
+    const maxY = Math.max(e.from.y + e.from.h, e.to.y + e.to.h)
+    if (!rectVisible(minX, minY, maxX - minX, maxY - minY, viewport, 40)) continue
+    drawEdge(ctx, e.from, e.to, layout.mode, edgeStyle, branchColor(palette, e.to))
   }
 
-  // 2. 节点
+  // 2. 概要括号
+  drawSummaries(ctx, layout, palette, viewport, sheet)
+
+  // 3. 关系线
+  drawRelationships(ctx, layout, palette, viewport, sheet)
+
+  // 4. 节点
   for (const box of layout.boxes) {
+    if (!rectVisible(box.x, box.y, box.w, box.h, viewport, 36)) continue
     const fill = boxFill(box, palette)
     const textColor = boxTextColor(box, palette)
-    const radius = box.depth === 0 ? 12 : 9
+    const shape = boxShape(box)
+    const radius = shapeRadius(box, shape)
     const isDragging = !exportMode && dragId === box.topic.id
     const isDropTarget = !exportMode && dropTargetId === box.topic.id
+    const color = branchColor(palette, box)
 
     ctx.save()
     if (isDragging) ctx.globalAlpha = 0.4
 
-    // 填充 + 阴影
-    ctx.save()
-    ctx.shadowColor = palette.shadow
-    ctx.shadowBlur = box.depth === 0 ? 16 : 9
-    ctx.shadowOffsetY = box.depth === 0 ? 4 : 2
-    ctx.beginPath()
-    ctx.roundRect(box.x, box.y, box.w, box.h, radius)
-    ctx.fillStyle = fill
-    ctx.fill()
-    ctx.restore()
-
-    // 边框
-    if (box.depth >= 2) {
+    if (shape !== 'underline') {
+      // 填充 + 阴影
+      ctx.save()
+      ctx.shadowColor = palette.shadow
+      ctx.shadowBlur = box.depth === 0 ? 16 : 9
+      ctx.shadowOffsetY = box.depth === 0 ? 4 : 2
       ctx.beginPath()
       ctx.roundRect(box.x, box.y, box.w, box.h, radius)
-      ctx.strokeStyle = box.topic.style?.fill ? hexToRgba(branchColor(palette, box), 0.5) : hexToRgba(branchColor(palette, box), 0.8)
-      ctx.lineWidth = 1.4
+      ctx.fillStyle = fill
+      ctx.fill()
+      ctx.restore()
+
+      // 边框
+      if (box.depth >= 2) {
+        ctx.beginPath()
+        ctx.roundRect(box.x, box.y, box.w, box.h, radius)
+        ctx.strokeStyle = box.topic.style?.fill ? hexToRgba(color, 0.5) : hexToRgba(color, 0.8)
+        ctx.lineWidth = 1.4
+        ctx.stroke()
+      }
+    } else {
+      // 下划线形状：只保留一条底部粗线
+      ctx.beginPath()
+      ctx.moveTo(box.x, box.y + box.h - 1.5)
+      ctx.lineTo(box.x + box.w, box.y + box.h - 1.5)
+      ctx.strokeStyle = color
+      ctx.lineWidth = 2.6
       ctx.stroke()
     }
 
@@ -177,17 +557,49 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
     ctx.fillStyle = textColor
     ctx.font = boxFont(box)
     ctx.textBaseline = 'middle'
+    ctx.textAlign = 'left'
     const textX = box.x + box.padX + box.iconWidth
     for (let i = 0; i < box.lines.length; i++) {
       const ty = box.y + box.padY + box.lineHeight * (i + 0.5)
       ctx.fillText(box.lines[i], textX, ty)
+    }
+
+    // 标签行
+    if (box.labels.length > 0) {
+      const rowTop = box.y + box.padY + box.lines.length * box.lineHeight + (box.labelHeight - 14) / 2
+      let lx = box.x + box.padX
+      ctx.font = `500 ${box.labelFontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`
+      ctx.textBaseline = 'middle'
+      ctx.textAlign = 'left'
+      for (const label of box.labels) {
+        const tw = ctx.measureText(label).width
+        const cw = tw + 10
+        ctx.beginPath()
+        ctx.roundRect(lx, rowTop, cw, 14, 7)
+        ctx.fillStyle = hexToRgba(color, palette.dark ? 0.24 : 0.12)
+        ctx.fill()
+        ctx.fillStyle = palette.dark ? '#e7ebf5' : color
+        ctx.fillText(label, lx + 5, rowTop + 7.5)
+        lx += cw + 4
+      }
+    }
+
+    // 备注 / 超链接徽标
+    if (!exportMode) {
+      if (box.topic.href) {
+        const c = linkBadgeCenter(box)
+        drawBadge(ctx, c.x, c.y, '↗', color)
+      }
+      if (box.topic.note) {
+        const c = noteBadgeCenter(box)
+        drawBadge(ctx, c.x, c.y, '≡', palette.dark ? '#93a0bb' : '#8a94a8')
+      }
     }
     ctx.restore()
 
     // 折叠/展开按钮
     if (!exportMode && box.hasChildren) {
       const p = togglePosition(box, layout.mode)
-      const color = branchColor(palette, box)
       ctx.beginPath()
       ctx.arc(p.x, p.y, TOGGLE_RADIUS, 0, Math.PI * 2)
       ctx.fillStyle = palette.toggleBg
@@ -224,7 +636,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
     }
   }
 
-  // 3. 拖拽排序指示线（之前 / 之后插入）
+  // 5. 拖拽排序指示线（之前 / 之后插入）
   if (!exportMode && dropTargetId && dropPos !== 'child') {
     const box = layout.boxes.find((b) => b.topic.id === dropTargetId)
     if (box) {
@@ -249,7 +661,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
 }
 
 /** 将脑图渲染为 PNG DataURL（2 倍清晰度，带内边距与背景） */
-export function renderToPngDataUrl(layout: GraphLayout, palette: ThemePalette, padding = 48): string {
+export function renderToPngDataUrl(layout: GraphLayout, palette: ThemePalette, sheet?: Sheet, padding = 48): string {
   const scale = 2
   const w = Math.ceil(layout.width + padding * 2)
   const h = Math.ceil(layout.height + padding * 2)
@@ -261,6 +673,6 @@ export function renderToPngDataUrl(layout: GraphLayout, palette: ThemePalette, p
   ctx.fillStyle = palette.canvasBg
   ctx.fillRect(0, 0, w, h)
   ctx.translate(padding, padding)
-  drawScene(ctx, layout, palette, { selectedId: null, exportMode: true })
+  drawScene(ctx, layout, palette, { selectedId: null, exportMode: true, sheet })
   return canvas.toDataURL('image/png')
 }

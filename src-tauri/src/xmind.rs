@@ -22,6 +22,10 @@ pub struct TopicStyle {
     pub italic: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_size: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch_color: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -37,9 +41,45 @@ pub struct Topic {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<TopicStyle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset_x: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset_y: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Relationship {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Boundary {
+    pub id: String,
+    pub topic_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub id: String,
+    pub topic_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 fn default_structure() -> String {
@@ -55,6 +95,14 @@ pub struct Sheet {
     #[serde(default = "default_structure")]
     pub structure: String,
     pub root: Topic,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relationships: Option<Vec<Relationship>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boundaries: Option<Vec<Boundary>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summaries: Option<Vec<Summary>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -123,6 +171,14 @@ fn apply_style_prop(st: &mut TopicStyle, key: &str, val: &str) -> bool {
             }
             false
         }
+        "minmap:shape" => {
+            st.shape = Some(val.to_string());
+            true
+        }
+        "minmap:branchColor" => {
+            st.branch_color = Some(val.to_string());
+            true
+        }
         _ => false,
     }
 }
@@ -171,11 +227,31 @@ pub fn parse_content_json(raw: &str) -> Result<Vec<Sheet>, String> {
             .and_then(|x| x.as_str())
             .or_else(|| root_v.get("structureClass").and_then(|x| x.as_str()))
             .unwrap_or("");
+        let edge_style = s
+            .get("minmap:edgeStyle")
+            .and_then(|x| x.as_str())
+            .map(|x| x.to_string());
+        let relationships = s
+            .get("minmap:relationships")
+            .and_then(|x| serde_json::from_value::<Vec<Relationship>>(x.clone()).ok())
+            .filter(|v| !v.is_empty());
+        let boundaries = s
+            .get("minmap:boundaries")
+            .and_then(|x| serde_json::from_value::<Vec<Boundary>>(x.clone()).ok())
+            .filter(|v| !v.is_empty());
+        let summaries = s
+            .get("minmap:summaries")
+            .and_then(|x| serde_json::from_value::<Vec<Summary>>(x.clone()).ok())
+            .filter(|v| !v.is_empty());
         sheets.push(Sheet {
             id,
             title,
             structure: structure_from_class(cls).to_string(),
             root: parse_json_topic(root_v),
+            edge_style,
+            relationships,
+            boundaries,
+            summaries,
         });
     }
     Ok(sheets)
@@ -214,6 +290,29 @@ fn parse_json_topic(v: &Value) -> Topic {
         .and_then(|x| x.as_str())
         .map(|s| s.to_string())
         .filter(|s| !s.trim().is_empty());
+    let href = v
+        .get("href")
+        .and_then(|x| x.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let labels = v
+        .get("labels")
+        .and_then(|x| x.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|l| l.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<String>>()
+        })
+        .filter(|v| !v.is_empty());
+    let offset_x = v
+        .get("minmap:offsetX")
+        .and_then(|x| x.as_f64())
+        .filter(|n| n.is_finite() && *n != 0.0);
+    let offset_y = v
+        .get("minmap:offsetY")
+        .and_then(|x| x.as_f64())
+        .filter(|n| n.is_finite() && *n != 0.0);
     let icon = v
         .get("icon")
         .and_then(|x| x.as_str())
@@ -234,8 +333,12 @@ fn parse_json_topic(v: &Value) -> Topic {
         children,
         collapsed: if collapsed { Some(true) } else { None },
         note,
+        href,
+        labels,
         icon,
         style,
+        offset_x,
+        offset_y,
     }
 }
 
@@ -358,6 +461,21 @@ fn parse_xml_topic(el: &XmlNode) -> Topic {
         .and_then(|n| xml_child(n, "plain"))
         .map(|p| p.text.trim().to_string())
         .filter(|s| !s.is_empty());
+    let href = el
+        .attrs
+        .get("xlink:href")
+        .or_else(|| el.attrs.get("href"))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let labels = xml_child(el, "labels")
+        .map(|ls| {
+            xml_children(ls, "label")
+                .iter()
+                .map(|l| l.text.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<String>>()
+        })
+        .filter(|v| !v.is_empty());
     let style = xml_child(el, "style")
         .and_then(|st| xml_child(st, "properties"))
         .and_then(|props| {
@@ -391,8 +509,12 @@ fn parse_xml_topic(el: &XmlNode) -> Topic {
         children,
         collapsed: if collapsed { Some(true) } else { None },
         note,
+        href,
+        labels,
         icon: None,
         style,
+        offset_x: None,
+        offset_y: None,
     }
 }
 
@@ -425,6 +547,10 @@ pub fn parse_content_xml(raw: &str) -> Result<Vec<Sheet>, String> {
             title,
             structure: structure.to_string(),
             root: parse_xml_topic(root_topic),
+            edge_style: None,
+            relationships: None,
+            boundaries: None,
+            summaries: None,
         });
     }
     Ok(sheets)
@@ -498,10 +624,31 @@ fn topic_to_json(t: &Topic, root_structure: Option<&str>) -> Value {
             obj.insert("notes".to_string(), json!({ "plain": { "content": note } }));
         }
     }
+    if let Some(href) = &t.href {
+        if !href.trim().is_empty() {
+            obj.insert("href".to_string(), json!(href.trim()));
+        }
+    }
+    if let Some(labels) = &t.labels {
+        let clean: Vec<&String> = labels.iter().filter(|l| !l.trim().is_empty()).collect();
+        if !clean.is_empty() {
+            obj.insert("labels".to_string(), json!(clean));
+        }
+    }
     if let Some(icon) = &t.icon {
         if !icon.trim().is_empty() {
             // 自定义字段：XMind 会忽略未知字段，本应用重新打开时可原样恢复图标
             obj.insert("icon".to_string(), json!(icon));
+        }
+    }
+    if let Some(ox) = t.offset_x {
+        if ox != 0.0 {
+            obj.insert("minmap:offsetX".to_string(), json!(ox));
+        }
+    }
+    if let Some(oy) = t.offset_y {
+        if oy != 0.0 {
+            obj.insert("minmap:offsetY".to_string(), json!(oy));
         }
     }
     if let Some(style) = &t.style {
@@ -522,6 +669,12 @@ fn topic_to_json(t: &Topic, root_structure: Option<&str>) -> Value {
             let pt = ((fs as f32 / 1.333) * 10.0).round() / 10.0;
             props.insert("fo:font-size".to_string(), json!(format!("{pt}pt")));
         }
+        if let Some(shape) = &style.shape {
+            props.insert("minmap:shape".to_string(), json!(shape));
+        }
+        if let Some(bc) = &style.branch_color {
+            props.insert("minmap:branchColor".to_string(), json!(bc));
+        }
         if !props.is_empty() {
             obj.insert(
                 "style".to_string(),
@@ -541,13 +694,39 @@ pub fn serialize_xmind(doc: &MapDoc) -> Result<HashMap<String, Vec<u8>>, String>
         .sheets
         .iter()
         .map(|s| {
-            json!({
-                "id": s.id,
-                "class": "sheet",
-                "title": s.title,
-                "structureClass": structure_to_class(&s.structure),
-                "rootTopic": topic_to_json(&s.root, Some(&s.structure)),
-            })
+            let mut obj = serde_json::Map::new();
+            obj.insert("id".to_string(), json!(s.id));
+            obj.insert("class".to_string(), json!("sheet"));
+            obj.insert("title".to_string(), json!(s.title));
+            obj.insert(
+                "structureClass".to_string(),
+                json!(structure_to_class(&s.structure)),
+            );
+            obj.insert(
+                "rootTopic".to_string(),
+                topic_to_json(&s.root, Some(&s.structure)),
+            );
+            if let Some(es) = &s.edge_style {
+                if !es.is_empty() {
+                    obj.insert("minmap:edgeStyle".to_string(), json!(es));
+                }
+            }
+            if let Some(rels) = &s.relationships {
+                if !rels.is_empty() {
+                    obj.insert("minmap:relationships".to_string(), json!(rels));
+                }
+            }
+            if let Some(bs) = &s.boundaries {
+                if !bs.is_empty() {
+                    obj.insert("minmap:boundaries".to_string(), json!(bs));
+                }
+            }
+            if let Some(ss) = &s.summaries {
+                if !ss.is_empty() {
+                    obj.insert("minmap:summaries".to_string(), json!(ss));
+                }
+            }
+            Value::Object(obj)
         })
         .collect();
     let content = serde_json::to_string_pretty(&sheets_json)

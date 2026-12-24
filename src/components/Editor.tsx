@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import type { LayoutMode, Topic } from '../types'
+import type { EdgeStyle, LayoutMode, NodeShape, Topic } from '../types'
 import { useStore, selectedTopicOf } from '../store'
-import { countTopics, getActiveSheet } from '../lib/tree'
+import { countTopics, findBranchRoot, findTopic, getActiveSheet } from '../lib/tree'
 import { COLOR_SWATCHES, ICON_CHOICES } from '../lib/themes'
 import MindMap from './MindMap'
 import Icon from './Icons'
@@ -41,13 +41,33 @@ export default function Editor() {
   const toggleCollapse = useStore((s) => s.toggleCollapse)
   const setTopicStyle = useStore((s) => s.setTopicStyle)
   const setTopicIcon = useStore((s) => s.setTopicIcon)
+  const setBranchColor = useStore((s) => s.setBranchColor)
+  const setEdgeStyle = useStore((s) => s.setEdgeStyle)
   const expandToLevel = useStore((s) => s.expandToLevel)
+  const expandAll = useStore((s) => s.expandAll)
+  const collapseAll = useStore((s) => s.collapseAll)
+  const nudgeTopic = useStore((s) => s.nudgeTopic)
+  const setTopicMeta = useStore((s) => s.setTopicMeta)
+  const metaRequest = useStore((s) => s.metaRequest)
+  const lastAutoSave = useStore((s) => s.lastAutoSave)
+  const autoSave = useStore((s) => s.autoSave)
+  const setAutoSave = useStore((s) => s.setAutoSave)
 
   const [modal, setModal] = useState<ModalState | null>(null)
   const modalRef = useRef<ModalState | null>(null)
   modalRef.current = modal
   const [iconPickerOpen, setIconPickerOpen] = useState(false)
   const iconPickerRef = useRef<HTMLDivElement>(null)
+  const [branchPickerOpen, setBranchPickerOpen] = useState(false)
+  const branchPickerRef = useRef<HTMLDivElement>(null)
+
+  // 节点属性面板（备注 / 超链接 / 标签）
+  const [metaOpen, setMetaOpen] = useState(false)
+  const [metaNote, setMetaNote] = useState('')
+  const [metaHref, setMetaHref] = useState('')
+  const [metaLabels, setMetaLabels] = useState('')
+  const metaRef = useRef<HTMLDivElement>(null)
+  const lastMetaReqRef = useRef<number | null>(null)
 
   useEffect(() => {
     if (!iconPickerOpen) return
@@ -58,9 +78,56 @@ export default function Editor() {
     return () => document.removeEventListener('mousedown', onDown)
   }, [iconPickerOpen])
 
+  useEffect(() => {
+    if (!branchPickerOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (branchPickerRef.current && !branchPickerRef.current.contains(e.target as Node)) setBranchPickerOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [branchPickerOpen])
+
+  useEffect(() => {
+    if (!metaOpen) return
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest('.meta-toggle')) return
+      if (metaRef.current && !metaRef.current.contains(e.target as Node)) setMetaOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [metaOpen])
+
   const sheet = getActiveSheet(doc)
   const selected: Topic | null = selectedTopicOf({ doc, selectedId })
   const isRoot = !!selected && selected.id === sheet.root.id
+  const branchRoot = findBranchRoot(sheet.root, selected?.id)
+  const branchColor = branchRoot?.style?.branchColor
+  const edgeStyle: EdgeStyle = sheet.edgeStyle || 'curve'
+  const shapeValue: NodeShape | '' = selected?.style?.shape || ''
+
+  // 选中节点变化时同步属性面板字段
+  useEffect(() => {
+    setMetaNote(selected?.note || '')
+    setMetaHref(selected?.href || '')
+    setMetaLabels((selected?.labels || []).join(', '))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id, selected?.note, selected?.href, selected?.labels])
+
+  // 右键「备注 / 链接 / 标签」请求打开面板
+  useEffect(() => {
+    if (!metaRequest) return
+    if (lastMetaReqRef.current === metaRequest.nonce) return
+    lastMetaReqRef.current = metaRequest.nonce
+    const st = useStore.getState()
+    const cur = getActiveSheet(st.doc)
+    const t = findTopic(cur.root, metaRequest.id)
+    if (!t) return
+    setMetaNote(t.note || '')
+    setMetaHref(t.href || '')
+    setMetaLabels((t.labels || []).join(', '))
+    setMetaOpen(true)
+  }, [metaRequest])
 
   const openAddChild = () => {
     const s = useStore.getState()
@@ -109,6 +176,16 @@ export default function Editor() {
       const key = e.key.toLowerCase()
       if (mod) {
         if (typing && (key === 'z' || key === 'y' || key === 'c' || key === 'x' || key === 'v' || key === 'a')) return
+        if (e.shiftKey && key === 'e') {
+          e.preventDefault()
+          store.expandAll()
+          return
+        }
+        if (e.shiftKey && key === 'c') {
+          e.preventDefault()
+          store.collapseAll()
+          return
+        }
         if (key === 'c') {
           e.preventDefault()
           store.copySelected()
@@ -179,6 +256,16 @@ export default function Editor() {
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault()
         handleDelete()
+      } else if (e.key.startsWith('Arrow')) {
+        if (document.querySelector('.context-menu')) return
+        const s = useStore.getState()
+        const t = selectedTopicOf(s)
+        if (!t) return
+        e.preventDefault()
+        const step = e.shiftKey ? 24 : e.altKey ? 1 : 8
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+        if (dx || dy) s.nudgeTopic(t.id, dx, dy)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -198,6 +285,16 @@ export default function Editor() {
 
   const setSheetTitleSafe = (sheetId: string, title: string) => {
     useStore.getState().setSheetTitle(sheetId, title)
+  }
+
+  const saveMeta = () => {
+    if (!selected) return
+    setTopicMeta(selected.id, {
+      note: metaNote,
+      href: metaHref,
+      labels: metaLabels.split(/[,，\n]/),
+    })
+    setMetaOpen(false)
   }
 
   const toggleStyleFlag = (flag: 'bold' | 'italic') => {
@@ -249,6 +346,15 @@ export default function Editor() {
           <Icon name="edit" />
           编辑
         </button>
+        <button
+          className={`meta-toggle${metaOpen ? ' on' : ''}`}
+          disabled={!selected}
+          onClick={() => setMetaOpen((v) => !v)}
+          title="编辑节点备注、超链接与标签"
+        >
+          <Icon name="edit" />
+          备注/链接
+        </button>
         <button className="danger" onClick={handleDelete} disabled={isRoot} title="删除节点及其子节点（Delete）">
           <Icon name="trash" />
           删除
@@ -279,6 +385,33 @@ export default function Editor() {
             </option>
           ))}
         </select>
+        <select
+          className="toolbar-select"
+          value={shapeValue}
+          disabled={!selected}
+          onChange={(e) => {
+            if (!selected) return
+            const v = e.target.value as NodeShape | ''
+            setTopicStyle(selected.id, { shape: v || undefined })
+          }}
+          title="节点形状"
+        >
+          <option value="">形状：默认</option>
+          <option value="rounded">圆角</option>
+          <option value="rect">矩形</option>
+          <option value="pill">胶囊</option>
+          <option value="underline">下划线</option>
+        </select>
+        <select
+          className="toolbar-select"
+          value={edgeStyle}
+          onChange={(e) => setEdgeStyle(e.target.value as EdgeStyle)}
+          title="连线样式"
+        >
+          <option value="curve">连线：曲线</option>
+          <option value="straight">直线</option>
+          <option value="elbow">折线</option>
+        </select>
 
         <span className="toolbar-sep" />
 
@@ -297,6 +430,46 @@ export default function Editor() {
             onClick={() => selected && setTopicStyle(selected.id, { fill: undefined })}
             title="恢复主题默认配色"
           />
+        </div>
+
+        <div className="branch-picker-wrap" ref={branchPickerRef}>
+          <button
+            className={`branch-btn${branchPickerOpen ? ' on' : ''}`}
+            disabled={!branchRoot}
+            onClick={() => setBranchPickerOpen((v) => !v)}
+            title={branchRoot ? '切换所在支路的配色' : '中心主题不支持支路配色'}
+          >
+            <span className="branch-dot" style={{ background: branchColor || 'conic-gradient(#2f6fed,#f59e0b,#10b981,#ef4444)' }} />
+            支路色
+          </button>
+          {branchPickerOpen && branchRoot && selected && (
+            <div className="branch-picker">
+              <div className="swatches branch-swatches">
+                {COLOR_SWATCHES.map((c) => (
+                  <button
+                    key={c}
+                    className={`swatch${branchColor === c ? ' on' : ''}`}
+                    style={{ background: c }}
+                    onClick={() => {
+                      setBranchColor(selected.id, c)
+                      setBranchPickerOpen(false)
+                    }}
+                    title="设置支路配色"
+                  />
+                ))}
+              </div>
+              <button
+                className="link-btn branch-clear"
+                disabled={!branchColor}
+                onClick={() => {
+                  setBranchColor(selected.id, undefined)
+                  setBranchPickerOpen(false)
+                }}
+              >
+                恢复主题默认色
+              </button>
+            </div>
+          )}
         </div>
 
         <span className="toolbar-sep" />
@@ -391,6 +564,70 @@ export default function Editor() {
         </div>
       </div>
 
+      {metaOpen && selected && (
+        <div className="meta-panel" ref={metaRef} onMouseDown={(e) => e.stopPropagation()}>
+          <div className="meta-head">
+            <span>节点属性</span>
+            <span className="meta-topic" title={selected.title}>
+              {selected.title || '未命名'}
+            </span>
+            <button className="meta-close" onClick={() => setMetaOpen(false)} title="关闭">
+              <Icon name="close" size={12} />
+            </button>
+          </div>
+          <label className="meta-field">
+            <span>备注</span>
+            <textarea
+              value={metaNote}
+              placeholder="记录补充说明，会随文件保存并参与搜索"
+              spellCheck={false}
+              rows={4}
+              onChange={(e) => setMetaNote(e.target.value)}
+            />
+          </label>
+          <label className="meta-field">
+            <span>超链接</span>
+            <div className="meta-href-row">
+              <input
+                type="text"
+                value={metaHref}
+                placeholder="https://example.com"
+                spellCheck={false}
+                onChange={(e) => setMetaHref(e.target.value)}
+              />
+              <button
+                className="link-btn"
+                disabled={!metaHref.trim()}
+                onClick={() => {
+                  const u = metaHref.trim()
+                  if (u) void window.api.openUrl(u)
+                }}
+                title="用系统浏览器打开该链接"
+              >
+                打开
+              </button>
+            </div>
+            <span className="meta-hint">保存后双击节点右上角的 ↗ 徽标可直接打开链接</span>
+          </label>
+          <label className="meta-field">
+            <span>标签</span>
+            <input
+              type="text"
+              value={metaLabels}
+              placeholder="多个标签用逗号分隔，例如：重点, 待办"
+              spellCheck={false}
+              onChange={(e) => setMetaLabels(e.target.value)}
+            />
+          </label>
+          <div className="meta-actions">
+            <button onClick={() => setMetaOpen(false)}>取消</button>
+            <button className="primary" onClick={saveMeta}>
+              保存
+            </button>
+          </div>
+        </div>
+      )}
+
       <MindMap />
 
       <div className="sheet-tabs">
@@ -421,7 +658,19 @@ export default function Editor() {
           <Icon name="plus" size={13} />
         </button>
         <div className="status-info">
-          {countTopics(sheet.root)} 个主题 · {STRUCTURE_LABELS[sheet.structure]}
+          <span>
+            {countTopics(sheet.root)} 个主题 · {STRUCTURE_LABELS[sheet.structure]}
+          </span>
+          <span className="autosave-info" title="已保存过的文件会定时自动保存，覆盖前自动生成 .xmind.bak 备份">
+            {autoSave
+              ? lastAutoSave
+                ? `已自动保存 ${new Date(lastAutoSave).toLocaleTimeString('zh-CN', { hour12: false })}`
+                : '自动保存已开启'
+              : '自动保存已关闭'}
+          </span>
+          <button className="link-btn autosave-toggle" onClick={() => setAutoSave(!autoSave)}>
+            {autoSave ? '关闭自动保存' : '开启自动保存'}
+          </button>
         </div>
       </div>
 

@@ -137,6 +137,13 @@ async fn save_xmind(
             }
         }
     };
+    // 覆盖已有文件前先备份为 *.xmind.bak，避免写入异常导致原文件损坏
+    if target.exists() {
+        if let Some(file_name) = target.file_name() {
+            let backup = target.with_file_name(format!("{}.bak", file_name.to_string_lossy()));
+            let _ = std::fs::copy(&target, &backup);
+        }
+    }
     xmind::write_xmind(&target, &doc)?;
     let saved_name = file_stem_name(&target);
     let state = app.state::<AppStore>();
@@ -205,6 +212,38 @@ fn draft_save(state: State<'_, AppStore>, draft: Value) -> Result<(), String> {
     Ok(())
 }
 
+/// 使用系统默认浏览器打开超链接（仅允许 http(s) / mailto）
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")) {
+        return Err("仅支持打开 http / https / mailto 链接".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .spawn()
+            .map_err(|e| format!("打开链接失败：{e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("打开链接失败：{e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("打开链接失败：{e}"))?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -239,7 +278,8 @@ pub fn run() {
             recent_list,
             recent_remove,
             draft_get,
-            draft_save
+            draft_save,
+            open_url
         ])
         .run(tauri::generate_context!())
         .expect("启动 Minmap 失败");

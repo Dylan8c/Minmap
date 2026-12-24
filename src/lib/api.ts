@@ -93,4 +93,14 @@ export const api: Window['api'] = {
       return false
     }
   },
+
+  async openUrl(url: string): Promise<boolean> {
+    try {
+      await invoke('open_url', { url })
+      return true
+    } catch (err) {
+      window.alert(String(err))
+      return false
+    }
+  },
 }

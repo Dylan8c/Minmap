@@ -389,6 +389,107 @@ async function main() {
       return ok && restored ? 'ok' : JSON.stringify({ before, after: after.children.length, sameId: pasted.id === src.id, restored });
     })()`)
 
+    // 6.4) 开发分支新功能：右键菜单、备注/链接/标签、节点形状、连线样式、支路配色、外框/概要/关系线、全部展开折叠、方向键微调、替换、属性面板
+    results.devFeatures = await js(`(async () => {
+      const s = () => window.__xmindStore.getState();
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const find = (t, id) => { if (t.id === id) return t; for (const c of t.children || []) { const r = find(c, id); if (r) return r; } return null; };
+      const rootOf = () => { const st = s(); return st.doc.sheets.find(x => x.id === st.doc.activeSheetId).root; };
+
+      // 1) 空白处右键菜单
+      const canvas = document.querySelector('.map-canvas-wrap canvas');
+      if (!canvas) return 'no-canvas';
+      const r = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8, button: 2 }));
+      await wait(180);
+      const menu = document.querySelector('.context-menu');
+      const menuOk = !!menu && menu.textContent.includes('全部展开') && menu.textContent.includes('粘贴');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(120);
+      const menuClosed = !document.querySelector('.context-menu');
+
+      // 2) 属性：备注 / 链接 / 标签
+      const root = rootOf();
+      const child = root.children[0];
+      const child2 = root.children[1];
+      s().setTopicMeta(child.id, { note: 'smoke note', href: 'https://example.com', labels: ['重点', '待办'] });
+      await wait(200);
+      let c1 = find(rootOf(), child.id);
+      const metaOk = c1.note === 'smoke note' && c1.href === 'https://example.com' && c1.labels && c1.labels.length === 2;
+
+      // 3) 形状 / 连线样式 / 支路配色
+      s().setTopicStyle(child.id, { shape: 'pill' });
+      s().setEdgeStyle('elbow');
+      s().setBranchColor(child.id, '#ef4444');
+      await wait(220);
+      const st1 = s();
+      const sh1 = st1.doc.sheets.find(x => x.id === st1.doc.activeSheetId);
+      c1 = find(rootOf(), child.id);
+      const styleOk = c1.style && c1.style.shape === 'pill' && c1.style.branchColor === '#ef4444' && sh1.edgeStyle === 'elbow';
+
+      // 4) 关系线 / 外框 / 概要
+      s().addRelationship(child.id, child2.id, '关联');
+      s().addBoundary(child.id, '分组');
+      s().addSummary(child.id, '总结');
+      await wait(220);
+      const sh2 = s().doc.sheets.find(x => x.id === s().doc.activeSheetId);
+      const decorOk = (sh2.relationships || []).length === 1 && (sh2.boundaries || []).length === 1 && (sh2.summaries || []).length === 1;
+
+      // 5) 全部折叠 / 全部展开快捷键
+      s().selectTopic(root.id);
+      await wait(120);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, shiftKey: true, bubbles: true }));
+      await wait(200);
+      const collapsedOk = !!find(rootOf(), child.id)?.collapsed;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', ctrlKey: true, shiftKey: true, bubbles: true }));
+      await wait(200);
+      const hasCollapsed = (t) => !!t.collapsed || (t.children || []).some(hasCollapsed);
+      const expandedOk = !hasCollapsed(rootOf());
+      // 还原示例文件中「竞品分析」的折叠状态，供后续保存往返检查
+      const findTitle = (t, title) => { if (t.title === title) return t; for (const c of t.children || []) { const r = findTitle(c, title); if (r) return r; } return null; };
+      const comp = findTitle(rootOf(), '竞品分析');
+      if (comp && comp.children.length > 0 && !comp.collapsed) s().toggleCollapse(comp.id);
+      await wait(180);
+
+      // 6) 方向键微调节点位置
+      s().selectTopic(child.id);
+      await wait(150);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      await wait(180);
+      c1 = find(rootOf(), child.id);
+      const nudgeOk = c1.offsetX === 8;
+
+      // 7) 查找替换（替换当前命中节点的备注）
+      const replaced = s().replaceText('smoke', 'replaced', child.id);
+      await wait(200);
+      c1 = find(rootOf(), child.id);
+      const replaceOk = replaced === 1 && c1.note === 'replaced note';
+
+      // 8) 属性面板（右键请求 -> 面板应显示当前备注/链接/标签）
+      s().requestMetaEdit(child.id);
+      await wait(220);
+      const panel = document.querySelector('.meta-panel');
+      const panelText = panel ? panel.textContent : '';
+      const panelOk = !!panel && panel.querySelector('textarea')?.value === 'replaced note' && panel.querySelectorAll('input').length >= 2 && panelText.includes('标签');
+      const cancelBtn = panel && [...panel.querySelectorAll('.meta-actions button')].find(b => b.textContent.trim() === '取消');
+      cancelBtn?.click();
+      await wait(120);
+
+      // 9) 滚轮模式切换按钮
+      const wheelBtn = document.querySelector('.canvas-controls .ctl-text');
+      const w0 = s().wheelZoom;
+      wheelBtn?.click();
+      await wait(120);
+      const w1 = s().wheelZoom;
+      wheelBtn?.click();
+      await wait(120);
+      const wheelOk = w1 !== w0 && s().wheelZoom === w0;
+
+      const summary = { menuOk, menuClosed, metaOk, styleOk, decorOk, collapsedOk, expandedOk, nudgeOk, replaceOk, panelOk, wheelOk };
+      const allOk = Object.values(summary).every(Boolean);
+      return (allOk ? 'ok:' : 'bad:') + JSON.stringify(summary);
+    })()`)
+
     // 7) 切换第二张画布
     results.switchSheet = await js(`(async () => {
       const tabs = [...document.querySelectorAll('.sheet-tab')];
@@ -426,8 +527,15 @@ async function main() {
       const foldedOk = reopened.doc.sheets[0].root.children[0].children.some(c => c.title === '竞品分析' && c.collapsed);
       const styledRe = reopened.doc.sheets[0].root.children.find(c => c.title === '功能设计');
       const iconOk = !!(styledRe && styledRe.icon === '✅');
+      // 开发分支新增字段往返：备注/链接/标签/形状/支路配色/位置偏移 + 连线样式/关系线/外框/概要
+      const s0 = reopened.doc.sheets[0];
+      const childRe = s0.root.children[0];
+      const metaReOk = !!(childRe && childRe.note === 'replaced note' && childRe.href === 'https://example.com' && Array.isArray(childRe.labels) && childRe.labels.length === 2);
+      const styleReOk = !!(childRe && childRe.style && childRe.style.shape === 'pill' && childRe.style.branchColor === '#ef4444' && childRe.offsetX === 8);
+      const decorReOk = s0.edgeStyle === 'elbow' && (s0.relationships || []).length === 1 && (s0.boundaries || []).length === 1 && (s0.summaries || []).length === 1;
       const recent = await window.api.recentList();
-      return rootOk && orgOk && foldedOk && iconOk && recent.length > 0 ? 'ok' : JSON.stringify({ rootOk, orgOk, foldedOk, iconOk, recent: recent.length });
+      const allOk = rootOk && orgOk && foldedOk && iconOk && metaReOk && styleReOk && decorReOk && recent.length > 0;
+      return (allOk ? 'ok' : 'bad') + ':' + JSON.stringify({ rootOk, orgOk, foldedOk, iconOk, metaReOk, styleReOk, decorReOk, recent: recent.length });
     })()`)
 
     // 8.5) 导出 PNG（拦截 store.exportPng 捕获 dataUrl）

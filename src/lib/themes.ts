@@ -69,9 +69,47 @@ export const THEMES: Record<ThemeName, ThemePalette> = {
     toggleBg: '#232838',
     toggleText: '#c3cadb',
   },
+  sunset: {
+    name: 'sunset',
+    label: '暖阳橙',
+    dark: false,
+    canvasBg: '#fff9f2',
+    grid: '#f3e2d2',
+    rootFill: '#ea580c',
+    rootText: '#ffffff',
+    branchColors: ['#f97316', '#e11d48', '#d97706', '#7c3aed', '#0d9488', '#db2777', '#2563eb', '#78716c'],
+    nodeBg: '#ffffff',
+    nodeText: '#3b2314',
+    edge: '#e7c3a3',
+    shadow: 'rgba(180, 83, 9, 0.12)',
+    selection: '#f97316',
+    toggleBg: '#ffffff',
+    toggleText: '#9a3412',
+  },
+  minimal: {
+    name: 'minimal',
+    label: '极简黑白',
+    dark: false,
+    canvasBg: '#fafafa',
+    grid: '#e5e5e5',
+    rootFill: '#18181b',
+    rootText: '#ffffff',
+    branchColors: ['#18181b', '#52525b', '#3f3f46', '#71717a', '#27272a', '#a1a1aa'],
+    nodeBg: '#ffffff',
+    nodeText: '#18181b',
+    edge: '#a1a1aa',
+    shadow: 'rgba(0, 0, 0, 0.08)',
+    selection: '#18181b',
+    toggleBg: '#ffffff',
+    toggleText: '#3f3f46',
+  },
 }
 
-export const THEME_ORDER: ThemeName[] = ['classic', 'business', 'fresh', 'dark']
+export const THEME_ORDER: ThemeName[] = ['classic', 'business', 'fresh', 'dark', 'sunset', 'minimal']
+
+export function isThemeName(v: unknown): v is ThemeName {
+  return typeof v === 'string' && (THEME_ORDER as string[]).includes(v)
+}
 
 /** 节点填充色 / 字体颜色快捷色板（样式工具栏用） */
 export const COLOR_SWATCHES = [

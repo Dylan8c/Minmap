@@ -1,5 +1,11 @@
 export type LayoutMode = 'logical-right' | 'logical-left' | 'mindmap' | 'org'
 
+/** 连线样式：曲线 / 直线 / 折线 */
+export type EdgeStyle = 'curve' | 'straight' | 'elbow'
+
+/** 节点形状：圆角 / 矩形 / 胶囊 / 下划线 */
+export type NodeShape = 'rounded' | 'rect' | 'pill' | 'underline'
+
 /** 拖拽落点：目标节点之前 / 之后（作为同级排序）或作为其子节点 */
 export type DropPosition = 'before' | 'after' | 'child'
 
@@ -12,6 +18,10 @@ export interface TopicStyle {
   italic?: boolean
   /** 字号（px） */
   fontSize?: number
+  /** 节点形状 */
+  shape?: NodeShape
+  /** 支路配色（挂在根节点的第一层子节点上，整条支路继承） */
+  branchColor?: string
 }
 
 export interface Topic {
@@ -20,9 +30,35 @@ export interface Topic {
   children: Topic[]
   collapsed?: boolean
   note?: string
+  /** 超链接 */
+  href?: string
+  /** 标签 */
+  labels?: string[]
   /** 节点图标（emoji） */
   icon?: string
   style?: TopicStyle
+  /** 手动位置偏移（方向键微调），单位 px */
+  offsetX?: number
+  offsetY?: number
+}
+
+export interface Relationship {
+  id: string
+  from: string
+  to: string
+  label?: string
+}
+
+export interface Boundary {
+  id: string
+  topicId: string
+  title?: string
+}
+
+export interface Summary {
+  id: string
+  topicId: string
+  title?: string
 }
 
 export interface Sheet {
@@ -30,6 +66,11 @@ export interface Sheet {
   title: string
   root: Topic
   structure: LayoutMode
+  /** 连线样式（缺省为曲线） */
+  edgeStyle?: EdgeStyle
+  relationships?: Relationship[]
+  boundaries?: Boundary[]
+  summaries?: Summary[]
 }
 
 export interface MapDoc {
@@ -37,7 +78,7 @@ export interface MapDoc {
   activeSheetId: string
 }
 
-export type ThemeName = 'classic' | 'business' | 'fresh' | 'dark'
+export type ThemeName = 'classic' | 'business' | 'fresh' | 'dark' | 'sunset' | 'minimal'
 
 export interface ThemePalette {
   name: ThemeName
@@ -121,6 +162,7 @@ declare global {
       recentRemove(filePath: string): Promise<RecentItem[]>
       draftGet(): Promise<Draft | null>
       draftSave(draft: Draft): Promise<boolean>
+      openUrl(url: string): Promise<boolean>
     }
   }
 }

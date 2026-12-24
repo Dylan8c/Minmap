@@ -32,6 +32,13 @@ export interface NodeBox {
   icon?: string
   /** 图标占用宽度（含与文字的间距） */
   iconWidth: number
+  /** 支路配色（继承自支路根节点，缺省走主题色板） */
+  branchColor?: string
+  /** 渲染用的标签文字（已按宽度截断，最多 3 个） */
+  labels: string[]
+  /** 标签行高度（无标签为 0） */
+  labelHeight: number
+  labelFontSize: number
 }
 
 export interface GraphLayout {
@@ -70,6 +77,53 @@ export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: 
   return lines.length ? lines : ['']
 }
 
+// 文本测量缓存：编辑单个节点时其余节点无需重新换行/测量，大图编辑明显更快
+interface MeasureEntry {
+  lines: string[]
+  maxW: number
+}
+const measureCache = new Map<string, MeasureEntry>()
+const MAX_MEASURE_CACHE = 6000
+
+function measureWrapped(ctx: CanvasRenderingContext2D, font: string, text: string, limit: number): MeasureEntry {
+  const key = `${font}\u0001${limit}\u0001${text}`
+  const hit = measureCache.get(key)
+  if (hit) return hit
+  ctx.font = font
+  const lines = wrapText(ctx, text, limit)
+  let maxW = 0
+  for (const l of lines) maxW = Math.max(maxW, ctx.measureText(l).width)
+  const entry = { lines, maxW }
+  if (measureCache.size >= MAX_MEASURE_CACHE) {
+    // 简单淘汰最早的一批，避免内存持续增长
+    let drop = Math.floor(MAX_MEASURE_CACHE / 4)
+    for (const k of measureCache.keys()) {
+      measureCache.delete(k)
+      if (--drop <= 0) break
+    }
+  }
+  measureCache.set(key, entry)
+  return entry
+}
+
+const labelTextCache = new Map<string, { text: string; w: number }>()
+
+function measureLabel(ctx: CanvasRenderingContext2D, font: string, raw: string, maxW: number): { text: string; w: number } {
+  const key = `${font}\u0001${maxW}\u0001${raw}`
+  const hit = labelTextCache.get(key)
+  if (hit) return hit
+  ctx.font = font
+  let text = raw
+  if (ctx.measureText(text).width > maxW) {
+    while (text.length > 1 && ctx.measureText(text + '…').width > maxW) text = text.slice(0, -1)
+    text += '…'
+  }
+  const res = { text, w: Math.ceil(ctx.measureText(text).width) }
+  if (labelTextCache.size > 3000) labelTextCache.clear()
+  labelTextCache.set(key, res)
+  return res
+}
+
 function countDescendants(topic: Topic): number {
   return topic.children.reduce((acc, c) => acc + 1 + countDescendants(c), 0)
 }
@@ -93,6 +147,10 @@ interface Meta {
   hiddenCount: number
   icon?: string
   iconWidth: number
+  branchColor?: string
+  labels: string[]
+  labelHeight: number
+  labelFontSize: number
   children: Meta[]
   x: number
   y: number
@@ -104,7 +162,14 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
   const ctx = getCtx()
   const verticalMode = mode === 'org'
 
-  const measure = (topic: Topic, depth: number, branchIndex: number, dir: -1 | 0 | 1, parentId: string | null): Meta => {
+  const measure = (
+    topic: Topic,
+    depth: number,
+    branchIndex: number,
+    dir: -1 | 0 | 1,
+    parentId: string | null,
+    inheritedColor?: string,
+  ): Meta => {
     const fontSize = topic.style?.fontSize ?? (depth === 0 ? 16 : depth === 1 ? 14 : 13)
     const bold = topic.style?.bold ?? depth <= 1
     const italic = !!topic.style?.italic
@@ -112,15 +177,33 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
     const padX = depth === 0 ? 18 : 12
     const padY = depth === 0 ? 10 : 7
     const lineHeight = Math.floor(fontSize * 1.5)
-    ctx.font = font
     const icon = topic.icon?.trim() || undefined
     const iconWidth = icon ? Math.ceil(fontSize * 1.25) + 6 : 0
     const limit = Math.max(60, (depth === 0 ? opts.maxWidth + 30 : opts.maxWidth) - iconWidth)
-    const lines = wrapText(ctx, topic.title || ' ', limit)
-    let maxLineW = 0
-    for (const l of lines) maxLineW = Math.max(maxLineW, ctx.measureText(l).width)
-    const w = Math.max(depth === 0 ? 78 : 44, Math.ceil(maxLineW) + iconWidth + padX * 2)
-    const h = lines.length * lineHeight + padY * 2
+    const measured = measureWrapped(ctx, font, topic.title || ' ', limit)
+    const lines = measured.lines
+    let w = Math.max(depth === 0 ? 78 : 44, Math.ceil(measured.maxW) + iconWidth + padX * 2)
+
+    const branchColor = depth === 0 ? undefined : depth === 1 ? topic.style?.branchColor : inheritedColor
+
+    // 标签行：最多显示 3 个标签，超出用 +N 表示
+    const rawLabels = (topic.labels || []).map((s) => s.trim()).filter(Boolean)
+    let labels: string[] = []
+    let labelHeight = 0
+    const labelFontSize = 10
+    if (rawLabels.length > 0) {
+      const labelFont = `500 ${labelFontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`
+      const shown = rawLabels.slice(0, 3)
+      if (rawLabels.length > 3) shown.push(`+${rawLabels.length - 3}`)
+      labels = shown.map((l) => measureLabel(ctx, labelFont, l, 72).text)
+      ctx.font = labelFont
+      const chipW = (l: string) => Math.ceil(ctx.measureText(l).width) + 10
+      const total = labels.reduce((a, l) => a + chipW(l), 0) + (labels.length - 1) * 4
+      w = Math.max(w, Math.min(opts.maxWidth + 60, total + padX * 2))
+      labelHeight = 16
+    }
+
+    const h = lines.length * lineHeight + padY * 2 + labelHeight
 
     const visible = topic.collapsed && topic.children.length > 0 ? [] : topic.children
     const kids: Meta[] = []
@@ -133,7 +216,7 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
       } else if (mode === 'logical-left') childDir = -1
       else if (mode === 'org') childDir = 0
       else childDir = 1
-      kids.push(measure(child, depth + 1, depth === 0 ? i : branchIndex, childDir, topic.id))
+      kids.push(measure(child, depth + 1, depth === 0 ? i : branchIndex, childDir, topic.id, branchColor))
     })
     return {
       topic,
@@ -154,6 +237,10 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
       hiddenCount: topic.collapsed ? countDescendants(topic) : 0,
       icon,
       iconWidth,
+      branchColor,
+      labels,
+      labelHeight,
+      labelFontSize,
       children: kids,
       x: 0,
       y: 0,
@@ -274,9 +361,41 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
       hiddenCount: m.hiddenCount,
       icon: m.icon,
       iconWidth: m.iconWidth,
+      branchColor: m.branchColor,
+      labels: m.labels,
+      labelHeight: m.labelHeight,
+      labelFontSize: m.labelFontSize,
     }
     boxByMeta.set(m, box)
     boxes.push(box)
+  }
+
+  // 应用手动位置微调（方向键），并重新归一化到非负坐标
+  let hasOffset = false
+  for (const box of boxes) {
+    const ox = box.topic.offsetX || 0
+    const oy = box.topic.offsetY || 0
+    if (ox || oy) {
+      hasOffset = true
+      box.x += ox
+      box.y += oy
+    }
+  }
+  if (hasOffset) {
+    let bx = Infinity
+    let by = Infinity
+    for (const b of boxes) {
+      bx = Math.min(bx, b.x)
+      by = Math.min(by, b.y)
+    }
+    const shiftX = bx < 0 ? -bx : 0
+    const shiftY = by < 0 ? -by : 0
+    if (shiftX || shiftY) {
+      for (const b of boxes) {
+        b.x += shiftX
+        b.y += shiftY
+      }
+    }
   }
 
   const edges: { from: NodeBox; to: NodeBox }[] = []

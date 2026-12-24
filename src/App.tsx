@@ -16,6 +16,48 @@ const STRUCT_OPTIONS: { value: LayoutMode; label: string }[] = [
   { value: 'org', label: '组织结构图' },
 ]
 
+const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
+  {
+    title: '节点编辑',
+    items: [
+      ['Tab', '添加子节点'],
+      ['Enter', '添加同级节点'],
+      ['F2 / 双击', '编辑节点'],
+      ['Delete', '删除节点'],
+      ['右键节点', '打开节点菜单'],
+    ],
+  },
+  {
+    title: '复制与查找',
+    items: [
+      ['Ctrl + C', '复制节点'],
+      ['Ctrl + X', '剪切节点'],
+      ['Ctrl + V', '粘贴节点'],
+      ['Ctrl + F', '查找 / 替换'],
+    ],
+  },
+  {
+    title: '布局与位置',
+    items: [
+      ['Ctrl + Shift + E', '全部展开'],
+      ['Ctrl + Shift + C', '全部折叠'],
+      ['↑ ↓ ← →', '微调节点位置'],
+      ['Shift + 方向键', '加大步长移动'],
+    ],
+  },
+  {
+    title: '文件与历史',
+    items: [
+      ['Ctrl + Z / Y', '撤销 / 重做'],
+      ['Ctrl + S', '保存'],
+      ['Ctrl + Shift + S', '另存为'],
+      ['Ctrl + O / N', '打开 / 新建'],
+      ['Ctrl + W', '关闭当前标签页'],
+      ['Ctrl + Tab', '切换标签页'],
+    ],
+  },
+]
+
 export default function App() {
   const init = useStore((s) => s.init)
   const ready = useStore((s) => s.ready)
@@ -31,6 +73,8 @@ export default function App() {
   const dirty = useStore((s) => s.dirty)
   const theme = useStore((s) => s.theme)
   const sidebarOpen = useStore((s) => s.sidebarOpen)
+  const notice = useStore((s) => s.notice)
+  const dismissNotice = useStore((s) => s.dismissNotice)
   const past = useStore((s) => s.past)
   const future = useStore((s) => s.future)
   const newDoc = useStore((s) => s.newDoc)
@@ -44,6 +88,29 @@ export default function App() {
   const toggleSidebar = useStore((s) => s.toggleSidebar)
 
   const [dragging, setDragging] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+
+  useEffect(() => {
+    if (!shortcutsOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShortcutsOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [shortcutsOpen])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+      if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '?') {
+        e.preventDefault()
+        setShortcutsOpen((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   useEffect(() => {
     init()
@@ -167,6 +234,9 @@ export default function App() {
           <button className="icon-btn" onClick={redo} disabled={future.length === 0} title="重做（Ctrl+Y）">
             <Icon name="redo" />
           </button>
+          <button className="icon-btn" onClick={() => setShortcutsOpen(true)} title="快捷键一览（?）">
+            <Icon name="shortcut" />
+          </button>
         </div>
 
         <div className="spacer" />
@@ -199,6 +269,15 @@ export default function App() {
           </select>
         </div>
       </header>
+
+      {notice && (
+        <div className="notice-banner" role="status">
+          <span>{notice}</span>
+          <button onClick={() => dismissNotice()} title="知道了">
+            <Icon name="close" size={12} />
+          </button>
+        </div>
+      )}
 
       {hasDoc && tabs.length > 0 && (
         <div className="doc-tabs" role="tablist">
@@ -256,6 +335,40 @@ export default function App() {
             <Icon name="folderOpen" size={30} />
             <div>松开以打开 .xmind 文件</div>
             <span>支持 XMind 8 与 XMind 2020+ 格式</span>
+          </div>
+        </div>
+      )}
+
+      {shortcutsOpen && (
+        <div className="modal-mask" role="dialog" aria-modal="true" onMouseDown={(e) => e.target === e.currentTarget && setShortcutsOpen(false)}>
+          <div className="modal shortcuts-modal">
+            <div className="shortcuts-head">
+              <h3>快捷键一览</h3>
+              <button className="shortcuts-close" onClick={() => setShortcutsOpen(false)} title="关闭（Esc）">
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+            <div className="shortcuts-grid">
+              {SHORTCUT_GROUPS.map((group) => (
+                <div key={group.title} className="shortcut-group">
+                  <div className="shortcut-group-title">{group.title}</div>
+                  {group.items.map(([keys, desc]) => (
+                    <div key={desc} className="shortcut-row">
+                      <span className="shortcut-keys">
+                        {keys.split(' + ').map((k, i) => (
+                          <span key={i}>
+                            {i > 0 && <span className="shortcut-plus">+</span>}
+                            <kbd>{k}</kbd>
+                          </span>
+                        ))}
+                      </span>
+                      <span className="shortcut-desc">{desc}</span>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div className="shortcuts-foot">按 Esc 或点击空白处关闭</div>
           </div>
         </div>
       )}

@@ -5,7 +5,16 @@ import { useStore } from '../store'
 import { getActiveSheet, findTopic, isDescendant } from '../lib/tree'
 import { THEMES } from '../lib/themes'
 import { computeLayout, type NodeBox } from '../lib/layout'
-import { drawScene, renderToPngDataUrl, togglePosition, TOGGLE_RADIUS } from '../lib/render'
+import {
+  drawScene,
+  renderToPngDataUrl,
+  togglePosition,
+  TOGGLE_RADIUS,
+  LINK_BADGE_RADIUS,
+  linkBadgeCenter,
+  relationshipGeometry,
+  relationshipSamples,
+} from '../lib/render'
 import Icon from './Icons'
 
 interface Transform {
@@ -16,8 +25,34 @@ interface Transform {
 
 type DragState =
   | { kind: 'pan'; startX: number; startY: number; origX: number; origY: number; moved: boolean }
-  | { kind: 'node'; id: string; startX: number; startY: number; moved: boolean }
+  | { kind: 'node'; id: string; startX: number; startY: number; moved: boolean; lastX: number; lastY: number }
   | null
+
+interface ContextMenuState {
+  x: number
+  y: number
+  topicId: string | null
+}
+
+// 点阵网格缓存：按间距与颜色复用离屏 tile，避免每帧绘制上千个圆点
+const gridTiles = new Map<string, HTMLCanvasElement>()
+function getGridTile(gap: number, color: string): HTMLCanvasElement {
+  const key = `${gap}|${color}`
+  let tile = gridTiles.get(key)
+  if (!tile) {
+    tile = document.createElement('canvas')
+    tile.width = gap
+    tile.height = gap
+    const tctx = tile.getContext('2d')!
+    tctx.fillStyle = color
+    tctx.beginPath()
+    tctx.arc(gap / 2, gap / 2, 1.1, 0, Math.PI * 2)
+    tctx.fill()
+    if (gridTiles.size > 24) gridTiles.clear()
+    gridTiles.set(key, tile)
+  }
+  return tile
+}
 
 export default function MindMap() {
   const doc = useStore((s) => s.doc)
@@ -26,11 +61,13 @@ export default function MindMap() {
   const viewNonce = useStore((s) => s.viewNonce)
   const focusNonce = useStore((s) => s.focusNonce)
   const editRequest = useStore((s) => s.editRequest)
+  const wheelZoom = useStore((s) => s.wheelZoom)
   const selectTopic = useStore((s) => s.selectTopic)
   const toggleCollapse = useStore((s) => s.toggleCollapse)
   const moveTopicTo = useStore((s) => s.moveTopicTo)
   const exportPng = useStore((s) => s.exportPng)
   const renameTopic = useStore((s) => s.renameTopic)
+  const setWheelZoom = useStore((s) => s.setWheelZoom)
 
   const sheet = getActiveSheet(doc)
   const palette = THEMES[theme]
@@ -53,6 +90,7 @@ export default function MindMap() {
   const dropRef = useRef<{ id: string; pos: DropPosition } | null>(null)
   const [panning, setPanning] = useState(false)
   const dragRef = useRef<DragState>(null)
+  const autoPanRaf = useRef<number | null>(null)
   const lastFitNonce = useRef<number | null>(null)
   const prevSelRef = useRef<{ nonce: number; id: string | null }>({ nonce: -1, id: null })
   const prevLayoutRef = useRef(layout)
@@ -62,24 +100,46 @@ export default function MindMap() {
   editingRef.current = editing
   const lastEditReqRef = useRef<number | null>(null)
 
-  // 画布内搜索（Ctrl+F）
+  // 画布内搜索（Ctrl+F）与替换
   const [findOpen, setFindOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [activeIdx, setActiveIdx] = useState(0)
+  const [replaceOpen, setReplaceOpen] = useState(false)
+  const [replaceWith, setReplaceWith] = useState('')
   const findInputRef = useRef<HTMLInputElement>(null)
+  const replaceInputRef = useRef<HTMLInputElement>(null)
+
+  // 右键菜单 / 关系线创建与标签编辑
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null)
+  const ctxMenuRef = useRef<HTMLDivElement>(null)
+  const [relationFrom, setRelationFrom] = useState<string | null>(null)
+  const [relEdit, setRelEdit] = useState<{ id: string; text: string; sx: number; sy: number } | null>(null)
+  const relEditRef = useRef(relEdit)
+  relEditRef.current = relEdit
 
   const matches = useMemo<Topic[]>(() => {
     const q = query.trim().toLowerCase()
     if (!q) return []
     const out: Topic[] = []
     const walk = (t: Topic) => {
-      if ((t.title || '').toLowerCase().includes(q) || (t.note || '').toLowerCase().includes(q)) out.push(t)
+      if (
+        (t.title || '').toLowerCase().includes(q) ||
+        (t.note || '').toLowerCase().includes(q) ||
+        (t.href || '').toLowerCase().includes(q) ||
+        (t.labels || []).some((l) => l.toLowerCase().includes(q))
+      ) {
+        out.push(t)
+      }
       t.children.forEach(walk)
     }
     walk(sheet.root)
     return out
   }, [sheet.root, query])
   const matchIds = useMemo(() => new Set(matches.map((t) => t.id)), [matches])
+
+  useEffect(() => {
+    if (activeIdx >= matches.length) setActiveIdx(matches.length ? 0 : 0)
+  }, [matches.length, activeIdx])
 
   const fit = useCallback(() => {
     const rect = wrapRef.current?.getBoundingClientRect()
@@ -170,18 +230,20 @@ export default function MindMap() {
     }
   }, [layout, focusNonce, selectedId, size.w, size.h])
 
-  // 滚轮 / 触控板：双指滑动平移（支持左右与上下），Ctrl+滚轮或触控板捏合缩放
+  // 滚轮 / 触控板：默认双指滑动平移，Ctrl+滚轮或捏合缩放；可切换为滚轮直接缩放
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
+      relEditRef.current = null
+      setRelEdit(null)
       const t = transformRef.current
-      if (e.ctrlKey || e.metaKey) {
+      if (e.ctrlKey || e.metaKey || wheelZoom) {
         const rect = canvas.getBoundingClientRect()
         const mx = e.clientX - rect.left
         const my = e.clientY - rect.top
-        // 鼠标 Ctrl+滚轮单格增量较大；触控板捏合的 deltaY 很小，需要更高的灵敏度
+        // 鼠标滚轮单格增量较大；触控板捏合的 deltaY 很小，需要更高的灵敏度
         const speed = Math.abs(e.deltaY) >= 50 ? 0.0015 : 0.01
         const factor = Math.exp(-e.deltaY * speed)
         const k = Math.max(0.15, Math.min(4, t.k * factor))
@@ -197,9 +259,9 @@ export default function MindMap() {
     }
     canvas.addEventListener('wheel', onWheel, { passive: false })
     return () => canvas.removeEventListener('wheel', onWheel)
-  }, [])
+  }, [wheelZoom])
 
-  // 绘制
+  // 绘制（只绘制视口内节点、缓存网格 tile）
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || size.w === 0 || size.h === 0) return
@@ -216,27 +278,37 @@ export default function MindMap() {
     ctx.fillStyle = palette.canvasBg
     ctx.fillRect(0, 0, size.w, size.h)
 
-    // 点阵网格
     const { x, y, k } = transform
-    let gap = 26 * k
+    // 点阵网格（pattern 缓存）
+    let gap = Math.round(26 * k)
     while (gap < 14) gap *= 2
-    const offX = ((x % gap) + gap) % gap
-    const offY = ((y % gap) + gap) % gap
-    ctx.fillStyle = palette.grid
-    for (let gx = offX; gx < size.w; gx += gap) {
-      for (let gy = offY; gy < size.h; gy += gap) {
-        ctx.beginPath()
-        ctx.arc(gx, gy, 1, 0, Math.PI * 2)
-        ctx.fill()
-      }
+    const tile = getGridTile(gap, palette.grid)
+    const pattern = ctx.createPattern(tile, 'repeat')
+    if (pattern) {
+      const offX = ((x % gap) + gap) % gap
+      const offY = ((y % gap) + gap) % gap
+      ctx.save()
+      ctx.translate(offX, offY)
+      ctx.fillStyle = pattern
+      ctx.fillRect(-offX, -offY, size.w, size.h)
+      ctx.restore()
     }
 
     ctx.save()
     ctx.translate(x, y)
     ctx.scale(k, k)
-    drawScene(ctx, layout, palette, { selectedId, dragId, dropTargetId, dropPos, matchIds })
+    const viewport = { x: -x / k, y: -y / k, w: size.w / k, h: size.h / k }
+    drawScene(ctx, layout, palette, {
+      selectedId,
+      dragId,
+      dropTargetId,
+      dropPos,
+      matchIds,
+      viewport,
+      sheet,
+    })
     ctx.restore()
-  }, [layout, transform, selectedId, dragId, dropTargetId, dropPos, palette, size, matchIds])
+  }, [layout, transform, selectedId, dragId, dropTargetId, dropPos, palette, size, matchIds, sheet])
 
   // Ctrl+F 打开搜索，Esc 关闭
   useEffect(() => {
@@ -248,14 +320,20 @@ export default function MindMap() {
           findInputRef.current?.focus()
           findInputRef.current?.select()
         })
-      } else if (e.key === 'Escape' && findOpen) {
-        setFindOpen(false)
-        setQuery('')
+      } else if (e.key === 'Escape') {
+        if (findOpen) {
+          setFindOpen(false)
+          setQuery('')
+          setReplaceOpen(false)
+          setReplaceWith('')
+        }
+        if (relationFrom) setRelationFrom(null)
+        if (ctxMenu) setCtxMenu(null)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [findOpen])
+  }, [findOpen, relationFrom, ctxMenu])
 
   // 查询变化时自动定位到第一个命中项
   useEffect(() => {
@@ -269,6 +347,24 @@ export default function MindMap() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, findOpen])
 
+  // 右键菜单点击外部 / Escape 关闭
+  useEffect(() => {
+    if (!ctxMenu) return
+    const onDown = (e: MouseEvent) => {
+      if (ctxMenuRef.current && ctxMenuRef.current.contains(e.target as Node)) return
+      setCtxMenu(null)
+    }
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [ctxMenu])
+
+  // 卸载时清理自动平移动画
+  useEffect(() => {
+    return () => {
+      if (autoPanRaf.current) cancelAnimationFrame(autoPanRaf.current)
+    }
+  }, [])
+
   const goToMatch = (idx: number) => {
     if (matches.length === 0) return
     const i = ((idx % matches.length) + matches.length) % matches.length
@@ -276,9 +372,9 @@ export default function MindMap() {
     useStore.getState().revealTopic(matches[i].id)
   }
 
-  const hitTest = (clientX: number, clientY: number): { box: NodeBox | null; toggle: NodeBox | null } => {
+  const hitTest = (clientX: number, clientY: number): { box: NodeBox | null; toggle: NodeBox | null; link: boolean } => {
     const canvas = canvasRef.current
-    if (!canvas) return { box: null, toggle: null }
+    if (!canvas) return { box: null, toggle: null, link: false }
     const rect = canvas.getBoundingClientRect()
     const t = transformRef.current
     const wx = (clientX - rect.left - t.x) / t.k
@@ -290,25 +386,157 @@ export default function MindMap() {
       const b = boxes[i]
       if (!b.hasChildren) continue
       const p = togglePosition(b, mode)
-      if (Math.hypot(wx - p.x, wy - p.y) <= TOGGLE_RADIUS + 3 / t.k) return { box: b, toggle: b }
+      if (Math.hypot(wx - p.x, wy - p.y) <= TOGGLE_RADIUS + 3 / t.k) return { box: b, toggle: b, link: false }
     }
     for (let i = boxes.length - 1; i >= 0; i--) {
       const b = boxes[i]
-      if (wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h) return { box: b, toggle: null }
+      if (wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h) {
+        let link = false
+        if (b.topic.href) {
+          const c = linkBadgeCenter(b)
+          link = Math.hypot(wx - c.x, wy - c.y) <= LINK_BADGE_RADIUS + 2 / t.k
+        }
+        return { box: b, toggle: null, link }
+      }
     }
-    return { box: null, toggle: null }
+    return { box: null, toggle: null, link: false }
+  }
+
+  // 命中关系线（返回关系 id 及屏幕坐标）
+  const hitRelationship = (clientX: number, clientY: number): { id: string; text: string; sx: number; sy: number } | null => {
+    const rels = sheetRef.current.relationships
+    if (!rels?.length) return null
+    const canvas = canvasRef.current
+    if (!canvas) return null
+    const rect = canvas.getBoundingClientRect()
+    const t = transformRef.current
+    const wx = (clientX - rect.left - t.x) / t.k
+    const wy = (clientY - rect.top - t.y) / t.k
+    const byId = new Map<string, NodeBox>()
+    for (const b of layoutRef.current.boxes) byId.set(b.topic.id, b)
+    for (const rel of rels) {
+      const from = byId.get(rel.from)
+      const to = byId.get(rel.to)
+      if (!from || !to) continue
+      const g = relationshipGeometry(from, to)
+      const pts = relationshipSamples(g)
+      for (const p of pts) {
+        if (Math.hypot(wx - p.x, wy - p.y) * t.k <= 9) {
+          return { id: rel.id, text: rel.label || '', sx: g.mid.x * t.k + t.x, sy: g.mid.y * t.k + t.y }
+        }
+      }
+    }
+    return null
+  }
+
+  const updateDropTarget = (clientX: number, clientY: number, draggedId: string) => {
+    const hit = hitTest(clientX, clientY)
+    if (hit.box && hit.box.topic.id !== draggedId) {
+      const root = sheetRef.current.root
+      const dragged = findTopic(root, draggedId)
+      if (dragged && !isDescendant(dragged, hit.box.topic.id)) {
+        const pos = dropPositionAt(clientX, clientY, hit.box)
+        const cur = dropRef.current
+        if (cur?.id !== hit.box.topic.id || cur?.pos !== pos) {
+          dropRef.current = { id: hit.box.topic.id, pos }
+          setDropTargetId(hit.box.topic.id)
+          setDropPos(pos)
+        }
+        return
+      }
+    }
+    if (dropRef.current) {
+      dropRef.current = null
+      setDropTargetId(null)
+      setDropPos('child')
+    }
+  }
+
+  const stopAutoPan = () => {
+    if (autoPanRaf.current) {
+      cancelAnimationFrame(autoPanRaf.current)
+      autoPanRaf.current = null
+    }
+  }
+
+  const ensureAutoPan = () => {
+    if (autoPanRaf.current) return
+    const step = () => {
+      const d = dragRef.current
+      if (!d || d.kind !== 'node' || !d.moved) {
+        autoPanRaf.current = null
+        return
+      }
+      const rect = wrapRef.current?.getBoundingClientRect()
+      if (!rect) {
+        autoPanRaf.current = null
+        return
+      }
+      const EDGE = 46
+      const px = d.lastX - rect.left
+      const py = d.lastY - rect.top
+      let vx = 0
+      let vy = 0
+      if (px < EDGE) vx = -(1 - px / EDGE) * 14
+      else if (px > rect.width - EDGE) vx = (1 - (rect.width - px) / EDGE) * 14
+      if (py < EDGE) vy = -(1 - py / EDGE) * 14
+      else if (py > rect.height - EDGE) vy = (1 - (rect.height - py) / EDGE) * 14
+      if (vx || vy) {
+        const t = { ...transformRef.current, x: transformRef.current.x + vx, y: transformRef.current.y + vy }
+        transformRef.current = t
+        setTransform(t)
+        updateDropTarget(d.lastX, d.lastY, d.id)
+      }
+      autoPanRaf.current = requestAnimationFrame(step)
+    }
+    autoPanRaf.current = requestAnimationFrame(step)
   }
 
   const onMouseDown = (e: ReactMouseEvent) => {
     if (e.button !== 0) return
+    relEditRef.current = null
+    setRelEdit(null)
     const hit = hitTest(e.clientX, e.clientY)
+    // 关系线模式：点击目标节点即创建关系线
+    if (relationFrom) {
+      if (hit.box && hit.box.topic.id !== relationFrom) {
+        const from = relationFrom
+        const to = hit.box.topic.id
+        const id = useStore.getState().addRelationship(from, to)
+        setRelationFrom(null)
+        if (id) {
+          const fromBox = layoutRef.current.boxes.find((b) => b.topic.id === from)
+          const toBox = layoutRef.current.boxes.find((b) => b.topic.id === to)
+          if (fromBox && toBox) {
+            const g = relationshipGeometry(fromBox, toBox)
+            const t = transformRef.current
+            setRelEdit({ id, text: '', sx: g.mid.x * t.k + t.x, sy: g.mid.y * t.k + t.y })
+            requestAnimationFrame(() => {
+              const el = document.querySelector<HTMLInputElement>('.rel-label-input')
+              el?.focus()
+            })
+          }
+        }
+      } else {
+        setRelationFrom(null)
+      }
+      return
+    }
     if (hit.toggle) {
       toggleCollapse(hit.toggle.topic.id)
       return
     }
     if (hit.box) {
       selectTopic(hit.box.topic.id)
-      dragRef.current = { kind: 'node', id: hit.box.topic.id, startX: e.clientX, startY: e.clientY, moved: false }
+      dragRef.current = {
+        kind: 'node',
+        id: hit.box.topic.id,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+        lastX: e.clientX,
+        lastY: e.clientY,
+      }
       return
     }
     const t = transformRef.current
@@ -352,27 +580,17 @@ export default function MindMap() {
       return
     }
     // 拖拽节点
+    d.lastX = e.clientX
+    d.lastY = e.clientY
     if (!d.moved && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 6) return
     d.moved = true
     setDragId(d.id)
-    const hit = hitTest(e.clientX, e.clientY)
-    if (hit.box && hit.box.topic.id !== d.id) {
-      const root = sheetRef.current.root
-      const dragged = findTopic(root, d.id)
-      if (dragged && !isDescendant(dragged, hit.box.topic.id)) {
-        const pos = dropPositionAt(e.clientX, e.clientY, hit.box)
-        dropRef.current = { id: hit.box.topic.id, pos }
-        setDropTargetId(hit.box.topic.id)
-        setDropPos(pos)
-        return
-      }
-    }
-    dropRef.current = null
-    setDropTargetId(null)
-    setDropPos('child')
+    updateDropTarget(e.clientX, e.clientY, d.id)
+    ensureAutoPan()
   }
 
   const finishDrag = (e: ReactMouseEvent | null) => {
+    stopAutoPan()
     const d = dragRef.current
     dragRef.current = null
     if (!d) return
@@ -430,7 +648,42 @@ export default function MindMap() {
 
   const onDoubleClick = (e: ReactMouseEvent) => {
     const hit = hitTest(e.clientX, e.clientY)
-    if (hit.box) beginInlineEdit(hit.box.topic)
+    if (hit.box) {
+      if (hit.link && hit.box.topic.href) {
+        void window.api.openUrl(hit.box.topic.href)
+        return
+      }
+      beginInlineEdit(hit.box.topic)
+      return
+    }
+    const rel = hitRelationship(e.clientX, e.clientY)
+    if (rel) {
+      setRelEdit(rel)
+      requestAnimationFrame(() => {
+        const el = document.querySelector<HTMLInputElement>('.rel-label-input')
+        el?.focus()
+        el?.select()
+      })
+      return
+    }
+    // 双击空白处：在中心主题下新建子节点并进入编辑
+    const id = useStore.getState().addChild(sheetRef.current.root.id, '新主题')
+    if (id) {
+      useStore.getState().requestEdit(id)
+    }
+  }
+
+  const onContextMenu = (e: ReactMouseEvent) => {
+    e.preventDefault()
+    const rect = wrapRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const hit = hitTest(e.clientX, e.clientY)
+    if (hit.box) selectTopic(hit.box.topic.id)
+    setCtxMenu({
+      x: Math.max(6, Math.min(e.clientX - rect.left, rect.width - 236)),
+      y: Math.max(6, Math.min(e.clientY - rect.top, Math.max(6, rect.height - 420))),
+      topicId: hit.box ? hit.box.topic.id : null,
+    })
   }
 
   const zoomBy = (factor: number) => {
@@ -444,22 +697,73 @@ export default function MindMap() {
   }
 
   const handleExportPng = () => {
-    const dataUrl = renderToPngDataUrl(layout, palette)
+    const dataUrl = renderToPngDataUrl(layout, palette, sheet)
     exportPng(dataUrl)
   }
 
+  const doReplaceCurrent = () => {
+    const q = query.trim()
+    if (!q) return
+    const target = matches[activeIdx]?.id || matches[0]?.id
+    if (!target) return
+    useStore.getState().replaceText(q, replaceWith, target)
+  }
+
+  const doReplaceAll = () => {
+    const q = query.trim()
+    if (!q) return
+    useStore.getState().replaceText(q, replaceWith, null)
+  }
+
+  const commitRelEdit = () => {
+    const cur = relEditRef.current
+    if (!cur) return
+    relEditRef.current = null
+    setRelEdit(null)
+    useStore.getState().updateRelationship(cur.id, cur.text)
+  }
+
   const editingBox = editing ? layout.boxes.find((b) => b.topic.id === editing.id) : undefined
+  const ctxTopic = ctxMenu?.topicId ? findTopic(sheet.root, ctxMenu.topicId) : null
+  const isRootTopic = !!ctxTopic && ctxTopic.id === sheet.root.id
+  const hasBoundary = !!ctxTopic && !!sheet.boundaries?.some((b) => b.topicId === ctxTopic.id)
+  const hasSummary = !!ctxTopic && !!sheet.summaries?.some((s) => s.topicId === ctxTopic.id)
+  const hasOffset = !!ctxTopic && ((ctxTopic.offsetX || 0) !== 0 || (ctxTopic.offsetY || 0) !== 0)
+
+  const closeMenu = () => setCtxMenu(null)
+  const menuNewChild = (id: string) => {
+    closeMenu()
+    const newId = useStore.getState().addChild(id, '新主题')
+    if (newId) useStore.getState().requestEdit(newId)
+  }
+  const menuNewSibling = (id: string) => {
+    closeMenu()
+    const newId = useStore.getState().addSibling(id, '新主题')
+    if (newId) useStore.getState().requestEdit(newId)
+  }
+  const menuDelete = (id: string) => {
+    closeMenu()
+    const curSheet = getActiveSheet(useStore.getState().doc)
+    if (id === curSheet.root.id) return
+    const t = findTopic(curSheet.root, id)
+    if (!t) return
+    const total = t.children.reduce((acc, c) => acc + 1 + countAll(c), 0)
+    if (total > 0 && !window.confirm(`删除「${t.title}」及其 ${total} 个子节点？可通过撤销恢复。`)) return
+    useStore.getState().deleteTopic(id)
+  }
+  const countAll = (t: Topic): number => t.children.reduce((acc, c) => acc + 1 + countAll(c), 0)
 
   return (
     <div className="map-canvas-wrap" ref={wrapRef}>
       <canvas
         ref={canvasRef}
-        className={`${panning ? 'dragging' : ''}${dragId ? ' node-dragging' : ''}`}
+        className={`${panning ? 'dragging' : ''}${dragId ? ' node-dragging' : ''}${relationFrom ? ' linking' : ''}`}
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}
         onMouseUp={(e) => finishDrag(e)}
         onMouseLeave={() => finishDrag(null)}
         onDoubleClick={onDoubleClick}
+        onContextMenu={onContextMenu}
       />
 
       {editing && editingBox && (
@@ -513,46 +817,325 @@ export default function MindMap() {
         />
       )}
 
+      {relEdit && (
+        <input
+          className="rel-label-input"
+          style={{ left: relEdit.sx, top: relEdit.sy }}
+          value={relEdit.text}
+          placeholder="关系说明（回车确认）"
+          spellCheck={false}
+          onChange={(e) => setRelEdit({ ...relEdit, text: e.target.value })}
+          onBlur={commitRelEdit}
+          onKeyDown={(e) => {
+            e.stopPropagation()
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              commitRelEdit()
+            } else if (e.key === 'Escape') {
+              e.preventDefault()
+              relEditRef.current = null
+              setRelEdit(null)
+            }
+          }}
+        />
+      )}
+
+      {relationFrom && (
+        <div className="link-mode-tip">点击目标节点创建关系线 · 点击空白或按 Esc 取消</div>
+      )}
+
       {findOpen && (
         <div className="find-bar" role="search">
-          <Icon name="search" size={14} />
-          <input
-            ref={findInputRef}
-            type="text"
-            value={query}
-            placeholder="查找节点…"
-            spellCheck={false}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                goToMatch(e.shiftKey ? activeIdx - 1 : activeIdx + 1)
-              } else if (e.key === 'Escape') {
-                e.preventDefault()
+          <div className="find-row">
+            <Icon name="search" size={14} />
+            <input
+              ref={findInputRef}
+              type="text"
+              value={query}
+              placeholder="查找节点（标题 / 备注 / 标签 / 链接）…"
+              spellCheck={false}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  goToMatch(e.shiftKey ? activeIdx - 1 : activeIdx + 1)
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setFindOpen(false)
+                  setQuery('')
+                  setReplaceOpen(false)
+                  setReplaceWith('')
+                }
+              }}
+            />
+            <span className="find-count">
+              {query.trim() ? (matches.length ? `${Math.min(activeIdx, matches.length - 1) + 1}/${matches.length}` : '无匹配') : ''}
+            </span>
+            <button className="find-nav" onClick={() => goToMatch(activeIdx - 1)} disabled={matches.length === 0} title="上一个（Shift+Enter）">
+              <Icon name="chevronUp" size={13} />
+            </button>
+            <button className="find-nav" onClick={() => goToMatch(activeIdx + 1)} disabled={matches.length === 0} title="下一个（Enter）">
+              <Icon name="chevronDown" size={13} />
+            </button>
+            <button
+              className={`find-nav${replaceOpen ? ' on' : ''}`}
+              onClick={() => {
+                setReplaceOpen((v) => !v)
+                if (!replaceOpen) {
+                  requestAnimationFrame(() => replaceInputRef.current?.focus())
+                }
+              }}
+              title="查找与替换"
+            >
+              替换
+            </button>
+            <button
+              className="find-nav"
+              onClick={() => {
                 setFindOpen(false)
                 setQuery('')
-              }
-            }}
-          />
-          <span className="find-count">
-            {query.trim() ? (matches.length ? `${activeIdx + 1}/${matches.length}` : '无匹配') : ''}
-          </span>
-          <button className="find-nav" onClick={() => goToMatch(activeIdx - 1)} disabled={matches.length === 0} title="上一个（Shift+Enter）">
-            <Icon name="chevronUp" size={13} />
-          </button>
-          <button className="find-nav" onClick={() => goToMatch(activeIdx + 1)} disabled={matches.length === 0} title="下一个（Enter）">
-            <Icon name="chevronDown" size={13} />
-          </button>
-          <button
-            className="find-nav"
-            onClick={() => {
-              setFindOpen(false)
-              setQuery('')
-            }}
-            title="关闭搜索（Esc）"
-          >
-            <Icon name="close" size={13} />
-          </button>
+                setReplaceOpen(false)
+                setReplaceWith('')
+              }}
+              title="关闭搜索（Esc）"
+            >
+              <Icon name="close" size={13} />
+            </button>
+          </div>
+          {replaceOpen && (
+            <div className="find-row replace-row">
+              <input
+                ref={replaceInputRef}
+                type="text"
+                value={replaceWith}
+                placeholder="替换为…"
+                spellCheck={false}
+                onChange={(e) => setReplaceWith(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    doReplaceCurrent()
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setReplaceOpen(false)
+                  }
+                }}
+              />
+              <button className="replace-btn" onClick={doReplaceCurrent} disabled={matches.length === 0} title="替换当前命中项">
+                替换
+              </button>
+              <button className="replace-btn" onClick={doReplaceAll} disabled={matches.length === 0} title="替换全部命中项">
+                全部替换
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {ctxMenu && (
+        <div
+          className="context-menu"
+          ref={ctxMenuRef}
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {ctxTopic ? (
+            <>
+              <div className="ctx-title" title={ctxTopic.title}>
+                {ctxTopic.title || '未命名主题'}
+              </div>
+              <button className="ctx-item" onClick={() => menuNewChild(ctxTopic.id)}>
+                <span>添加子节点</span>
+                <kbd>Tab</kbd>
+              </button>
+              <button className="ctx-item" disabled={isRootTopic} onClick={() => menuNewSibling(ctxTopic.id)}>
+                <span>添加同级节点</span>
+                <kbd>Enter</kbd>
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  closeMenu()
+                  useStore.getState().requestEdit(ctxTopic.id)
+                }}
+              >
+                <span>编辑节点</span>
+                <kbd>F2</kbd>
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  closeMenu()
+                  useStore.getState().requestMetaEdit(ctxTopic.id)
+                }}
+              >
+                <span>备注 / 链接 / 标签…</span>
+              </button>
+              {ctxTopic.href && (
+                <button
+                  className="ctx-item"
+                  onClick={() => {
+                    closeMenu()
+                    void window.api.openUrl(ctxTopic.href!)
+                  }}
+                >
+                  <span>打开链接</span>
+                </button>
+              )}
+              <div className="ctx-sep" />
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  closeMenu()
+                  useStore.getState().copySelected()
+                }}
+              >
+                <span>复制</span>
+                <kbd>Ctrl+C</kbd>
+              </button>
+              <button
+                className="ctx-item"
+                disabled={isRootTopic}
+                onClick={() => {
+                  closeMenu()
+                  useStore.getState().cutSelected()
+                }}
+              >
+                <span>剪切</span>
+                <kbd>Ctrl+X</kbd>
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  closeMenu()
+                  void useStore.getState().pasteClipboard()
+                }}
+              >
+                <span>粘贴为子节点</span>
+                <kbd>Ctrl+V</kbd>
+              </button>
+              <button className="ctx-item danger" disabled={isRootTopic} onClick={() => menuDelete(ctxTopic.id)}>
+                <span>删除</span>
+                <kbd>Delete</kbd>
+              </button>
+              <div className="ctx-sep" />
+              <button
+                className="ctx-item"
+                disabled={ctxTopic.children.length === 0}
+                onClick={() => {
+                  closeMenu()
+                  useStore.getState().toggleCollapse(ctxTopic.id)
+                }}
+              >
+                <span>{ctxTopic.collapsed ? '展开子节点' : '折叠子节点'}</span>
+              </button>
+              <div className="ctx-levels">
+                <span>展开到</span>
+                {[1, 2, 3, 4, 5, 6].map((lv) => (
+                  <button
+                    key={lv}
+                    disabled={ctxTopic.children.length === 0}
+                    onClick={() => {
+                      closeMenu()
+                      useStore.getState().expandToLevel(ctxTopic.id, lv)
+                    }}
+                    title={`展开到 ${lv} 级`}
+                  >
+                    {lv}
+                  </button>
+                ))}
+              </div>
+              <div className="ctx-sep" />
+              <button
+                className="ctx-item"
+                disabled={isRootTopic}
+                onClick={() => {
+                  closeMenu()
+                  setRelationFrom(ctxTopic.id)
+                }}
+              >
+                <span>添加关系线（指向目标节点）</span>
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  closeMenu()
+                  if (hasBoundary) useStore.getState().removeBoundaryByTopic(ctxTopic.id)
+                  else useStore.getState().addBoundary(ctxTopic.id)
+                }}
+              >
+                <span>{hasBoundary ? '移除外框' : '添加外框（分组）'}</span>
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  closeMenu()
+                  if (hasSummary) useStore.getState().removeSummaryByTopic(ctxTopic.id)
+                  else useStore.getState().addSummary(ctxTopic.id, '概要')
+                }}
+              >
+                <span>{hasSummary ? '移除概要' : '添加概要'}</span>
+              </button>
+              {hasOffset && (
+                <button
+                  className="ctx-item"
+                  onClick={() => {
+                    closeMenu()
+                    useStore.getState().resetTopicOffset(ctxTopic.id)
+                  }}
+                >
+                  <span>重置节点位置</span>
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <button className="ctx-item" onClick={() => menuNewChild(sheet.root.id)}>
+                <span>在中心主题下新建节点</span>
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  closeMenu()
+                  void useStore.getState().pasteClipboard()
+                }}
+              >
+                <span>粘贴</span>
+                <kbd>Ctrl+V</kbd>
+              </button>
+              <div className="ctx-sep" />
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  closeMenu()
+                  useStore.getState().expandAll()
+                }}
+              >
+                <span>全部展开</span>
+                <kbd>Ctrl+Shift+E</kbd>
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  closeMenu()
+                  useStore.getState().collapseAll()
+                }}
+              >
+                <span>全部折叠</span>
+                <kbd>Ctrl+Shift+C</kbd>
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  closeMenu()
+                  fit()
+                }}
+              >
+                <span>适应画布</span>
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -575,6 +1158,14 @@ export default function MindMap() {
         </button>
         <span className="ctl-divider" />
         <button
+          className={`ctl ctl-text${wheelZoom ? ' on' : ''}`}
+          onClick={() => setWheelZoom(!wheelZoom)}
+          title="切换滚轮行为：平移 / 缩放"
+        >
+          {wheelZoom ? '滚轮缩放' : '滚轮平移'}
+        </button>
+        <span className="ctl-divider" />
+        <button
           className="ctl"
           onClick={() => {
             setFindOpen(true)
@@ -583,7 +1174,7 @@ export default function MindMap() {
               findInputRef.current?.select()
             })
           }}
-          title="搜索节点（Ctrl+F）"
+          title="查找与替换（Ctrl+F）"
         >
           <Icon name="search" />
         </button>
@@ -597,10 +1188,12 @@ export default function MindMap() {
               : dropPos === 'before'
                 ? '松开：移动到该节点之前'
                 : '松开：移动到该节点之后'
-            : '拖到目标节点上调整层级/顺序（上/下边缘排序，中间成为子节点）'}
+            : '拖到目标节点上调整层级/顺序（边缘自动平移画布）'}
         </div>
       )}
-      <div className="map-hint">双指滑动平移 · Ctrl+滚轮/捏合缩放 · 双击节点编辑 · Ctrl+C/V 复制粘贴节点 · Ctrl+F 搜索 · 拖拽节点调整层级与顺序</div>
+      <div className="map-hint">
+        右键节点更多操作 · 双指滑动平移 · 滚轮/捏合缩放 · 双击空白新建 · 方向键微调节点 · Ctrl+C/V 复制粘贴 · Ctrl+F 查找替换
+      </div>
     </div>
   )
 }

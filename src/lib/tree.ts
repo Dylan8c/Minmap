@@ -57,17 +57,28 @@ export function hasStyle(style?: TopicStyle): boolean {
   return Object.values(style).some((v) => v !== undefined && v !== null && v !== false && v !== '')
 }
 
+const SHAPES = new Set(['rounded', 'rect', 'pill', 'underline'])
+
 /** 规范化主题字段（去掉空样式/空备注），保证落盘干净 */
 export function normalizeTopic(topic: Topic): Topic {
   const style = topic.style ? cleanStyle(topic.style) : undefined
+  const labels = Array.isArray(topic.labels)
+    ? Array.from(new Set(topic.labels.map((l) => String(l).trim()).filter(Boolean)))
+    : []
+  const ox = typeof topic.offsetX === 'number' && Number.isFinite(topic.offsetX) ? Math.round(topic.offsetX) : 0
+  const oy = typeof topic.offsetY === 'number' && Number.isFinite(topic.offsetY) ? Math.round(topic.offsetY) : 0
   return {
     id: topic.id || uid(),
     title: topic.title ?? '',
     children: (topic.children || []).map(normalizeTopic),
     collapsed: topic.collapsed || undefined,
     note: topic.note && topic.note.trim() ? topic.note : undefined,
+    href: topic.href && topic.href.trim() ? topic.href.trim() : undefined,
+    labels: labels.length ? labels : undefined,
     icon: topic.icon && topic.icon.trim() ? topic.icon.trim() : undefined,
     style: hasStyle(style) ? style : undefined,
+    offsetX: ox !== 0 ? ox : undefined,
+    offsetY: oy !== 0 ? oy : undefined,
   }
 }
 
@@ -78,7 +89,18 @@ export function cleanStyle(style: TopicStyle): TopicStyle {
   if (style.bold) out.bold = true
   if (style.italic) out.italic = true
   if (typeof style.fontSize === 'number' && Number.isFinite(style.fontSize)) out.fontSize = style.fontSize
+  if (style.shape && SHAPES.has(style.shape)) out.shape = style.shape
+  if (style.branchColor) out.branchColor = style.branchColor
   return out
+}
+
+/** 找到节点所在支路的根（中心主题的第一层子节点）；节点本身是中心主题时返回 null */
+export function findBranchRoot(root: Topic, id: string | null | undefined): Topic | null {
+  if (!id || id === root.id) return null
+  for (const c of root.children) {
+    if (c.id === id || findTopic(c, id)) return c
+  }
+  return null
 }
 
 export function getActiveSheet(doc: MapDoc): Sheet {

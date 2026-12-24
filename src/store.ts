@@ -1,11 +1,25 @@
 import { create } from 'zustand'
-import type { DocTab, Draft, DropPosition, LayoutMode, MapDoc, RecentItem, Sheet, ThemeName, Topic, TopicStyle, XmindOpenResult } from './types'
+import type {
+  DocTab,
+  Draft,
+  DropPosition,
+  EdgeStyle,
+  LayoutMode,
+  MapDoc,
+  RecentItem,
+  Sheet,
+  ThemeName,
+  Topic,
+  TopicStyle,
+  XmindOpenResult,
+} from './types'
 import {
   cleanStyle,
   cloneDoc,
   createBlankDoc,
   createSheet,
   createTopic,
+  findBranchRoot,
   findParent,
   findTopic,
   getActiveSheet,
@@ -14,27 +28,42 @@ import {
   normalizeTopic,
   uid,
 } from './lib/tree'
-import { applyTheme } from './lib/themes'
+import { applyTheme, isThemeName } from './lib/themes'
 
 const PREFS_KEY = 'minmap-prefs'
 const HISTORY_LIMIT = 80
+const AUTOSAVE_INTERVAL = 45000
 
-function loadTheme(): ThemeName {
+interface Prefs {
+  theme: ThemeName
+  /** true：滚轮直接缩放（Ctrl+滚轮也缩放）；false：滚轮平移 */
+  wheelZoom: boolean
+  /** 已保存过的文件定时自动保存 */
+  autoSave: boolean
+}
+
+const DEFAULT_PREFS: Prefs = { theme: 'classic', wheelZoom: false, autoSave: true }
+
+function loadPrefs(): Prefs {
   try {
     const raw = localStorage.getItem(PREFS_KEY)
     if (raw) {
-      const t = JSON.parse(raw).theme
-      if (t === 'classic' || t === 'business' || t === 'fresh' || t === 'dark') return t
+      const p = JSON.parse(raw)
+      return {
+        theme: isThemeName(p.theme) ? p.theme : DEFAULT_PREFS.theme,
+        wheelZoom: typeof p.wheelZoom === 'boolean' ? p.wheelZoom : DEFAULT_PREFS.wheelZoom,
+        autoSave: typeof p.autoSave === 'boolean' ? p.autoSave : DEFAULT_PREFS.autoSave,
+      }
     }
   } catch {
     /* ignore */
   }
-  return 'classic'
+  return { ...DEFAULT_PREFS }
 }
 
-function saveTheme(theme: ThemeName) {
+function persistPrefs(p: Prefs) {
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ theme }))
+    localStorage.setItem(PREFS_KEY, JSON.stringify(p))
   } catch {
     /* ignore */
   }
@@ -43,18 +72,42 @@ function saveTheme(theme: ThemeName) {
 function normalizeDoc(doc: MapDoc): MapDoc {
   const sheets = (doc.sheets || [])
     .filter((s) => s && s.root)
-    .map((s) => ({
-      id: s.id,
-      title: s.title || '画布',
-      structure: s.structure || 'logical-right',
-      root: normalizeTopic(s.root),
-    }))
+    .map((s) => {
+      const clean: Sheet = {
+        id: s.id,
+        title: s.title || '画布',
+        structure: s.structure || 'logical-right',
+        root: normalizeTopic(s.root),
+      }
+      if (s.edgeStyle === 'straight' || s.edgeStyle === 'elbow') clean.edgeStyle = s.edgeStyle
+      if (Array.isArray(s.relationships)) {
+        const rels = s.relationships
+          .filter((r) => r && r.id && r.from && r.to)
+          .map((r) => ({ id: r.id, from: r.from, to: r.to, ...(r.label && r.label.trim() ? { label: r.label.trim() } : {}) }))
+        if (rels.length) clean.relationships = rels
+      }
+      if (Array.isArray(s.boundaries)) {
+        const bs = s.boundaries
+          .filter((b) => b && b.id && b.topicId)
+          .map((b) => ({ id: b.id, topicId: b.topicId, ...(b.title && b.title.trim() ? { title: b.title.trim() } : {}) }))
+        if (bs.length) clean.boundaries = bs
+      }
+      if (Array.isArray(s.summaries)) {
+        const ss = s.summaries
+          .filter((x) => x && x.id && x.topicId)
+          .map((x) => ({ id: x.id, topicId: x.topicId, ...(x.title && x.title.trim() ? { title: x.title.trim() } : {}) }))
+        if (ss.length) clean.summaries = ss
+      }
+      return clean
+    })
   const safeSheets = sheets.length ? sheets : createBlankDoc(false).sheets
   const active = safeSheets.some((s) => s.id === doc.activeSheetId) ? doc.activeSheetId : safeSheets[0].id
   return { sheets: safeSheets, activeSheetId: active }
 }
 
 let draftTimer: ReturnType<typeof setTimeout> | null = null
+let autoSaveTimer: ReturnType<typeof setInterval> | null = null
+let autoSaving = false
 type SaveChoice = 'save' | 'discard' | 'cancel'
 let promptResolver: ((choice: SaveChoice) => void) | null = null
 let tabSeq = 0
@@ -108,6 +161,11 @@ interface AppState {
   dirty: boolean
   selectedId: string | null
   theme: ThemeName
+  wheelZoom: boolean
+  autoSave: boolean
+  lastAutoSave: number | null
+  /** 顶部横幅提示（例如已恢复草稿） */
+  notice: string | null
   sidebarOpen: boolean
   recent: RecentItem[]
   past: MapDoc[]
@@ -118,6 +176,8 @@ interface AppState {
   focusNonce: number
   /** 请求进入画布内联编辑（编辑按钮 / F2 触发） */
   editRequest: { id: string; nonce: number } | null
+  /** 请求打开节点属性面板（备注 / 链接 / 标签） */
+  metaRequest: { id: string; nonce: number } | null
   ready: boolean
   /** 未保存提示文案（非空时显示 保存 / 不保存 / 取消 弹窗） */
   savePrompt: string | null
@@ -128,6 +188,9 @@ interface AppState {
   init(): Promise<void>
   refreshRecent(): Promise<void>
   setTheme(theme: ThemeName): void
+  setWheelZoom(on: boolean): void
+  setAutoSave(on: boolean): void
+  dismissNotice(): void
   toggleSidebar(): void
 
   /** 有未保存修改时弹出三选一提示；返回 true 表示可以继续（已保存或选择不保存） */
@@ -152,20 +215,39 @@ interface AppState {
   /** 展开目标节点的所有折叠祖先并选中它（搜索定位用，不标记文档为已修改） */
   revealTopic(id: string): void
   requestEdit(id: string): void
+  requestMetaEdit(id: string): void
   copySelected(): boolean
   cutSelected(): void
   pasteClipboard(): Promise<boolean>
   setTopicIcon(id: string, icon: string | null): void
+  setTopicMeta(id: string, meta: { note: string; href: string; labels: string[] }): void
   expandToLevel(id: string, level: number): void
-  addChild(parentId: string | null, title: string): void
-  addSibling(id: string, title: string): void
+  expandAll(): void
+  collapseAll(): void
+  addChild(parentId: string | null, title: string): string | null
+  addSibling(id: string, title: string): string | null
   renameTopic(id: string, title: string): void
   deleteTopic(id: string): void
   toggleCollapse(id: string): void
   setTopicStyle(id: string, patch: Partial<TopicStyle> | null): void
+  setBranchColor(topicId: string, color: string | undefined): void
+  nudgeTopic(id: string, dx: number, dy: number): void
+  resetTopicOffset(id: string): void
   moveTopic(id: string, newParentId: string): boolean
   moveTopicTo(id: string, targetId: string, position: DropPosition): boolean
   setStructure(mode: LayoutMode): void
+  setEdgeStyle(mode: EdgeStyle): void
+
+  addRelationship(from: string, to: string, label?: string): string | null
+  updateRelationship(id: string, label: string): void
+  removeRelationship(id: string): void
+  addBoundary(topicId: string, title?: string): void
+  removeBoundaryByTopic(topicId: string): void
+  addSummary(topicId: string, title?: string): void
+  removeSummaryByTopic(topicId: string): void
+
+  /** 替换节点标题/备注中的文字；targetId 为 null 时替换全部匹配 */
+  replaceText(query: string, replacement: string, targetId: string | null): number
 
   setSheetTitle(sheetId: string, title: string): void
   addSheet(): void
@@ -195,6 +277,72 @@ export const useStore = create<AppState>((set, get) => {
       }
       window.api.draftSave(draft)
     }, 300)
+  }
+
+  const savePrefs = () => {
+    const s = get()
+    persistPrefs({ theme: s.theme, wheelZoom: s.wheelZoom, autoSave: s.autoSave })
+  }
+
+  /** 自动保存：仅保存已有磁盘路径且存在修改的标签页，不弹窗打扰 */
+  const runAutoSave = async () => {
+    const s0 = get()
+    if (autoSaving || !s0.autoSave || promptResolver) return
+    const targets = s0.tabs.filter((t) => t.dirty && t.path)
+    if (targets.length === 0) return
+    autoSaving = true
+    let savedAny = false
+    try {
+      for (const tab of targets) {
+        const snapshot = tab.doc
+        const res = await window.api.saveXmind({
+          path: tab.path,
+          name: tab.fileLabel,
+          doc: normalizeDoc(snapshot),
+          saveAs: false,
+        })
+        if (!res.ok) continue
+        const cur = get()
+        let stillSame = false
+        const tabs = cur.tabs.map((t) => {
+          if (t.id !== tab.id) return t
+          if (t.doc !== snapshot) return t
+          stillSame = true
+          return { ...t, path: res.path || t.path, fileLabel: res.name || t.fileLabel, dirty: false }
+        })
+        if (!stillSame && !tabs.some((t) => t.id === tab.id && t.doc === snapshot)) continue
+        const active = tabs.find((t) => t.id === cur.activeTabId)
+        if (active) {
+          set({
+            tabs,
+            path: active.path,
+            fileLabel: active.fileLabel,
+            dirty: active.dirty,
+          })
+        } else {
+          set({ tabs })
+        }
+        savedAny = true
+      }
+      if (savedAny) {
+        set({ lastAutoSave: Date.now() })
+        scheduleDraft()
+      }
+    } finally {
+      autoSaving = false
+    }
+  }
+
+  const configureAutoSave = (enabled: boolean) => {
+    if (autoSaveTimer) {
+      clearInterval(autoSaveTimer)
+      autoSaveTimer = null
+    }
+    if (enabled) {
+      autoSaveTimer = setInterval(() => {
+        void runAutoSave()
+      }, AUTOSAVE_INTERVAL)
+    }
   }
 
   const ensureSelection = (doc: MapDoc, id: string | null): string => {
@@ -305,6 +453,10 @@ export const useStore = create<AppState>((set, get) => {
     dirty: false,
     selectedId: initialTab.selectedId,
     theme: 'classic',
+    wheelZoom: false,
+    autoSave: true,
+    lastAutoSave: null,
+    notice: null,
     sidebarOpen: true,
     recent: [],
     past: [],
@@ -312,15 +464,16 @@ export const useStore = create<AppState>((set, get) => {
     viewNonce: 0,
     focusNonce: 0,
     editRequest: null,
+    metaRequest: null,
     ready: false,
     savePrompt: null,
     tabs: [initialTab],
     activeTabId: initialTab.id,
 
     async init() {
-      const theme = loadTheme()
-      applyTheme(theme)
-      set({ theme })
+      const prefs = loadPrefs()
+      applyTheme(prefs.theme)
+      set({ theme: prefs.theme, wheelZoom: prefs.wheelZoom, autoSave: prefs.autoSave })
       const recent = await window.api.recentList()
       const draft = await window.api.draftGet()
       const rawTabs = draft && Array.isArray(draft.tabs) ? draft.tabs : null
@@ -343,7 +496,12 @@ export const useStore = create<AppState>((set, get) => {
           })
         if (tabs.length > 0) {
           const active = tabs.find((t) => t.id === draft?.activeTabId) || tabs[0]
-          activateTab(active, tabs, { recent, ready: true })
+          const restored = tabs.some((t) => t.dirty)
+          activateTab(active, tabs, {
+            recent,
+            ready: true,
+            notice: restored ? '已恢复上次未保存的草稿，可继续编辑后保存' : null,
+          })
         } else {
           set({ recent, tabs: [], activeTabId: null, hasDoc: false, path: null, fileLabel: '未命名', dirty: false, selectedId: null, past: [], future: [], ready: true })
         }
@@ -365,12 +523,17 @@ export const useStore = create<AppState>((set, get) => {
         // 兼容旧版单文档草稿
         const doc = normalizeDoc(draft.doc)
         const tab = createTab(doc, draft.path ?? null, draft.fileLabel || '未命名', !!draft.dirty)
-        activateTab(tab, [tab], { recent, ready: true })
+        activateTab(tab, [tab], {
+          recent,
+          ready: true,
+          notice: draft.dirty ? '已恢复上次未保存的草稿，可继续编辑后保存' : null,
+        })
       } else {
         const tab = createTab(createBlankDoc(true), null, '未命名')
         activateTab(tab, [tab], { recent, ready: true })
       }
       if (!draft) scheduleDraft()
+      configureAutoSave(get().autoSave)
     },
 
     async refreshRecent() {
@@ -381,7 +544,22 @@ export const useStore = create<AppState>((set, get) => {
     setTheme(theme) {
       applyTheme(theme)
       set({ theme })
-      saveTheme(theme)
+      savePrefs()
+    },
+
+    setWheelZoom(on) {
+      set({ wheelZoom: on })
+      savePrefs()
+    },
+
+    setAutoSave(on) {
+      set({ autoSave: on })
+      configureAutoSave(on)
+      savePrefs()
+    },
+
+    dismissNotice() {
+      set({ notice: null })
     },
 
     toggleSidebar() {
@@ -549,6 +727,7 @@ export const useStore = create<AppState>((set, get) => {
 
     revealTopic(id) {
       const cur = get()
+      if (!cur.hasDoc) return
       const doc = cloneDoc(cur.doc)
       const sheet = getActiveSheet(doc)
       const ancestors: Topic[] = []
@@ -577,6 +756,10 @@ export const useStore = create<AppState>((set, get) => {
 
     requestEdit(id) {
       patchActive({ selectedId: id }, { editRequest: { id, nonce: Date.now() } })
+    },
+
+    requestMetaEdit(id) {
+      patchActive({ selectedId: id }, { metaRequest: { id, nonce: Date.now() } })
     },
 
     copySelected() {
@@ -632,6 +815,23 @@ export const useStore = create<AppState>((set, get) => {
       commit(doc, id)
     },
 
+    setTopicMeta(id, meta) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const topic = findTopic(sheet.root, id)
+      if (!topic) return
+      const note = meta.note.trim()
+      if (note) topic.note = meta.note
+      else delete topic.note
+      const href = meta.href.trim()
+      if (href) topic.href = href
+      else delete topic.href
+      const labels = Array.from(new Set(meta.labels.map((l) => l.trim()).filter(Boolean)))
+      if (labels.length) topic.labels = labels
+      else delete topic.labels
+      commit(doc, id)
+    },
+
     expandToLevel(id, level) {
       const maxLevel = Math.max(1, Math.min(9, Math.floor(level)))
       const doc = cloneDoc(get().doc)
@@ -653,7 +853,36 @@ export const useStore = create<AppState>((set, get) => {
       set({ focusNonce: Date.now() })
     },
 
+    expandAll() {
+      if (!get().hasDoc) return
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const walk = (t: Topic) => {
+        delete t.collapsed
+        t.children.forEach(walk)
+      }
+      walk(sheet.root)
+      commit(doc, get().selectedId)
+      set({ focusNonce: Date.now() })
+    },
+
+    collapseAll() {
+      if (!get().hasDoc) return
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const walk = (t: Topic, depth: number) => {
+        if (depth >= 1 && t.children.length > 0) t.collapsed = true
+        else delete t.collapsed
+        t.children.forEach((c) => walk(c, depth + 1))
+      }
+      walk(sheet.root, 0)
+      delete sheet.root.collapsed
+      commit(doc, get().selectedId)
+      set({ focusNonce: Date.now() })
+    },
+
     addChild(parentId, title) {
+      if (!get().hasDoc) return null
       const doc = cloneDoc(get().doc)
       const sheet = getActiveSheet(doc)
       const parent = findTopic(sheet.root, parentId) || sheet.root
@@ -661,9 +890,11 @@ export const useStore = create<AppState>((set, get) => {
       parent.children.push(topic)
       parent.collapsed = false
       commit(doc, topic.id)
+      return topic.id
     },
 
     addSibling(id, title) {
+      if (!get().hasDoc) return null
       const doc = cloneDoc(get().doc)
       const sheet = getActiveSheet(doc)
       const parent = findParent(sheet.root, id)
@@ -672,11 +903,12 @@ export const useStore = create<AppState>((set, get) => {
         sheet.root.children.push(topic)
         sheet.root.collapsed = false
         commit(doc, topic.id)
-        return
+        return topic.id
       }
       const idx = parent.children.findIndex((c) => c.id === id)
       parent.children.splice(idx + 1, 0, topic)
       commit(doc, topic.id)
+      return topic.id
     },
 
     renameTopic(id, title) {
@@ -697,6 +929,22 @@ export const useStore = create<AppState>((set, get) => {
       const parent = findParent(sheet.root, id)
       if (!parent) return
       parent.children = parent.children.filter((c) => c.id !== id)
+      // 同时清理与被删节点相关的装饰结构
+      if (sheet.relationships) {
+        const rels = sheet.relationships.filter((r) => r.from !== id && r.to !== id)
+        if (rels.length) sheet.relationships = rels
+        else delete sheet.relationships
+      }
+      if (sheet.boundaries) {
+        const bs = sheet.boundaries.filter((b) => b.topicId !== id)
+        if (bs.length) sheet.boundaries = bs
+        else delete sheet.boundaries
+      }
+      if (sheet.summaries) {
+        const ss = sheet.summaries.filter((x) => x.topicId !== id)
+        if (ss.length) sheet.summaries = ss
+        else delete sheet.summaries
+      }
       commit(doc, parent.id)
     },
 
@@ -725,6 +973,51 @@ export const useStore = create<AppState>((set, get) => {
         if (hasStyle(merged)) topic.style = merged
         else delete topic.style
       }
+      commit(doc, id)
+    },
+
+    setBranchColor(topicId, color) {
+      const cur = get()
+      if (!cur.hasDoc) return
+      const branch = findBranchRoot(getActiveSheet(cur.doc).root, topicId)
+      if (!branch) return
+      const doc = cloneDoc(cur.doc)
+      const sheet = getActiveSheet(doc)
+      const target = findBranchRoot(sheet.root, topicId)
+      if (!target) return
+      if (color) {
+        target.style = cleanStyle({ ...(target.style || {}), branchColor: color })
+      } else if (target.style) {
+        const st = { ...target.style }
+        delete st.branchColor
+        if (hasStyle(st)) target.style = cleanStyle(st)
+        else delete target.style
+      }
+      commit(doc, topicId)
+    },
+
+    nudgeTopic(id, dx, dy) {
+      if (!get().hasDoc) return
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const topic = findTopic(sheet.root, id)
+      if (!topic) return
+      const ox = Math.round((topic.offsetX || 0) + dx)
+      const oy = Math.round((topic.offsetY || 0) + dy)
+      if (ox === 0) delete topic.offsetX
+      else topic.offsetX = ox
+      if (oy === 0) delete topic.offsetY
+      else topic.offsetY = oy
+      commit(doc, id)
+    },
+
+    resetTopicOffset(id) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const topic = findTopic(sheet.root, id)
+      if (!topic) return
+      delete topic.offsetX
+      delete topic.offsetY
       commit(doc, id)
     },
 
@@ -772,6 +1065,124 @@ export const useStore = create<AppState>((set, get) => {
       sheet.structure = mode
       commit(doc)
       patchActive({ viewNonce: Date.now() })
+    },
+
+    setEdgeStyle(mode: EdgeStyle) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const cur = sheet.edgeStyle || 'curve'
+      if (cur === mode) return
+      if (mode === 'curve') delete sheet.edgeStyle
+      else sheet.edgeStyle = mode
+      commit(doc)
+    },
+
+    addRelationship(from, to, label) {
+      const cur = get()
+      if (!cur.hasDoc || from === to) return null
+      const sheet0 = getActiveSheet(cur.doc)
+      if (!findTopic(sheet0.root, from) || !findTopic(sheet0.root, to)) return null
+      if (sheet0.relationships?.some((r) => r.from === from && r.to === to)) return null
+      const doc = cloneDoc(cur.doc)
+      const sheet = getActiveSheet(doc)
+      const id = uid()
+      const rel = { id, from, to, ...(label && label.trim() ? { label: label.trim() } : {}) }
+      sheet.relationships = [...(sheet.relationships || []), rel]
+      commit(doc)
+      return id
+    },
+
+    updateRelationship(id, label) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const rel = sheet.relationships?.find((r) => r.id === id)
+      if (!rel) return
+      const text = label.trim()
+      if (text) rel.label = text
+      else delete rel.label
+      commit(doc)
+    },
+
+    removeRelationship(id) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      if (!sheet.relationships) return
+      const rels = sheet.relationships.filter((r) => r.id !== id)
+      if (rels.length) sheet.relationships = rels
+      else delete sheet.relationships
+      commit(doc)
+    },
+
+    addBoundary(topicId, title) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      if (!findTopic(sheet.root, topicId)) return
+      const existing = sheet.boundaries?.find((b) => b.topicId === topicId)
+      if (existing) return
+      const b = { id: uid(), topicId, ...(title && title.trim() ? { title: title.trim() } : {}) }
+      sheet.boundaries = [...(sheet.boundaries || []), b]
+      commit(doc)
+    },
+
+    removeBoundaryByTopic(topicId) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      if (!sheet.boundaries) return
+      const bs = sheet.boundaries.filter((b) => b.topicId !== topicId)
+      if (bs.length) sheet.boundaries = bs
+      else delete sheet.boundaries
+      commit(doc)
+    },
+
+    addSummary(topicId, title) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      if (!findTopic(sheet.root, topicId)) return
+      if (sheet.summaries?.some((s) => s.topicId === topicId)) return
+      const s = { id: uid(), topicId, ...(title && title.trim() ? { title: title.trim() } : { title: '概要' }) }
+      sheet.summaries = [...(sheet.summaries || []), s]
+      commit(doc)
+    },
+
+    removeSummaryByTopic(topicId) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      if (!sheet.summaries) return
+      const ss = sheet.summaries.filter((s) => s.topicId !== topicId)
+      if (ss.length) sheet.summaries = ss
+      else delete sheet.summaries
+      commit(doc)
+    },
+
+    replaceText(query, replacement, targetId) {
+      const q = query.trim()
+      if (!q) return 0
+      const cur = get()
+      if (!cur.hasDoc) return 0
+      const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+      const doc = cloneDoc(cur.doc)
+      const sheet = getActiveSheet(doc)
+      let count = 0
+      const walk = (t: Topic) => {
+        if (!targetId || t.id === targetId) {
+          const nextTitle = t.title.replace(re, () => {
+            count++
+            return replacement
+          })
+          if (nextTitle !== t.title) t.title = nextTitle
+          if (t.note) {
+            const nextNote = t.note.replace(re, () => {
+              count++
+              return replacement
+            })
+            if (nextNote !== t.note) t.note = nextNote
+          }
+        }
+        t.children.forEach(walk)
+      }
+      walk(sheet.root)
+      if (count > 0) commit(doc, cur.selectedId)
+      return count
     },
 
     setSheetTitle(sheetId, title) {

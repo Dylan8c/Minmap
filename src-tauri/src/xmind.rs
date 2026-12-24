@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
+
 // ---------------- 数据模型（与前端 MapDoc 结构一致，camelCase） ----------------
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -26,6 +29,44 @@ pub struct TopicStyle {
     pub shape: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch_color: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicTask {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub done: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicImage {
+    pub src: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicAttachment {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -48,6 +89,12 @@ pub struct Topic {
     pub icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<TopicStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TopicTask>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<TopicImage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<TopicAttachment>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offset_x: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -327,6 +374,9 @@ fn parse_json_topic(v: &Value) -> Topic {
                     .map(|(k, val)| (k.as_str(), val.as_str().unwrap_or(""))),
             )
         });
+    let task = v.get("minmap:task").and_then(parse_json_task);
+    let image = parse_json_image(v.get("image"));
+    let attachments = parse_json_attachments(v.get("minmap:attachments"));
     Topic {
         id,
         title,
@@ -337,8 +387,90 @@ fn parse_json_topic(v: &Value) -> Topic {
         labels,
         icon,
         style,
+        task,
+        image,
+        attachments,
         offset_x,
         offset_y,
+    }
+}
+
+/// 解析自定义任务字段（minmap:task）
+fn parse_json_task(v: &Value) -> Option<TopicTask> {
+    let obj = v.as_object()?;
+    let task = TopicTask {
+        done: obj.get("done").and_then(|x| x.as_bool()),
+        progress: obj
+            .get("progress")
+            .and_then(|x| x.as_i64())
+            .map(|n| n.clamp(0, 100) as i32),
+        assignee: obj
+            .get("assignee")
+            .and_then(|x| x.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        due: obj
+            .get("due")
+            .and_then(|x| x.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+    };
+    Some(task)
+}
+
+/// 解析 XMind 节点的 image 字段（{ src: "resources/xxx.png" } 或纯字符串）
+fn parse_json_image(v: Option<&Value>) -> Option<TopicImage> {
+    let val = v?;
+    let src = match val {
+        Value::String(s) => s.trim().to_string(),
+        Value::Object(o) => o
+            .get("src")
+            .and_then(|x| x.as_str())
+            .map(|s| s.trim().to_string())?,
+        _ => return None,
+    };
+    if src.is_empty() {
+        return None;
+    }
+    let width = val.get("width").and_then(|x| x.as_f64());
+    let height = val.get("height").and_then(|x| x.as_f64());
+    Some(TopicImage {
+        src,
+        path: None,
+        width,
+        height,
+    })
+}
+
+fn parse_json_attachments(v: Option<&Value>) -> Option<Vec<TopicAttachment>> {
+    let arr = v?.as_array()?;
+    let list: Vec<TopicAttachment> = arr
+        .iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let id = obj
+                .get("id")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| Uuid::new_v4().to_string());
+            let name = obj
+                .get("name")
+                .and_then(|x| x.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())?;
+            Some(TopicAttachment {
+                id,
+                name,
+                data: None,
+                path: obj.get("path").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                size: obj.get("size").and_then(|x| x.as_u64()),
+            })
+        })
+        .collect();
+    if list.is_empty() {
+        None
+    } else {
+        Some(list)
     }
 }
 
@@ -564,6 +696,11 @@ pub fn read_xmind(path: &Path) -> Result<MapDoc, String> {
         .map_err(|_| "不是有效的 XMind 文件（ZIP 结构无法识别）".to_string())?;
     let mut content_json: Option<String> = None;
     let mut content_xml: Option<String> = None;
+    // 图片 / 附件资源：解压后回填为 dataURL
+    let mut resources: HashMap<String, Vec<u8>> = HashMap::new();
+    const MAX_ENTRY: u64 = 32 * 1024 * 1024;
+    const MAX_TOTAL: u64 = 96 * 1024 * 1024;
+    let mut total: u64 = 0;
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
@@ -579,9 +716,19 @@ pub fn read_xmind(path: &Path) -> Result<MapDoc, String> {
             } else {
                 content_xml = Some(text);
             }
+        } else if name.starts_with("resources/") || name.starts_with("attachments/") {
+            let size = entry.size();
+            if size > MAX_ENTRY || total.saturating_add(size) > MAX_TOTAL {
+                continue;
+            }
+            let mut buf: Vec<u8> = Vec::with_capacity(size.min(MAX_ENTRY) as usize);
+            if entry.read_to_end(&mut buf).is_ok() {
+                total = total.saturating_add(buf.len() as u64);
+                resources.insert(name, buf);
+            }
         }
     }
-    let sheets = if let Some(j) = content_json {
+    let mut sheets = if let Some(j) = content_json {
         parse_content_json(&j)?
     } else if let Some(x) = content_xml {
         parse_content_xml(&x)?
@@ -591,11 +738,64 @@ pub fn read_xmind(path: &Path) -> Result<MapDoc, String> {
     if sheets.is_empty() {
         return Err("XMind 文件中没有可用的画布内容".to_string());
     }
+    if !resources.is_empty() {
+        for sheet in sheets.iter_mut() {
+            hydrate_topic_resources(&mut sheet.root, &resources);
+        }
+    }
     let active_sheet_id = sheets[0].id.clone();
     Ok(MapDoc {
         sheets,
         active_sheet_id,
     })
+}
+
+fn mime_of(name: &str) -> &'static str {
+    let lower = name.to_lowercase();
+    if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".svg") {
+        "image/svg+xml"
+    } else if lower.ends_with(".pdf") {
+        "application/pdf"
+    } else if lower.ends_with(".txt") || lower.ends_with(".md") {
+        "text/plain"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+/// 把 ZIP 内的资源引用替换为 dataURL（便于前端直接显示，无需再次访问文件）
+fn hydrate_topic_resources(topic: &mut Topic, resources: &HashMap<String, Vec<u8>>) {
+    if let Some(image) = topic.image.as_mut() {
+        if !image.src.starts_with("data:") {
+            if let Some(bytes) = resources.get(&image.src).cloned() {
+                let mime = mime_of(&image.src);
+                image.path = Some(image.src.clone());
+                image.src = format!("data:{mime};base64,{}", B64.encode(&bytes));
+            }
+        }
+    }
+    if let Some(list) = topic.attachments.as_mut() {
+        for att in list.iter_mut() {
+            if let Some(p) = att.path.clone() {
+                if let Some(bytes) = resources.get(&p).cloned() {
+                    let mime = mime_of(&p);
+                    att.data = Some(format!("data:{mime};base64,{}", B64.encode(&bytes)));
+                    att.size = Some(bytes.len() as u64);
+                }
+            }
+        }
+    }
+    for child in topic.children.iter_mut() {
+        hydrate_topic_resources(child, resources);
+    }
 }
 
 // ---------------- 序列化 ----------------
@@ -639,6 +839,46 @@ fn topic_to_json(t: &Topic, root_structure: Option<&str>) -> Value {
         if !icon.trim().is_empty() {
             // 自定义字段：XMind 会忽略未知字段，本应用重新打开时可原样恢复图标
             obj.insert("icon".to_string(), json!(icon));
+        }
+    }
+    if let Some(task) = &t.task {
+        let mut m = serde_json::Map::new();
+        if task.done == Some(true) {
+            m.insert("done".to_string(), json!(true));
+        }
+        if let Some(p) = task.progress {
+            if p > 0 {
+                m.insert("progress".to_string(), json!(p));
+            }
+        }
+        if let Some(a) = &task.assignee {
+            if !a.trim().is_empty() {
+                m.insert("assignee".to_string(), json!(a.trim()));
+            }
+        }
+        if let Some(d) = &task.due {
+            if !d.trim().is_empty() {
+                m.insert("due".to_string(), json!(d.trim()));
+            }
+        }
+        obj.insert("minmap:task".to_string(), Value::Object(m));
+    }
+    if let Some(image) = &t.image {
+        if !image.src.is_empty() {
+            let mut m = serde_json::Map::new();
+            m.insert("src".to_string(), json!(image.src));
+            if let Some(w) = image.width {
+                m.insert("width".to_string(), json!(w));
+            }
+            if let Some(h) = image.height {
+                m.insert("height".to_string(), json!(h));
+            }
+            obj.insert("image".to_string(), Value::Object(m));
+        }
+    }
+    if let Some(list) = &t.attachments {
+        if !list.is_empty() {
+            obj.insert("minmap:attachments".to_string(), json!(list));
         }
     }
     if let Some(ox) = t.offset_x {
@@ -689,8 +929,97 @@ fn topic_to_json(t: &Topic, root_structure: Option<&str>) -> Value {
     Value::Object(obj)
 }
 
+/// 文件名安全化：去掉路径分隔符等可能造成目录穿越的字符
+fn sanitize_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches(|c| c == '.' || c == '_' || c == '-').to_string();
+    if trimmed.is_empty() {
+        "file".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn ext_of_mime(mime: &str) -> &'static str {
+    let m = mime.trim().to_lowercase();
+    match m.as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/svg+xml" => "svg",
+        "application/pdf" => "pdf",
+        _ => "bin",
+    }
+}
+
+fn decode_data_url(src: &str) -> Option<(String, Vec<u8>)> {
+    let rest = src.strip_prefix("data:")?;
+    let (meta, data) = rest.split_once(',')?;
+    if !meta.ends_with(";base64") {
+        return None;
+    }
+    let mime = meta.trim_end_matches(";base64").to_string();
+    let bytes = B64.decode(data).ok()?;
+    Some((mime, bytes))
+}
+
+/// 把 dataURL 形式的图片 / 附件写入 ZIP 资源，并把节点字段改为资源路径引用
+fn persist_topic_resources(topic: &mut Topic, entries: &mut HashMap<String, Vec<u8>>) {
+    if let Some(image) = topic.image.as_mut() {
+        if image.src.starts_with("data:") {
+            if let Some((mime, bytes)) = decode_data_url(&image.src) {
+                let name = format!(
+                    "resources/{}.{}",
+                    sanitize_file_name(&topic.id),
+                    ext_of_mime(&mime)
+                );
+                entries.insert(name.clone(), bytes);
+                image.src = name.clone();
+                image.path = Some(name);
+            }
+        }
+    }
+    if let Some(list) = topic.attachments.as_mut() {
+        for att in list.iter_mut() {
+            if let Some(data) = att.data.as_ref() {
+                if data.starts_with("data:") {
+                    if let Some((_mime, bytes)) = decode_data_url(data) {
+                        let name = format!(
+                            "attachments/{}-{}",
+                            sanitize_file_name(&att.id),
+                            sanitize_file_name(&att.name)
+                        );
+                        entries.insert(name.clone(), bytes);
+                        att.path = Some(name);
+                        att.size = Some(bytes.len() as u64);
+                        att.data = None;
+                    }
+                }
+            }
+        }
+    }
+    for child in topic.children.iter_mut() {
+        persist_topic_resources(child, entries);
+    }
+}
+
 pub fn serialize_xmind(doc: &MapDoc) -> Result<HashMap<String, Vec<u8>>, String> {
-    let sheets_json: Vec<Value> = doc
+    let mut work = doc.clone();
+    let mut entries: HashMap<String, Vec<u8>> = HashMap::new();
+    for sheet in work.sheets.iter_mut() {
+        persist_topic_resources(&mut sheet.root, &mut entries);
+    }
+    let sheets_json: Vec<Value> = work
         .sheets
         .iter()
         .map(|s| {
@@ -733,17 +1062,21 @@ pub fn serialize_xmind(doc: &MapDoc) -> Result<HashMap<String, Vec<u8>>, String>
         .map_err(|e| format!("序列化 content.json 失败：{e}"))?;
     let metadata = serde_json::to_string_pretty(&json!({
         "creator": { "name": "Minmap", "version": "0.1.0" },
-        "activeSheetId": doc.active_sheet_id,
-    }))
-    .map_err(|e| e.to_string())?;
-    let manifest = serde_json::to_string_pretty(&json!({
-        "file-entries": { "content.json": {}, "metadata.json": {} }
+        "activeSheetId": work.active_sheet_id,
     }))
     .map_err(|e| e.to_string())?;
 
-    let mut entries: HashMap<String, Vec<u8>> = HashMap::new();
     entries.insert("content.json".to_string(), content.into_bytes());
     entries.insert("metadata.json".to_string(), metadata.into_bytes());
+
+    // manifest 列出所有条目（含图片 / 附件资源），保持与官方文件结构一致
+    let mut file_entries = serde_json::Map::new();
+    for name in entries.keys() {
+        file_entries.insert(name.clone(), json!({}));
+    }
+    file_entries.insert("manifest.json".to_string(), json!({}));
+    let manifest = serde_json::to_string_pretty(&json!({ "file-entries": file_entries }))
+        .map_err(|e| e.to_string())?;
     entries.insert("manifest.json".to_string(), manifest.into_bytes());
     Ok(entries)
 }
@@ -870,5 +1203,73 @@ mod tests {
         assert_eq!(back.sheets[0].structure, "mindmap");
         assert_eq!(back.sheets[0].root.children[0].title, "C");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn task_image_attachment_roundtrip() {
+        let mut sheets = parse_content_json(
+            r#"[{"id":"s1","title":"T","rootTopic":{"id":"r","title":"R","children":{"attached":[{"id":"c1","title":"任务"}]}}}]"#,
+        )
+        .unwrap();
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        {
+            let child = &mut sheets[0].root.children[0];
+            child.task = Some(TopicTask {
+                done: Some(true),
+                progress: Some(60),
+                assignee: Some("张三".into()),
+                due: Some("2026-01-12".into()),
+            });
+            child.image = Some(TopicImage {
+                src: png.to_string(),
+                path: None,
+                width: None,
+                height: None,
+            });
+            child.attachments = Some(vec![TopicAttachment {
+                id: "att-1".into(),
+                name: "../危险 名称.txt".into(),
+                data: Some("data:text/plain;base64,aGVsbG8=".into()),
+                path: None,
+                size: None,
+            }]);
+        }
+        let doc = MapDoc {
+            sheets,
+            active_sheet_id: "s1".into(),
+        };
+        let path = std::env::temp_dir().join("minmap-unit-task.xmind");
+        write_xmind(&path, &doc).unwrap();
+
+        // 资源写入 ZIP，且附件名不能带路径穿越
+        let file = File::open(&path).unwrap();
+        let mut zip = zip::ZipArchive::new(file).unwrap();
+        let names: Vec<String> = (0..zip.len())
+            .map(|i| zip.by_index(i).unwrap().name().to_string())
+            .collect();
+        assert!(names.iter().any(|n| n.starts_with("resources/c1.")));
+        assert!(names.iter().any(|n| n.starts_with("attachments/att-1-")));
+        assert!(!names.iter().any(|n| n.contains("..")));
+
+        let back = read_xmind(&path).unwrap();
+        let topic = &back.sheets[0].root.children[0];
+        let task = topic.task.as_ref().expect("任务属性应保留");
+        assert_eq!(task.done, Some(true));
+        assert_eq!(task.progress, Some(60));
+        assert_eq!(task.assignee.as_deref(), Some("张三"));
+        assert_eq!(task.due.as_deref(), Some("2026-01-12"));
+        let image = topic.image.as_ref().expect("图片应保留");
+        assert_eq!(image.src, png, "读取后图片应还原为 dataURL");
+        assert_eq!(image.path.as_deref(), Some("resources/c1.png"));
+        let att = &topic.attachments.as_ref().expect("附件应保留")[0];
+        assert_eq!(att.data.as_deref(), Some("data:text/plain;base64,aGVsbG8="));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn sanitize_resource_names() {
+        assert_eq!(sanitize_file_name("../../evil.png"), "evil.png");
+        assert!(!sanitize_file_name("a/b\\c:d.txt").contains(['/', '\\', ':']));
+        assert_eq!(sanitize_file_name(""), "file");
     }
 }

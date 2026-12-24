@@ -24,6 +24,37 @@ export interface TopicStyle {
   branchColor?: string
 }
 
+/** 任务型节点：勾选状态 / 进度 / 负责人 / 截止日期 */
+export interface TopicTask {
+  /** 是否已完成 */
+  done?: boolean
+  /** 进度百分比（0~100） */
+  progress?: number
+  /** 负责人 */
+  assignee?: string
+  /** 截止日期（YYYY-MM-DD） */
+  due?: string
+}
+
+/** 节点图片：内存中为 dataURL，落盘后为 .xmind 内的资源路径 */
+export interface TopicImage {
+  src: string
+  /** 资源在 .xmind 内的路径（保存后回填） */
+  path?: string
+  width?: number
+  height?: number
+}
+
+/** 节点附件 */
+export interface TopicAttachment {
+  id: string
+  name: string
+  /** 内存中为 dataURL，落盘后为 .xmind 内的资源路径 */
+  data?: string
+  path?: string
+  size?: number
+}
+
 export interface Topic {
   id: string
   title: string
@@ -37,6 +68,12 @@ export interface Topic {
   /** 节点图标（emoji） */
   icon?: string
   style?: TopicStyle
+  /** 任务型节点属性 */
+  task?: TopicTask
+  /** 节点图片 */
+  image?: TopicImage
+  /** 附件列表 */
+  attachments?: TopicAttachment[]
   /** 手动位置偏移（方向键微调），单位 px */
   offsetX?: number
   offsetY?: number
@@ -78,7 +115,8 @@ export interface MapDoc {
   activeSheetId: string
 }
 
-export type ThemeName = 'classic' | 'business' | 'fresh' | 'dark' | 'sunset' | 'minimal'
+/** 主题名：内置主题（classic 等）或自定义主题包 id（custom:xxx） */
+export type ThemeName = string
 
 export interface ThemePalette {
   name: ThemeName
@@ -171,6 +209,15 @@ declare global {
         saveAs?: boolean
       }): Promise<SaveResult>
       exportPng(dataUrl: string, suggestedName?: string): Promise<{ ok: boolean; path?: string; error?: string; canceled?: boolean }>
+      /** 导出任意格式文件（SVG / Markdown / OPML / PDF / 主题包），内容以 base64 传入 */
+      exportFile(args: {
+        base64: string
+        name: string
+        ext: string
+        filterLabel: string
+      }): Promise<{ ok: boolean; path?: string; error?: string; canceled?: boolean }>
+      /** 选择文本文件并读取内容（Markdown / OPML 导入） */
+      importTextDialog(): Promise<{ path: string; name: string; content: string } | null>
       recentList(): Promise<RecentItem[]>
       recentRemove(filePath: string): Promise<RecentItem[]>
       draftGet(): Promise<Draft | null>

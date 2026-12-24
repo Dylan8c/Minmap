@@ -75,7 +75,7 @@
 <td width="50%" valign="top">
 
 **样式细节**<br/>
-六套主题、填充与字体配色、节点形状、连线样式、节点图标。
+六套主题、填充与字体配色、节点形状、连线样式、节点图标，主题配色可导出/导入为主题包。
 
 </td>
 </tr>
@@ -89,7 +89,49 @@
 <td width="50%" valign="top">
 
 **安心的数据**<br/>
-自动草稿、关闭前提示保存、多步撤销重做，画布可导出高清 PNG。
+自动草稿、关闭前提示保存、多步撤销重做；画布可导出 PNG / SVG / PDF。
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**模板起稿**<br/>
+周报、读书笔记、项目拆解、OKR、会议纪要五套模板，打开即用。
+
+</td>
+<td width="50%" valign="top">
+
+**大纲互通**<br/>
+导入 Markdown 大纲自动生成脑图，也可导出 Markdown / OPML 交给其它大纲工具。
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**任务节点**<br/>
+勾选框、进度条、负责人、截止日期，脑图直接当任务清单用。
+
+</td>
+<td width="50%" valign="top">
+
+**演示模式**<br/>
+<kbd>F5</kbd> 全屏演示：聚焦分支、逐级展开，适合评审与汇报。
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**图片与附件**<br/>
+节点可插入图片、挂载附件，全部随 `.xmind` 文件一起保存。
+
+</td>
+<td width="50%" valign="top">
+
+**备注富文本**<br/>
+备注支持 Markdown 语法，悬停即可预览，重点信息不再被压缩成一行。
 
 </td>
 </tr>
@@ -114,6 +156,7 @@
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | 查找与替换 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd> | 撤销 / 重做 |
 | <kbd>Ctrl</kbd>+<kbd>S</kbd> | 保存 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | 另存为 |
 | <kbd>Ctrl</kbd>+<kbd>O</kbd> / <kbd>N</kbd> | 打开 / 新建 | <kbd>Ctrl</kbd>+<kbd>W</kbd> | 关闭标签页 |
+| <kbd>F5</kbd> | 进入演示模式 | <kbd>Esc</kbd> | 退出演示 / 关闭弹层 |
 
 拖拽空白处平移画布，<kbd>Ctrl</kbd> + 滚轮或触控板捏合缩放，双击节点直接编辑。
 
@@ -150,7 +193,7 @@ flowchart LR
 | 层次 | 技术选型 |
 | :--- | :--- |
 | 桌面容器 | Tauri v2 |
-| 原生后端 | Rust：`.xmind` ZIP 读写、JSON / XML 解析与序列化、系统对话框、PNG 保存、草稿持久化 |
+| 原生后端 | Rust：`.xmind` ZIP 读写（含图片 / 附件资源）、JSON / XML 解析与序列化、系统对话框、PNG / SVG / PDF / Markdown 导出、草稿持久化 |
 | 前端界面 | React 19 + TypeScript + Zustand |
 | 画布渲染 | Canvas 2D，自研布局与绘制引擎 |
 

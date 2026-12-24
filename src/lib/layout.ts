@@ -39,6 +39,10 @@ export interface NodeBox {
   /** 标签行高度（无标签为 0） */
   labelHeight: number
   labelFontSize: number
+  /** 任务行高度（非任务节点为 0） */
+  taskRowHeight: number
+  /** 图片区域高度（无图片为 0） */
+  imageHeight: number
 }
 
 export interface GraphLayout {
@@ -151,6 +155,8 @@ interface Meta {
   labels: string[]
   labelHeight: number
   labelFontSize: number
+  taskRowHeight: number
+  imageHeight: number
   children: Meta[]
   x: number
   y: number
@@ -203,7 +209,15 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
       labelHeight = 16
     }
 
-    const h = lines.length * lineHeight + padY * 2 + labelHeight
+    // 任务行：勾选框 + 进度条 + 负责人 / 截止日期
+    const taskRowH = topic.task ? 18 : 0
+    if (taskRowH) w = Math.max(w, 176)
+
+    // 图片区域：节点内展示缩略图
+    const imageH = topic.image?.src ? 96 : 0
+    if (imageH) w = Math.max(w, 188)
+
+    const h = lines.length * lineHeight + padY * 2 + labelHeight + taskRowH + imageH
 
     const visible = topic.collapsed && topic.children.length > 0 ? [] : topic.children
     const kids: Meta[] = []
@@ -241,6 +255,8 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
       labels,
       labelHeight,
       labelFontSize,
+      taskRowHeight: taskRowH,
+      imageHeight: imageH,
       children: kids,
       x: 0,
       y: 0,
@@ -365,6 +381,8 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
       labels: m.labels,
       labelHeight: m.labelHeight,
       labelFontSize: m.labelFontSize,
+      taskRowHeight: m.taskRowHeight,
+      imageHeight: m.imageHeight,
     }
     boxByMeta.set(m, box)
     boxes.push(box)

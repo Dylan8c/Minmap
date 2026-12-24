@@ -1,4 +1,13 @@
-import type { LayoutMode, MapDoc, Sheet, Topic, TopicStyle } from '../types'
+import type {
+  LayoutMode,
+  MapDoc,
+  Sheet,
+  Topic,
+  TopicAttachment,
+  TopicImage,
+  TopicStyle,
+  TopicTask,
+} from '../types'
 
 export function uid(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
@@ -67,6 +76,7 @@ export function normalizeTopic(topic: Topic): Topic {
     : []
   const ox = typeof topic.offsetX === 'number' && Number.isFinite(topic.offsetX) ? Math.round(topic.offsetX) : 0
   const oy = typeof topic.offsetY === 'number' && Number.isFinite(topic.offsetY) ? Math.round(topic.offsetY) : 0
+  const task = cleanTask(topic.task)
   return {
     id: topic.id || uid(),
     title: topic.title ?? '',
@@ -77,9 +87,49 @@ export function normalizeTopic(topic: Topic): Topic {
     labels: labels.length ? labels : undefined,
     icon: topic.icon && topic.icon.trim() ? topic.icon.trim() : undefined,
     style: hasStyle(style) ? style : undefined,
+    task,
+    image: cleanImage(topic.image),
+    attachments: cleanAttachments(topic.attachments),
     offsetX: ox !== 0 ? ox : undefined,
     offsetY: oy !== 0 ? oy : undefined,
   }
+}
+
+function cleanTask(task?: TopicTask): TopicTask | undefined {
+  if (!task) return undefined
+  const out: TopicTask = {}
+  if (task.done) out.done = true
+  if (typeof task.progress === 'number' && Number.isFinite(task.progress)) {
+    const p = Math.max(0, Math.min(100, Math.round(task.progress)))
+    if (p !== 0) out.progress = p
+  }
+  if (task.assignee && task.assignee.trim()) out.assignee = task.assignee.trim()
+  if (task.due && task.due.trim()) out.due = task.due.trim()
+  // 即使所有字段为空也保留（空对象表示「未开始的任务节点」）
+  return out
+}
+
+function cleanImage(image?: TopicImage): TopicImage | undefined {
+  if (!image || !image.src) return undefined
+  const out: TopicImage = { src: image.src }
+  if (image.path) out.path = image.path
+  if (typeof image.width === 'number' && image.width > 0) out.width = Math.round(image.width)
+  if (typeof image.height === 'number' && image.height > 0) out.height = Math.round(image.height)
+  return out
+}
+
+function cleanAttachments(list?: TopicAttachment[]): TopicAttachment[] | undefined {
+  if (!Array.isArray(list)) return undefined
+  const out = list
+    .filter((a) => a && a.id && a.name)
+    .map((a) => {
+      const item: TopicAttachment = { id: a.id, name: a.name }
+      if (a.data) item.data = a.data
+      if (a.path) item.path = a.path
+      if (typeof a.size === 'number' && a.size >= 0) item.size = a.size
+      return item
+    })
+  return out.length ? out : undefined
 }
 
 export function cleanStyle(style: TopicStyle): TopicStyle {

@@ -112,6 +112,8 @@ const PATHS: Record<string, ReactNode> = {
   chevronUp: <path d="M6 15l6-6 6 6" />,
   chevronDown: <path d="M6 9l6 6 6-6" />,
   chevronRight: <path d="M9 6l6 6-6 6" />,
+  chevronLeft: <path d="M15 6l-6 6 6 6" />,
+  play: <path d="M8 5l11 7-11 7z" />,
   zoomIn: (
     <>
       <circle cx="11" cy="11" r="7" />

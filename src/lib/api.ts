@@ -61,6 +61,30 @@ export const api: Window['api'] = {
     }
   },
 
+  async exportFile(args) {
+    try {
+      const outPath = await invoke<string | null>('export_file', {
+        base64Data: args.base64,
+        suggestedName: args.name,
+        ext: args.ext,
+        filterLabel: args.filterLabel,
+      })
+      if (!outPath) return { ok: false, canceled: true }
+      return { ok: true, path: outPath }
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
+  },
+
+  async importTextDialog() {
+    try {
+      return await invoke<{ path: string; name: string; content: string } | null>('import_text_dialog')
+    } catch (err) {
+      window.alert(String(err))
+      return null
+    }
+  },
+
   async recentList(): Promise<RecentItem[]> {
     try {
       return await invoke<RecentItem[]>('recent_list')

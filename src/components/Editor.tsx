@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import type { EdgeStyle, LayoutMode, NodeShape, Topic } from '../types'
+import type { ChangeEvent, MouseEvent as ReactMouseEvent } from 'react'
+import type { EdgeStyle, LayoutMode, NodeShape, Topic, TopicAttachment } from '../types'
 import { useStore, selectedTopicOf } from '../store'
 import { countTopics, findTopic, getActiveSheet } from '../lib/tree'
 import { COLOR_SWATCHES, ICON_CHOICES } from '../lib/themes'
+import { renderNoteHtml } from '../lib/richtext'
 import MindMap from './MindMap'
 import Icon from './Icons'
 
@@ -58,13 +60,32 @@ export default function Editor() {
   const [iconPickerOpen, setIconPickerOpen] = useState(false)
   const iconPickerRef = useRef<HTMLDivElement>(null)
 
-  // 节点属性面板（备注 / 超链接 / 标签）
+  // 节点属性面板（备注 / 超链接 / 标签 / 任务）
   const [metaOpen, setMetaOpen] = useState(false)
   const [metaNote, setMetaNote] = useState('')
   const [metaHref, setMetaHref] = useState('')
   const [metaLabels, setMetaLabels] = useState('')
+  const [metaTaskOn, setMetaTaskOn] = useState(false)
+  const [metaTaskDone, setMetaTaskDone] = useState(false)
+  const [metaProgress, setMetaProgress] = useState(0)
+  const [metaAssignee, setMetaAssignee] = useState('')
+  const [metaDue, setMetaDue] = useState('')
   const metaRef = useRef<HTMLDivElement>(null)
   const lastMetaReqRef = useRef<number | null>(null)
+  // 图片 / 附件
+  const imageInputRef = useRef<HTMLInputElement>(null)
+  const attachInputRef = useRef<HTMLInputElement>(null)
+  // 备注预览（Markdown 渲染）
+  const [metaNotePreview, setMetaNotePreview] = useState(false)
+
+  /** 预览区内的链接：阻止 WebView 内部跳转，交给系统浏览器打开 */
+  const handlePreviewClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const anchor = (e.target as HTMLElement).closest('a')
+    if (!anchor) return
+    e.preventDefault()
+    const href = anchor.getAttribute('href') || ''
+    if (/^(https?:\/\/|mailto:)/i.test(href)) void window.api.openUrl(href)
+  }
 
   useEffect(() => {
     if (!iconPickerOpen) return
@@ -92,13 +113,18 @@ export default function Editor() {
   const edgeStyle: EdgeStyle = sheet.edgeStyle || 'curve'
   const shapeValue: NodeShape | '' = selected?.style?.shape || ''
 
-  // 选中节点变化时同步属性面板字段
+  // 选中节点变化时同步属性面板字段（仅切换节点时同步，避免编辑中被覆盖）
   useEffect(() => {
     setMetaNote(selected?.note || '')
     setMetaHref(selected?.href || '')
     setMetaLabels((selected?.labels || []).join(', '))
+    setMetaTaskOn(!!selected?.task)
+    setMetaTaskDone(!!selected?.task?.done)
+    setMetaProgress(selected?.task?.progress || 0)
+    setMetaAssignee(selected?.task?.assignee || '')
+    setMetaDue(selected?.task?.due || '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.id, selected?.note, selected?.href, selected?.labels])
+  }, [selected?.id])
 
   // 右键「备注 / 链接 / 标签」请求打开面板
   useEffect(() => {
@@ -273,13 +299,99 @@ export default function Editor() {
     useStore.getState().setSheetTitle(sheetId, title)
   }
 
-  const saveMeta = () => {
-    if (!selected) return
+  const MAX_FILE = 8 * 1024 * 1024
+
+  const readAsDataUrl = (file: File) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result || ''))
+      reader.onerror = () => reject(new Error('读取文件失败'))
+      reader.readAsDataURL(file)
+    })
+
+  const onImageFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || !selected) return
+    if (!/^image\/(png|jpeg|gif|webp)$/i.test(file.type)) {
+      window.alert('仅支持 PNG / JPEG / GIF / WebP 格式的图片')
+      return
+    }
+    if (file.size > MAX_FILE) {
+      window.alert('图片超过 8 MB，请压缩后再插入')
+      return
+    }
+    try {
+      const src = await readAsDataUrl(file)
+      if (src) useStore.getState().setTopicImage(selected.id, { src })
+    } catch {
+      window.alert('读取图片失败')
+    }
+  }
+
+  const onAttachFiles = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (!selected || files.length === 0) return
+    const list: TopicAttachment[] = []
+    for (const file of files) {
+      if (file.size > MAX_FILE) {
+        window.alert(`「${file.name}」超过 8 MB，已跳过`)
+        continue
+      }
+      try {
+        const data = await readAsDataUrl(file)
+        if (!data) continue
+        list.push({
+          id: `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+          name: file.name,
+          data,
+          size: file.size,
+        })
+      } catch {
+        window.alert(`读取「${file.name}」失败`)
+      }
+    }
+    if (list.length) useStore.getState().addAttachments(selected.id, list)
+  }
+
+  const saveAttachment = async (att: TopicAttachment) => {
+    const b64 = (att.data || '').split(',')[1]
+    if (!b64) {
+      window.alert('该附件没有可保存的内容')
+      return
+    }
+    const ext = (att.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'bin'
+    const name = att.name.replace(/\.[^.]+$/, '')
+    const res = await window.api.exportFile({ base64: b64, name, ext, filterLabel: '附件' })
+    if (!res.ok && !res.canceled) window.alert(res.error || '保存附件失败')
+  }
+
+  const formatSize = (size?: number) => {
+    if (!size || size <= 0) return ''
+    if (size < 1024) return `${size} B`
+    if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`
+    return `${(size / 1024 / 1024).toFixed(1)} MB`
+  }
+
+  const saveMeta = () => {    if (!selected) return
     setTopicMeta(selected.id, {
       note: metaNote,
       href: metaHref,
       labels: metaLabels.split(/[,，\n]/),
     })
+    const nextTask = metaTaskOn
+      ? {
+          done: metaTaskDone || undefined,
+          progress: metaProgress || undefined,
+          assignee: metaAssignee.trim() || undefined,
+          due: metaDue || undefined,
+        }
+      : null
+    const cur = selected.task || null
+    if (JSON.stringify(cur) !== JSON.stringify(nextTask)) {
+      useStore.getState().setTopicTask(selected.id, nextTask)
+    }
     setMetaOpen(false)
   }
 
@@ -521,16 +633,35 @@ export default function Editor() {
               <Icon name="close" size={12} />
             </button>
           </div>
-          <label className="meta-field">
-            <span>备注</span>
-            <textarea
-              value={metaNote}
-              placeholder="记录补充说明，会随文件保存并参与搜索"
-              spellCheck={false}
-              rows={4}
-              onChange={(e) => setMetaNote(e.target.value)}
-            />
-          </label>
+          <div className="meta-field">
+            <div className="meta-field-head">
+              <span>备注</span>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => setMetaNotePreview((v) => !v)}
+                disabled={!metaNote.trim()}
+                title="支持 **粗体**、*斜体*、`代码`、- 列表、# 标题、[链接](url)"
+              >
+                {metaNotePreview ? '编辑' : '预览'}
+              </button>
+            </div>
+            {metaNotePreview ? (
+              <div
+                className="note-preview"
+                onClick={handlePreviewClick}
+                dangerouslySetInnerHTML={{ __html: renderNoteHtml(metaNote) }}
+              />
+            ) : (
+              <textarea
+                value={metaNote}
+                placeholder="记录补充说明，支持 Markdown 语法，会随文件保存并参与搜索"
+                spellCheck={false}
+                rows={4}
+                onChange={(e) => setMetaNote(e.target.value)}
+              />
+            )}
+          </div>
           <label className="meta-field">
             <span>超链接</span>
             <div className="meta-href-row">
@@ -565,6 +696,124 @@ export default function Editor() {
               onChange={(e) => setMetaLabels(e.target.value)}
             />
           </label>
+          <div className="meta-section">
+            <label className="meta-check">
+              <input type="checkbox" checked={metaTaskOn} onChange={(e) => setMetaTaskOn(e.target.checked)} />
+              <span>任务型节点</span>
+            </label>
+            {metaTaskOn && (
+              <div className="meta-task">
+                <label className="meta-field">
+                  <span>进度 {metaProgress}%</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={metaProgress}
+                    onChange={(e) => {
+                      const v = Number(e.target.value)
+                      setMetaProgress(v)
+                      setMetaTaskDone(v === 100)
+                    }}
+                  />
+                </label>
+                <div className="meta-row">
+                  <label className="meta-field">
+                    <span>负责人</span>
+                    <input
+                      type="text"
+                      value={metaAssignee}
+                      placeholder="例如：张三"
+                      spellCheck={false}
+                      onChange={(e) => setMetaAssignee(e.target.value)}
+                    />
+                  </label>
+                  <label className="meta-field">
+                    <span>截止日期</span>
+                    <input type="date" value={metaDue} onChange={(e) => setMetaDue(e.target.value)} />
+                  </label>
+                </div>
+                <label className="meta-check">
+                  <input
+                    type="checkbox"
+                    checked={metaTaskDone}
+                    onChange={(e) => {
+                      setMetaTaskDone(e.target.checked)
+                      if (e.target.checked) setMetaProgress(100)
+                    }}
+                  />
+                  <span>已完成（节点上勾选框可快速切换）</span>
+                </label>
+              </div>
+            )}
+          </div>
+          <div className="meta-section">
+            <div className="meta-field-head">
+              <span>图片</span>
+              <div className="meta-inline-actions">
+                <button className="link-btn" onClick={() => imageInputRef.current?.click()}>
+                  {selected.image ? '更换图片' : '插入图片'}
+                </button>
+                {selected.image && (
+                  <button
+                    className="link-btn danger"
+                    onClick={() => useStore.getState().setTopicImage(selected.id, null)}
+                  >
+                    移除
+                  </button>
+                )}
+              </div>
+            </div>
+            {selected.image ? (
+              <div className="meta-image-preview">
+                <img src={selected.image.src} alt="节点图片" />
+              </div>
+            ) : (
+              <span className="meta-hint">支持 PNG / JPEG / GIF / WebP，单张不超过 8 MB，会随 .xmind 一起保存</span>
+            )}
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              hidden
+              onChange={(e) => void onImageFile(e)}
+            />
+          </div>
+
+          <div className="meta-section">
+            <div className="meta-field-head">
+              <span>附件（{selected.attachments?.length || 0}）</span>
+              <button className="link-btn" onClick={() => attachInputRef.current?.click()}>
+                添加附件
+              </button>
+            </div>
+            {selected.attachments?.length ? (
+              <div className="meta-attach-list">
+                {selected.attachments.map((att) => (
+                  <div key={att.id} className="meta-attach-item">
+                    <span className="meta-attach-name" title={att.name}>
+                      {att.name}
+                    </span>
+                    <span className="meta-attach-size">{formatSize(att.size)}</span>
+                    <button className="link-btn" onClick={() => void saveAttachment(att)}>
+                      另存为
+                    </button>
+                    <button
+                      className="link-btn danger"
+                      onClick={() => useStore.getState().removeAttachment(selected.id, att.id)}
+                    >
+                      移除
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span className="meta-hint">附件会随 .xmind 文件一起保存，可随时另存到本地</span>
+            )}
+            <input ref={attachInputRef} type="file" multiple hidden onChange={(e) => void onAttachFiles(e)} />
+          </div>
+
           <div className="meta-actions">
             <button onClick={() => setMetaOpen(false)}>取消</button>
             <button className="primary" onClick={saveMeta}>

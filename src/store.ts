@@ -10,7 +10,10 @@ import type {
   Sheet,
   ThemeName,
   Topic,
+  TopicAttachment,
+  TopicImage,
   TopicStyle,
+  TopicTask,
   XmindOpenResult,
 } from './types'
 import {
@@ -28,7 +31,9 @@ import {
   normalizeTopic,
   uid,
 } from './lib/tree'
-import { applyTheme, isThemeName } from './lib/themes'
+import { applyTheme, isThemeName, loadCustomThemes } from './lib/themes'
+import { buildDocFromTemplate } from './lib/templates'
+import { parseMarkdownOutline } from './lib/markdown'
 
 const PREFS_KEY = 'minmap-prefs'
 const HISTORY_LIMIT = 80
@@ -199,6 +204,10 @@ interface AppState {
   ensureAllSaved(): Promise<boolean>
   answerSavePrompt(choice: SaveChoice): void
   newDoc(): Promise<void>
+  /** 按模板新建文档（模板 id 见 lib/templates） */
+  newDocFromTemplate(templateId: string): Promise<void>
+  /** 导入 Markdown / OPML 大纲，生成新的标签页 */
+  importOutline(): Promise<void>
   closeDoc(): Promise<void>
   closeTab(id: string): Promise<void>
   switchTab(id: string): void
@@ -221,6 +230,13 @@ interface AppState {
   pasteClipboard(): Promise<boolean>
   setTopicIcon(id: string, icon: string | null): void
   setTopicMeta(id: string, meta: { note: string; href: string; labels: string[] }): void
+  /** 更新任务属性；patch 为 null 时移除任务的属性（保留空节点） */
+  setTopicTask(id: string, patch: Partial<TopicTask> | null): void
+  /** 设置 / 移除节点图片（src 为 dataURL） */
+  setTopicImage(id: string, image: TopicImage | null): void
+  /** 追加附件 */
+  addAttachments(id: string, list: TopicAttachment[]): void
+  removeAttachment(id: string, attachmentId: string): void
   expandToLevel(id: string, level: number): void
   expandAll(): void
   collapseAll(): void
@@ -243,8 +259,12 @@ interface AppState {
   removeRelationship(id: string): void
   addBoundary(topicId: string, title?: string): void
   removeBoundaryByTopic(topicId: string): void
+  /** 修改外框标题（空字符串表示清除标题） */
+  setBoundaryTitle(id: string, title: string): void
   addSummary(topicId: string, title?: string): void
   removeSummaryByTopic(topicId: string): void
+  /** 修改概要文字（空字符串表示恢复默认「概要」） */
+  setSummaryTitle(id: string, title: string): void
 
   /** 替换节点标题/备注中的文字；targetId 为 null 时替换全部匹配 */
   replaceText(query: string, replacement: string, targetId: string | null): number
@@ -471,6 +491,7 @@ export const useStore = create<AppState>((set, get) => {
     activeTabId: initialTab.id,
 
     async init() {
+      loadCustomThemes()
       const prefs = loadPrefs()
       applyTheme(prefs.theme)
       set({ theme: prefs.theme, wheelZoom: prefs.wheelZoom, autoSave: prefs.autoSave })
@@ -592,6 +613,36 @@ export const useStore = create<AppState>((set, get) => {
       const tab = createTab(doc, null, '未命名')
       activateTab(tab, [...get().tabs, tab])
       scheduleDraft()
+    },
+
+    async newDocFromTemplate(templateId) {
+      if (!(await ensureSaved())) return
+      const doc = normalizeDoc(buildDocFromTemplate(templateId))
+      const tab = createTab(doc, null, '未命名')
+      activateTab(tab, [...get().tabs, tab])
+      scheduleDraft()
+    },
+
+    async importOutline() {
+      const res = await window.api.importTextDialog()
+      if (!res) return
+      const parsed = parseMarkdownOutline(res.content, res.name)
+      const sheet: Sheet = {
+        id: uid(),
+        title: res.name || '导入的大纲',
+        structure: 'logical-right',
+        root: parsed.root,
+      }
+      const doc: MapDoc = { sheets: [sheet], activeSheetId: sheet.id }
+      const label = res.name || '导入的大纲'
+      const tab = createTab(normalizeDoc(doc), null, label, true)
+      activateTab(tab, [...get().tabs, tab])
+      scheduleDraft()
+      set({
+        notice: parsed.hints.length
+          ? `已导入「${label}」：${parsed.hints[0]}`
+          : `已从「${label}」导入大纲，保存后会存为 .xmind 文件`,
+      })
     },
 
     async closeDoc() {
@@ -829,6 +880,61 @@ export const useStore = create<AppState>((set, get) => {
       const labels = Array.from(new Set(meta.labels.map((l) => l.trim()).filter(Boolean)))
       if (labels.length) topic.labels = labels
       else delete topic.labels
+      commit(doc, id)
+    },
+
+    setTopicTask(id, patch) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const topic = findTopic(sheet.root, id)
+      if (!topic) return
+      if (patch === null) {
+        delete topic.task
+        commit(doc, id)
+        return
+      }
+      const merged: TopicTask = { ...(topic.task || {}), ...patch }
+      // 进度打满视为完成；取消完成时进度回落到 90，避免勾选状态与进度矛盾
+      if (typeof merged.progress === 'number') merged.progress = Math.max(0, Math.min(100, Math.round(merged.progress)))
+      if (merged.progress === 100) merged.done = true
+      if (merged.done === false && merged.progress === 100) merged.progress = 90
+      for (const key of Object.keys(merged) as (keyof TopicTask)[]) {
+        const val = merged[key]
+        if (val === undefined || val === '' || val === false || val === 0) delete (merged as Record<string, unknown>)[key]
+      }
+      // 允许空对象：表示「未开始的任务节点」，渲染一个未勾选的复选框
+      topic.task = merged
+      commit(doc, id)
+    },
+
+    setTopicImage(id, image) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const topic = findTopic(sheet.root, id)
+      if (!topic) return
+      if (!image || !image.src) delete topic.image
+      else topic.image = image
+      commit(doc, id)
+    },
+
+    addAttachments(id, list) {
+      if (!list.length) return
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const topic = findTopic(sheet.root, id)
+      if (!topic) return
+      topic.attachments = [...(topic.attachments || []), ...list]
+      commit(doc, id)
+    },
+
+    removeAttachment(id, attachmentId) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const topic = findTopic(sheet.root, id)
+      if (!topic?.attachments) return
+      const rest = topic.attachments.filter((a) => a.id !== attachmentId)
+      if (rest.length) topic.attachments = rest
+      else delete topic.attachments
       commit(doc, id)
     },
 
@@ -1131,6 +1237,28 @@ export const useStore = create<AppState>((set, get) => {
       const bs = sheet.boundaries.filter((b) => b.topicId !== topicId)
       if (bs.length) sheet.boundaries = bs
       else delete sheet.boundaries
+      commit(doc)
+    },
+
+    setBoundaryTitle(id, title) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const b = sheet.boundaries?.find((x) => x.id === id)
+      if (!b) return
+      const text = title.trim()
+      if (text) b.title = text
+      else delete b.title
+      commit(doc)
+    },
+
+    setSummaryTitle(id, title) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const s = sheet.summaries?.find((x) => x.id === id)
+      if (!s) return
+      const text = title.trim()
+      if (text) s.title = text
+      else delete s.title
       commit(doc)
     },
 

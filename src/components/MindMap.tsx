@@ -15,7 +15,11 @@ import {
   noteBadgeCenter,
   relationshipGeometry,
   relationshipSamples,
+  taskCheckboxRect,
 } from '../lib/render'
+import { exportDoc, type ExportKind } from '../lib/exporters'
+import { renderNoteHtml } from '../lib/richtext'
+import { onImageLoaded } from '../lib/images'
 import Icon from './Icons'
 
 interface Transform {
@@ -117,8 +121,25 @@ export default function MindMap() {
   const [relEdit, setRelEdit] = useState<{ id: string; text: string; sx: number; sy: number } | null>(null)
   const relEditRef = useRef(relEdit)
   relEditRef.current = relEdit
+  // 概要 / 外框标题编辑
+  const [labelEdit, setLabelEdit] = useState<{
+    kind: 'summary' | 'boundary'
+    id: string
+    text: string
+    sx: number
+    sy: number
+  } | null>(null)
+  const labelEditRef = useRef(labelEdit)
+  labelEditRef.current = labelEdit
   // 悬停备注徽标时的备注预览
   const [noteHover, setNoteHover] = useState<{ x: number; y: number; title: string; note: string } | null>(null)
+  // 导出菜单
+  const [exportOpen, setExportOpen] = useState(false)
+  const exportRef = useRef<HTMLDivElement>(null)
+  // 节点图片异步加载完成后触发重绘
+  const [imgNonce, setImgNonce] = useState(0)
+
+  useEffect(() => onImageLoaded(() => setImgNonce((n) => n + 1)), [])
 
   const matches = useMemo<Topic[]>(() => {
     const q = query.trim().toLowerCase()
@@ -311,7 +332,7 @@ export default function MindMap() {
       sheet,
     })
     ctx.restore()
-  }, [layout, transform, selectedId, dragId, dropTargetId, dropPos, palette, size, matchIds, sheet])
+  }, [layout, transform, selectedId, dragId, dropTargetId, dropPos, palette, size, matchIds, sheet, imgNonce])
 
   // Ctrl+F 打开搜索，Esc 关闭
   useEffect(() => {
@@ -361,6 +382,16 @@ export default function MindMap() {
     return () => window.removeEventListener('mousedown', onDown)
   }, [ctxMenu])
 
+  // 导出菜单点击外部关闭
+  useEffect(() => {
+    if (!exportOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (exportRef.current && !exportRef.current.contains(e.target as Node)) setExportOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [exportOpen])
+
   // 卸载时清理自动平移动画
   useEffect(() => {
     return () => {
@@ -378,9 +409,9 @@ export default function MindMap() {
   const hitTest = (
     clientX: number,
     clientY: number,
-  ): { box: NodeBox | null; toggle: NodeBox | null; link: boolean; note: boolean } => {
+  ): { box: NodeBox | null; toggle: NodeBox | null; link: boolean; note: boolean; task: boolean } => {
     const canvas = canvasRef.current
-    if (!canvas) return { box: null, toggle: null, link: false, note: false }
+    if (!canvas) return { box: null, toggle: null, link: false, note: false, task: false }
     const rect = canvas.getBoundingClientRect()
     const t = transformRef.current
     const wx = (clientX - rect.left - t.x) / t.k
@@ -392,13 +423,16 @@ export default function MindMap() {
       const b = boxes[i]
       if (!b.hasChildren) continue
       const p = togglePosition(b, mode)
-      if (Math.hypot(wx - p.x, wy - p.y) <= TOGGLE_RADIUS + 3 / t.k) return { box: b, toggle: b, link: false, note: false }
+      if (Math.hypot(wx - p.x, wy - p.y) <= TOGGLE_RADIUS + 3 / t.k) {
+        return { box: b, toggle: b, link: false, note: false, task: false }
+      }
     }
     for (let i = boxes.length - 1; i >= 0; i--) {
       const b = boxes[i]
       if (wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h) {
         let link = false
         let note = false
+        let task = false
         if (b.topic.href) {
           const c = linkBadgeCenter(b)
           link = Math.hypot(wx - c.x, wy - c.y) <= LINK_BADGE_RADIUS + 2 / t.k
@@ -407,10 +441,15 @@ export default function MindMap() {
           const c = noteBadgeCenter(b)
           note = Math.hypot(wx - c.x, wy - c.y) <= LINK_BADGE_RADIUS + 2 / t.k
         }
-        return { box: b, toggle: null, link, note }
+        const tr = taskCheckboxRect(b)
+        if (tr) {
+          const pad = 3 / t.k
+          task = wx >= tr.x - pad && wx <= tr.x + tr.w + pad && wy >= tr.y - pad && wy <= tr.y + tr.h + pad
+        }
+        return { box: b, toggle: null, link, note, task }
       }
     }
-    return { box: null, toggle: null, link: false, note: false }
+    return { box: null, toggle: null, link: false, note: false, task: false }
   }
 
   // 命中关系线（返回关系 id 及屏幕坐标）
@@ -540,6 +579,13 @@ export default function MindMap() {
     if (hit.box && hit.note) {
       // 点击备注徽标：直接打开节点属性面板
       useStore.getState().requestMetaEdit(hit.box.topic.id)
+      return
+    }
+    if (hit.box && hit.task) {
+      // 点击任务勾选框：切换完成状态
+      const cur = hit.box.topic.task
+      useStore.getState().setTopicTask(hit.box.topic.id, cur?.done ? { done: false } : { done: true })
+      selectTopic(hit.box.topic.id)
       return
     }
     if (hit.box) {
@@ -738,6 +784,13 @@ export default function MindMap() {
     exportPng(dataUrl)
   }
 
+  const runExport = async (kind: ExportKind) => {
+    setExportOpen(false)
+    const state = useStore.getState()
+    const res = await exportDoc(kind, state.doc, palette, state.fileLabel)
+    if (!res.ok && !res.canceled) window.alert(res.error || '导出失败')
+  }
+
   const doReplaceCurrent = () => {
     const q = query.trim()
     if (!q) return
@@ -758,6 +811,31 @@ export default function MindMap() {
     relEditRef.current = null
     setRelEdit(null)
     useStore.getState().updateRelationship(cur.id, cur.text)
+  }
+
+  /** 打开概要 / 外框标题编辑框（定位在对应节点上方） */
+  const openLabelEdit = (kind: 'summary' | 'boundary', topicId: string) => {
+    const curSheet = sheetRef.current
+    const item =
+      kind === 'summary'
+        ? curSheet.summaries?.find((s) => s.topicId === topicId)
+        : curSheet.boundaries?.find((b) => b.topicId === topicId)
+    if (!item) return
+    const box = layoutRef.current.boxes.find((b) => b.topic.id === topicId)
+    const t = transformRef.current
+    const sx = box ? (box.x + box.w / 2) * t.k + t.x - 70 : 48
+    const sy = box ? (box.y - 32) * t.k + t.y : 48
+    setLabelEdit({ kind, id: item.id, text: item.title || '', sx: Math.max(8, sx), sy: Math.max(8, sy) })
+    requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.rel-label-input')?.focus())
+  }
+
+  const commitLabelEdit = () => {
+    const cur = labelEditRef.current
+    if (!cur) return
+    labelEditRef.current = null
+    setLabelEdit(null)
+    if (cur.kind === 'summary') useStore.getState().setSummaryTitle(cur.id, cur.text)
+    else useStore.getState().setBoundaryTitle(cur.id, cur.text)
   }
 
   const editingBox = editing ? layout.boxes.find((b) => b.topic.id === editing.id) : undefined
@@ -880,6 +958,29 @@ export default function MindMap() {
         />
       )}
 
+      {labelEdit && (
+        <input
+          className="rel-label-input"
+          style={{ left: labelEdit.sx, top: labelEdit.sy }}
+          value={labelEdit.text}
+          placeholder={labelEdit.kind === 'summary' ? '概要文字（回车确认，留空恢复默认）' : '外框标题（回车确认，留空不显示）'}
+          spellCheck={false}
+          onChange={(e) => setLabelEdit({ ...labelEdit, text: e.target.value })}
+          onBlur={commitLabelEdit}
+          onKeyDown={(e) => {
+            e.stopPropagation()
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              commitLabelEdit()
+            } else if (e.key === 'Escape') {
+              e.preventDefault()
+              labelEditRef.current = null
+              setLabelEdit(null)
+            }
+          }}
+        />
+      )}
+
       {relationFrom && (
         <div className="link-mode-tip">点击目标节点创建关系线 · 点击空白或按 Esc 取消</div>
       )}
@@ -887,7 +988,10 @@ export default function MindMap() {
       {noteHover && (
         <div className="note-tooltip" style={{ left: noteHover.x, top: noteHover.y }}>
           <div className="note-tooltip-title">{noteHover.title || '未命名主题'}</div>
-          <div className="note-tooltip-body">{noteHover.note}</div>
+          <div
+            className="note-tooltip-body note-preview"
+            dangerouslySetInnerHTML={{ __html: renderNoteHtml(noteHover.note) }}
+          />
           <div className="note-tooltip-hint">点击 ≡ 徽标即可编辑备注</div>
         </div>
       )}
@@ -1020,6 +1124,27 @@ export default function MindMap() {
               >
                 <span>备注 / 链接 / 标签…</span>
               </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  closeMenu()
+                  if (ctxTopic.task) useStore.getState().setTopicTask(ctxTopic.id, null)
+                  else useStore.getState().setTopicTask(ctxTopic.id, {})
+                }}
+              >
+                <span>{ctxTopic.task ? '移除任务属性' : '设为任务节点'}</span>
+              </button>
+              {ctxTopic.task && (
+                <button
+                  className="ctx-item"
+                  onClick={() => {
+                    closeMenu()
+                    useStore.getState().setTopicTask(ctxTopic.id, { done: !ctxTopic.task?.done })
+                  }}
+                >
+                  <span>{ctxTopic.task.done ? '标记为未完成' : '标记为已完成'}</span>
+                </button>
+              )}
               {ctxTopic.href && (
                 <button
                   className="ctx-item"
@@ -1125,6 +1250,28 @@ export default function MindMap() {
               >
                 <span>{hasSummary ? '移除概要' : '添加概要'}</span>
               </button>
+              {hasSummary && (
+                <button
+                  className="ctx-item"
+                  onClick={() => {
+                    closeMenu()
+                    openLabelEdit('summary', ctxTopic.id)
+                  }}
+                >
+                  <span>编辑概要文字…</span>
+                </button>
+              )}
+              {hasBoundary && (
+                <button
+                  className="ctx-item"
+                  onClick={() => {
+                    closeMenu()
+                    openLabelEdit('boundary', ctxTopic.id)
+                  }}
+                >
+                  <span>编辑外框标题…</span>
+                </button>
+              )}
               {hasOffset && (
                 <button
                   className="ctx-item"
@@ -1201,9 +1348,25 @@ export default function MindMap() {
         <button className="ctl" onClick={fit} title="适应画布">
           <Icon name="fit" />
         </button>
-        <button className="ctl" onClick={handleExportPng} title="导出 PNG 图片">
-          <Icon name="image" />
-        </button>
+        <div className="export-wrap" ref={exportRef}>
+          <button
+            className={`ctl${exportOpen ? ' on' : ''}`}
+            onClick={() => setExportOpen((v) => !v)}
+            title="导出为 PNG / SVG / PDF / Markdown / OPML"
+          >
+            <Icon name="image" />
+          </button>
+          {exportOpen && (
+            <div className="export-menu">
+              <button onClick={() => { setExportOpen(false); handleExportPng() }}>PNG 图片</button>
+              <button onClick={() => void runExport('svg')}>SVG 矢量图</button>
+              <button onClick={() => void runExport('pdf')}>PDF 文档</button>
+              <div className="export-sep" />
+              <button onClick={() => void runExport('md')}>Markdown 大纲</button>
+              <button onClick={() => void runExport('opml')}>OPML 大纲</button>
+            </div>
+          )}
+        </div>
         <span className="ctl-divider" />
         <button
           className={`ctl ctl-text${wheelZoom ? ' on' : ''}`}

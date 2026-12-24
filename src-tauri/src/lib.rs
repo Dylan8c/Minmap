@@ -177,6 +177,69 @@ async fn export_png(
     Ok(Some(target.to_string_lossy().to_string()))
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportedText {
+    path: String,
+    name: String,
+    content: String,
+}
+
+/// 导出任意格式文件（SVG / Markdown / OPML / PDF / 主题包等，内容以 base64 传入）
+#[tauri::command]
+async fn export_file(
+    app: tauri::AppHandle,
+    base64_data: String,
+    suggested_name: String,
+    ext: String,
+    filter_label: String,
+) -> Result<Option<String>, String> {
+    let safe_ext = ext.trim().trim_start_matches('.').to_lowercase();
+    if safe_ext.is_empty()
+        || safe_ext.len() > 8
+        || !safe_ext.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return Err("导出格式无效".to_string());
+    }
+    let default_name = format!("{}.{}", suggested_name, safe_ext);
+    let Some(target) = save_file_blocking(&app, &filter_label, &safe_ext, &default_name) else {
+        return Ok(None);
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64_data.trim())
+        .map_err(|e| format!("导出数据无效：{e}"))?;
+    std::fs::write(&target, bytes).map_err(|e| format!("写入文件失败：{e}"))?;
+    Ok(Some(target.to_string_lossy().to_string()))
+}
+
+/// 选择文本文件并读取内容（用于导入 Markdown / OPML 大纲）
+#[tauri::command]
+async fn import_text_dialog(app: tauri::AppHandle) -> Result<Option<ImportedText>, String> {
+    let (tx, rx) = mpsc::channel();
+    app.dialog()
+        .file()
+        .add_filter("Markdown / 文本 / OPML / 主题包", &["md", "markdown", "txt", "opml", "json"])
+        .pick_file(move |fp| {
+            let _ = tx.send(fp);
+        });
+    let Some(picked) = rx.recv().ok().flatten() else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    let meta = std::fs::metadata(&path).map_err(|e| format!("读取文件失败：{e}"))?;
+    if meta.len() > 8 * 1024 * 1024 {
+        return Err("文件超过 8 MB，请拆分后再导入".to_string());
+    }
+    let content =
+        std::fs::read_to_string(&path).map_err(|e| format!("文件不是可识别的文本格式（{e}）"))?;
+    let name = file_stem_name(&path);
+    Ok(Some(ImportedText {
+        path: path.to_string_lossy().to_string(),
+        name,
+        content,
+    }))
+}
+
 #[tauri::command]
 fn recent_list(state: State<'_, AppStore>) -> Vec<RecentItem> {
     state
@@ -311,6 +374,8 @@ pub fn run() {
             open_xmind_path,
             save_xmind,
             export_png,
+            export_file,
+            import_text_dialog,
             recent_list,
             recent_remove,
             draft_get,

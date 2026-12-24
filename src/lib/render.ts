@@ -1,5 +1,6 @@
 import type { GraphLayout, NodeBox } from './layout'
 import type { DropPosition, EdgeStyle, LayoutMode, NodeShape, Relationship, Sheet, ThemePalette, Topic } from '../types'
+import { getImage } from './images'
 
 export interface Viewport {
   x: number
@@ -108,6 +109,98 @@ export function linkBadgeCenter(box: NodeBox): { x: number; y: number } {
 /** 备注徽标圆心（世界坐标；有链接时排在链接左侧） */
 export function noteBadgeCenter(box: NodeBox): { x: number; y: number } {
   return { x: box.x + box.w - (box.topic.href ? 27 : 11), y: box.y + 11 }
+}
+
+/** 任务行内复选框的矩形区域（世界坐标），非任务节点返回 null */
+export function taskCheckboxRect(box: NodeBox): { x: number; y: number; w: number; h: number } | null {
+  if (!box.taskRowHeight) return null
+  const top = box.y + box.padY + box.lines.length * box.lineHeight + box.labelHeight
+  const size = 14
+  return { x: box.x + box.padX, y: top + (box.taskRowHeight - size) / 2, w: size, h: size }
+}
+
+/** 截止日期只显示到日：2026-01-08 → 01-08 */
+function shortDue(due: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(due.trim())
+  return m ? `${m[2]}-${m[3]}` : due.trim()
+}
+
+/** 绘制任务行：勾选框 + 进度条 + 负责人 / 截止日期 */
+function drawTaskRow(ctx: CanvasRenderingContext2D, box: NodeBox, color: string, palette: ThemePalette) {
+  const task = box.topic.task
+  const rect = taskCheckboxRect(box)
+  if (!task || !rect) return
+  const done = !!task.done
+  const cy = rect.y + rect.h / 2
+  ctx.save()
+  // 勾选框
+  ctx.beginPath()
+  ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 4)
+  if (done) {
+    ctx.fillStyle = color
+    ctx.fill()
+  } else {
+    ctx.fillStyle = palette.dark ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.9)'
+    ctx.fill()
+  }
+  ctx.strokeStyle = done ? color : hexToRgba(color, 0.7)
+  ctx.lineWidth = 1.4
+  ctx.stroke()
+  if (done) {
+    ctx.beginPath()
+    ctx.moveTo(rect.x + 3.2, cy)
+    ctx.lineTo(rect.x + 6, rect.y + 9.8)
+    ctx.lineTo(rect.x + 10.8, rect.y + 4.4)
+    ctx.strokeStyle = contrastText(color)
+    ctx.lineWidth = 1.8
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.stroke()
+    ctx.lineCap = 'butt'
+    ctx.lineJoin = 'miter'
+  }
+
+  const muted = palette.dark ? '#93a0bb' : '#8a94a8'
+  ctx.font = '500 10px "Segoe UI", "Microsoft YaHei", sans-serif'
+  ctx.textBaseline = 'middle'
+  ctx.textAlign = 'right'
+  let right = box.x + box.w - box.padX
+  if (task.due) {
+    const text = shortDue(task.due)
+    right -= ctx.measureText(text).width
+    ctx.fillStyle = muted
+    ctx.fillText(text, right, cy)
+    right -= 8
+  }
+  if (task.assignee) {
+    const text = `@${task.assignee}`
+    right -= ctx.measureText(text).width
+    ctx.fillStyle = hexToRgba(color, palette.dark ? 0.95 : 0.9)
+    ctx.fillText(text, right, cy)
+    right -= 8
+  }
+  ctx.textAlign = 'left'
+
+  // 进度条（未完成且有进度时显示）
+  const barX = rect.x + rect.w + 8
+  const barRoom = right - barX
+  if (!done && typeof task.progress === 'number' && task.progress > 0 && barRoom > 34) {
+    const barW = Math.max(28, Math.min(72, barRoom - 26))
+    const barH = 5
+    const barY = cy - barH / 2
+    ctx.beginPath()
+    ctx.roundRect(barX, barY, barW, barH, barH / 2)
+    ctx.fillStyle = hexToRgba(color, 0.2)
+    ctx.fill()
+    ctx.beginPath()
+    ctx.roundRect(barX, barY, Math.max(2, (barW * task.progress) / 100), barH, barH / 2)
+    ctx.fillStyle = color
+    ctx.fill()
+    ctx.fillStyle = muted
+    ctx.font = '600 9px "Segoe UI", "Microsoft YaHei", sans-serif'
+    ctx.fillText(`${task.progress}%`, barX + barW + 5, cy)
+  }
+  ctx.restore()
 }
 
 function rectVisible(x: number, y: number, w: number, h: number, vp: Viewport | undefined, pad = 24): boolean {
@@ -559,9 +652,20 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
     ctx.textBaseline = 'middle'
     ctx.textAlign = 'left'
     const textX = box.x + box.padX + box.iconWidth
+    const strike = !!box.topic.task?.done
     for (let i = 0; i < box.lines.length; i++) {
       const ty = box.y + box.padY + box.lineHeight * (i + 0.5)
       ctx.fillText(box.lines[i], textX, ty)
+      // 已完成任务：标题加删除线
+      if (strike && box.lines[i]) {
+        const lw = ctx.measureText(box.lines[i]).width
+        ctx.beginPath()
+        ctx.moveTo(textX, ty + 0.5)
+        ctx.lineTo(textX + lw, ty + 0.5)
+        ctx.strokeStyle = hexToRgba(textColor, 0.55)
+        ctx.lineWidth = 1
+        ctx.stroke()
+      }
     }
 
     // 标签行
@@ -582,6 +686,41 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
         ctx.fillText(label, lx + 5, rowTop + 7.5)
         lx += cw + 4
       }
+    }
+
+    // 任务行（勾选框 / 进度 / 负责人 / 截止日期）
+    if (box.taskRowHeight > 0) drawTaskRow(ctx, box, color, palette)
+
+    // 图片区域（底部缩略图，等比缩放并居中）
+    if (box.imageHeight > 0 && box.topic.image?.src) {
+      const top = box.y + box.padY + box.lines.length * box.lineHeight + box.labelHeight + box.taskRowHeight
+      const areaW = box.w - box.padX * 2
+      const areaH = box.imageHeight - 4
+      const img = getImage(box.topic.image.src)
+      ctx.save()
+      ctx.beginPath()
+      ctx.roundRect(box.x + box.padX, top, areaW, areaH, 6)
+      ctx.clip()
+      if (img) {
+        const ratio = img.naturalWidth / img.naturalHeight || 1
+        let dw = areaW
+        let dh = dw / ratio
+        if (dh > areaH) {
+          dh = areaH
+          dw = dh * ratio
+        }
+        ctx.drawImage(img, box.x + box.padX + (areaW - dw) / 2, top + (areaH - dh) / 2, dw, dh)
+      } else {
+        ctx.fillStyle = palette.dark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)'
+        ctx.fillRect(box.x + box.padX, top, areaW, areaH)
+        ctx.fillStyle = palette.dark ? '#93a0bb' : '#8a94a8'
+        ctx.font = '11px "Segoe UI", "Microsoft YaHei", sans-serif'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText('图片加载中…', box.x + box.padX + areaW / 2, top + areaH / 2)
+        ctx.textAlign = 'left'
+      }
+      ctx.restore()
     }
 
     // 备注 / 超链接徽标
@@ -660,9 +799,14 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
   }
 }
 
-/** 将脑图渲染为 PNG DataURL（2 倍清晰度，带内边距与背景） */
-export function renderToPngDataUrl(layout: GraphLayout, palette: ThemePalette, sheet?: Sheet, padding = 48): string {
-  const scale = 2
+/** 将脑图渲染到离屏 canvas（导出 PNG / JPEG(用于 PDF) 共用） */
+export function renderToCanvas(
+  layout: GraphLayout,
+  palette: ThemePalette,
+  sheet?: Sheet,
+  padding = 48,
+  scale = 2,
+): HTMLCanvasElement {
   const w = Math.ceil(layout.width + padding * 2)
   const h = Math.ceil(layout.height + padding * 2)
   const canvas = document.createElement('canvas')
@@ -674,5 +818,15 @@ export function renderToPngDataUrl(layout: GraphLayout, palette: ThemePalette, s
   ctx.fillRect(0, 0, w, h)
   ctx.translate(padding, padding)
   drawScene(ctx, layout, palette, { selectedId: null, exportMode: true, sheet })
-  return canvas.toDataURL('image/png')
+  return canvas
+}
+
+/** 将脑图渲染为 PNG DataURL（2 倍清晰度，带内边距与背景） */
+export function renderToPngDataUrl(layout: GraphLayout, palette: ThemePalette, sheet?: Sheet, padding = 48): string {
+  return renderToCanvas(layout, palette, sheet, padding, 2).toDataURL('image/png')
+}
+
+/** 将脑图渲染为 JPEG DataURL（用于 PDF 内嵌，质量 0.92） */
+export function renderToJpegDataUrl(layout: GraphLayout, palette: ThemePalette, sheet?: Sheet, padding = 48): string {
+  return renderToCanvas(layout, palette, sheet, padding, 2).toDataURL('image/jpeg', 0.92)
 }

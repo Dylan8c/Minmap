@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { EdgeStyle, LayoutMode, NodeShape, Topic } from '../types'
 import { useStore, selectedTopicOf } from '../store'
-import { countTopics, findBranchRoot, findTopic, getActiveSheet } from '../lib/tree'
+import { countTopics, findTopic, getActiveSheet } from '../lib/tree'
 import { COLOR_SWATCHES, ICON_CHOICES } from '../lib/themes'
 import MindMap from './MindMap'
 import Icon from './Icons'
@@ -41,7 +41,6 @@ export default function Editor() {
   const toggleCollapse = useStore((s) => s.toggleCollapse)
   const setTopicStyle = useStore((s) => s.setTopicStyle)
   const setTopicIcon = useStore((s) => s.setTopicIcon)
-  const setBranchColor = useStore((s) => s.setBranchColor)
   const setEdgeStyle = useStore((s) => s.setEdgeStyle)
   const expandToLevel = useStore((s) => s.expandToLevel)
   const expandAll = useStore((s) => s.expandAll)
@@ -58,8 +57,6 @@ export default function Editor() {
   modalRef.current = modal
   const [iconPickerOpen, setIconPickerOpen] = useState(false)
   const iconPickerRef = useRef<HTMLDivElement>(null)
-  const [branchPickerOpen, setBranchPickerOpen] = useState(false)
-  const branchPickerRef = useRef<HTMLDivElement>(null)
 
   // 节点属性面板（备注 / 超链接 / 标签）
   const [metaOpen, setMetaOpen] = useState(false)
@@ -79,15 +76,6 @@ export default function Editor() {
   }, [iconPickerOpen])
 
   useEffect(() => {
-    if (!branchPickerOpen) return
-    const onDown = (e: MouseEvent) => {
-      if (branchPickerRef.current && !branchPickerRef.current.contains(e.target as Node)) setBranchPickerOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [branchPickerOpen])
-
-  useEffect(() => {
     if (!metaOpen) return
     const onDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null
@@ -101,8 +89,6 @@ export default function Editor() {
   const sheet = getActiveSheet(doc)
   const selected: Topic | null = selectedTopicOf({ doc, selectedId })
   const isRoot = !!selected && selected.id === sheet.root.id
-  const branchRoot = findBranchRoot(sheet.root, selected?.id)
-  const branchColor = branchRoot?.style?.branchColor
   const edgeStyle: EdgeStyle = sheet.edgeStyle || 'curve'
   const shapeValue: NodeShape | '' = selected?.style?.shape || ''
 
@@ -432,46 +418,6 @@ export default function Editor() {
           />
         </div>
 
-        <div className="branch-picker-wrap" ref={branchPickerRef}>
-          <button
-            className={`branch-btn${branchPickerOpen ? ' on' : ''}`}
-            disabled={!branchRoot}
-            onClick={() => setBranchPickerOpen((v) => !v)}
-            title={branchRoot ? '切换所在支路的配色' : '中心主题不支持支路配色'}
-          >
-            <span className="branch-dot" style={{ background: branchColor || 'conic-gradient(#2f6fed,#f59e0b,#10b981,#ef4444)' }} />
-            支路色
-          </button>
-          {branchPickerOpen && branchRoot && selected && (
-            <div className="branch-picker">
-              <div className="swatches branch-swatches">
-                {COLOR_SWATCHES.map((c) => (
-                  <button
-                    key={c}
-                    className={`swatch${branchColor === c ? ' on' : ''}`}
-                    style={{ background: c }}
-                    onClick={() => {
-                      setBranchColor(selected.id, c)
-                      setBranchPickerOpen(false)
-                    }}
-                    title="设置支路配色"
-                  />
-                ))}
-              </div>
-              <button
-                className="link-btn branch-clear"
-                disabled={!branchColor}
-                onClick={() => {
-                  setBranchColor(selected.id, undefined)
-                  setBranchPickerOpen(false)
-                }}
-              >
-                恢复主题默认色
-              </button>
-            </div>
-          )}
-        </div>
-
         <span className="toolbar-sep" />
 
         <div className="swatches text-swatches" title="字体颜色">
@@ -607,7 +553,7 @@ export default function Editor() {
                 打开
               </button>
             </div>
-            <span className="meta-hint">保存后双击节点右上角的 ↗ 徽标可直接打开链接</span>
+            <span className="meta-hint">保存后：悬停 ≡ 徽标预览备注，点击 ≡ 重新编辑；双击 ↗ 徽标打开链接</span>
           </label>
           <label className="meta-field">
             <span>标签</span>

@@ -417,15 +417,14 @@ async function main() {
       let c1 = find(rootOf(), child.id);
       const metaOk = c1.note === 'smoke note' && c1.href === 'https://example.com' && c1.labels && c1.labels.length === 2;
 
-      // 3) 形状 / 连线样式 / 支路配色
+      // 3) 形状 / 连线样式
       s().setTopicStyle(child.id, { shape: 'pill' });
       s().setEdgeStyle('elbow');
-      s().setBranchColor(child.id, '#ef4444');
       await wait(220);
       const st1 = s();
       const sh1 = st1.doc.sheets.find(x => x.id === st1.doc.activeSheetId);
       c1 = find(rootOf(), child.id);
-      const styleOk = c1.style && c1.style.shape === 'pill' && c1.style.branchColor === '#ef4444' && sh1.edgeStyle === 'elbow';
+      const styleOk = c1.style && c1.style.shape === 'pill' && sh1.edgeStyle === 'elbow';
 
       // 4) 关系线 / 外框 / 概要
       s().addRelationship(child.id, child2.id, '关联');
@@ -531,7 +530,7 @@ async function main() {
       const s0 = reopened.doc.sheets[0];
       const childRe = s0.root.children[0];
       const metaReOk = !!(childRe && childRe.note === 'replaced note' && childRe.href === 'https://example.com' && Array.isArray(childRe.labels) && childRe.labels.length === 2);
-      const styleReOk = !!(childRe && childRe.style && childRe.style.shape === 'pill' && childRe.style.branchColor === '#ef4444' && childRe.offsetX === 8);
+      const styleReOk = !!(childRe && childRe.style && childRe.style.shape === 'pill' && childRe.offsetX === 8);
       const decorReOk = s0.edgeStyle === 'elbow' && (s0.relationships || []).length === 1 && (s0.boundaries || []).length === 1 && (s0.summaries || []).length === 1;
       const recent = await window.api.recentList();
       const allOk = rootOk && orgOk && foldedOk && iconOk && metaReOk && styleReOk && decorReOk && recent.length > 0;

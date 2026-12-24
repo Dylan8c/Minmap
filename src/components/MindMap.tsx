@@ -12,6 +12,7 @@ import {
   TOGGLE_RADIUS,
   LINK_BADGE_RADIUS,
   linkBadgeCenter,
+  noteBadgeCenter,
   relationshipGeometry,
   relationshipSamples,
 } from '../lib/render'
@@ -116,6 +117,8 @@ export default function MindMap() {
   const [relEdit, setRelEdit] = useState<{ id: string; text: string; sx: number; sy: number } | null>(null)
   const relEditRef = useRef(relEdit)
   relEditRef.current = relEdit
+  // 悬停备注徽标时的备注预览
+  const [noteHover, setNoteHover] = useState<{ x: number; y: number; title: string; note: string } | null>(null)
 
   const matches = useMemo<Topic[]>(() => {
     const q = query.trim().toLowerCase()
@@ -372,9 +375,12 @@ export default function MindMap() {
     useStore.getState().revealTopic(matches[i].id)
   }
 
-  const hitTest = (clientX: number, clientY: number): { box: NodeBox | null; toggle: NodeBox | null; link: boolean } => {
+  const hitTest = (
+    clientX: number,
+    clientY: number,
+  ): { box: NodeBox | null; toggle: NodeBox | null; link: boolean; note: boolean } => {
     const canvas = canvasRef.current
-    if (!canvas) return { box: null, toggle: null, link: false }
+    if (!canvas) return { box: null, toggle: null, link: false, note: false }
     const rect = canvas.getBoundingClientRect()
     const t = transformRef.current
     const wx = (clientX - rect.left - t.x) / t.k
@@ -386,20 +392,25 @@ export default function MindMap() {
       const b = boxes[i]
       if (!b.hasChildren) continue
       const p = togglePosition(b, mode)
-      if (Math.hypot(wx - p.x, wy - p.y) <= TOGGLE_RADIUS + 3 / t.k) return { box: b, toggle: b, link: false }
+      if (Math.hypot(wx - p.x, wy - p.y) <= TOGGLE_RADIUS + 3 / t.k) return { box: b, toggle: b, link: false, note: false }
     }
     for (let i = boxes.length - 1; i >= 0; i--) {
       const b = boxes[i]
       if (wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h) {
         let link = false
+        let note = false
         if (b.topic.href) {
           const c = linkBadgeCenter(b)
           link = Math.hypot(wx - c.x, wy - c.y) <= LINK_BADGE_RADIUS + 2 / t.k
         }
-        return { box: b, toggle: null, link }
+        if (b.topic.note) {
+          const c = noteBadgeCenter(b)
+          note = Math.hypot(wx - c.x, wy - c.y) <= LINK_BADGE_RADIUS + 2 / t.k
+        }
+        return { box: b, toggle: null, link, note }
       }
     }
-    return { box: null, toggle: null, link: false }
+    return { box: null, toggle: null, link: false, note: false }
   }
 
   // 命中关系线（返回关系 id 及屏幕坐标）
@@ -526,6 +537,11 @@ export default function MindMap() {
       toggleCollapse(hit.toggle.topic.id)
       return
     }
+    if (hit.box && hit.note) {
+      // 点击备注徽标：直接打开节点属性面板
+      useStore.getState().requestMetaEdit(hit.box.topic.id)
+      return
+    }
     if (hit.box) {
       selectTopic(hit.box.topic.id)
       dragRef.current = {
@@ -565,9 +581,26 @@ export default function MindMap() {
     return 'child'
   }
 
+  const updateNoteHover = (e: ReactMouseEvent) => {
+    const rect = wrapRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const hit = hitTest(e.clientX, e.clientY)
+    if (hit.box && hit.note && hit.box.topic.note) {
+      const x = Math.max(8, Math.min(e.clientX - rect.left + 14, rect.width - 288))
+      const y = Math.max(8, Math.min(e.clientY - rect.top + 14, rect.height - 140))
+      setNoteHover({ x, y, title: hit.box.topic.title, note: hit.box.topic.note })
+    } else if (noteHover) {
+      setNoteHover(null)
+    }
+  }
+
   const onMouseMove = (e: ReactMouseEvent) => {
     const d = dragRef.current
-    if (!d) return
+    if (!d) {
+      updateNoteHover(e)
+      return
+    }
+    if (noteHover) setNoteHover(null)
     if (d.kind === 'pan') {
       const dx = e.clientX - d.startX
       const dy = e.clientY - d.startY
@@ -651,6 +684,10 @@ export default function MindMap() {
     if (hit.box) {
       if (hit.link && hit.box.topic.href) {
         void window.api.openUrl(hit.box.topic.href)
+        return
+      }
+      if (hit.note && hit.box.topic.note) {
+        useStore.getState().requestMetaEdit(hit.box.topic.id)
         return
       }
       beginInlineEdit(hit.box.topic)
@@ -761,7 +798,10 @@ export default function MindMap() {
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}
         onMouseUp={(e) => finishDrag(e)}
-        onMouseLeave={() => finishDrag(null)}
+        onMouseLeave={() => {
+          finishDrag(null)
+          setNoteHover(null)
+        }}
         onDoubleClick={onDoubleClick}
         onContextMenu={onContextMenu}
       />
@@ -842,6 +882,14 @@ export default function MindMap() {
 
       {relationFrom && (
         <div className="link-mode-tip">点击目标节点创建关系线 · 点击空白或按 Esc 取消</div>
+      )}
+
+      {noteHover && (
+        <div className="note-tooltip" style={{ left: noteHover.x, top: noteHover.y }}>
+          <div className="note-tooltip-title">{noteHover.title || '未命名主题'}</div>
+          <div className="note-tooltip-body">{noteHover.note}</div>
+          <div className="note-tooltip-hint">点击 ≡ 徽标即可编辑备注</div>
+        </div>
       )}
 
       {findOpen && (
@@ -1192,7 +1240,7 @@ export default function MindMap() {
         </div>
       )}
       <div className="map-hint">
-        右键节点更多操作 · 双指滑动平移 · 滚轮/捏合缩放 · 双击空白新建 · 方向键微调节点 · Ctrl+C/V 复制粘贴 · Ctrl+F 查找替换
+        右键节点更多操作 · 悬停/点击 ≡ 查看备注 · 双击空白新建 · 方向键微调节点 · 双指滑动平移 · Ctrl+F 查找替换
       </div>
     </div>
   )

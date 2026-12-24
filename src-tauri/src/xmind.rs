@@ -645,6 +645,9 @@ fn parse_xml_topic(el: &XmlNode) -> Topic {
         labels,
         icon: None,
         style,
+        task: None,
+        image: None,
+        attachments: None,
         offset_x: None,
         offset_y: None,
     }
@@ -999,9 +1002,10 @@ fn persist_topic_resources(topic: &mut Topic, entries: &mut HashMap<String, Vec<
                             sanitize_file_name(&att.id),
                             sanitize_file_name(&att.name)
                         );
+                        let size = bytes.len() as u64;
                         entries.insert(name.clone(), bytes);
                         att.path = Some(name);
-                        att.size = Some(bytes.len() as u64);
+                        att.size = Some(size);
                         att.data = None;
                     }
                 }

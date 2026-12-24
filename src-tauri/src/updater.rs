@@ -169,7 +169,89 @@ fn run_curl(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
+/// 校验是否为 Minmap 更新临时目录名：minmap-update-<版本>-<毫秒时间戳>
+fn is_minmap_update_dir_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("minmap-update-") else {
+        return false;
+    };
+    let Some((version, timestamp)) = rest.rsplit_once('-') else {
+        return false;
+    };
+    !version.is_empty()
+        && !timestamp.is_empty()
+        && timestamp.chars().all(|c| c.is_ascii_digit())
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+}
+
+/// 清理上次更新异常中断残留的临时目录/备份。
+/// 安全限制：
+/// - 只扫描系统临时目录的直接子项，不递归任何用户目录；
+/// - 目录名必须严格匹配 `minmap-update-<版本>-<纯数字时间戳>`，文件仅限固定的 `minmap-old-exe.bak`；
+/// - 跳过符号链接/重解析点，且 realpath 的父目录必须仍是系统临时目录；
+/// - 只清理最后修改时间超过 1 小时的项，避免影响正在进行的更新。
+fn cleanup_stale_update_files() {
+    let temp = std::env::temp_dir();
+    let Ok(temp_canon) = fs::canonicalize(&temp) else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(&temp) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let is_update_dir = is_minmap_update_dir_name(&name);
+        let is_old_bak = name == "minmap-old-exe.bak";
+        if !is_update_dir && !is_old_bak {
+            continue;
+        }
+        let path = temp.join(&name);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        // 不跟随符号链接 / Windows 重解析点（junction 等）
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                continue;
+            }
+        }
+        if is_update_dir != meta.is_dir() || is_old_bak != meta.is_file() {
+            continue;
+        }
+        // 双重确认解析后的真实路径直接位于系统临时目录下
+        let Ok(real) = fs::canonicalize(&path) else {
+            continue;
+        };
+        if real.parent() != Some(temp_canon.as_path()) {
+            continue;
+        }
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        let stale = modified
+            .elapsed()
+            .map(|d| d.as_secs() >= 3600)
+            .unwrap_or(false);
+        if !stale {
+            continue;
+        }
+        if is_update_dir {
+            let _ = fs::remove_dir_all(&path);
+        } else {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
 pub fn check_update_impl() -> Result<UpdateInfo, String> {
+    cleanup_stale_update_files();
     // Atom feed 不受 GitHub API 60 次/小时限流影响
     let url = format!("https://github.com/{REPO}/releases.atom");
     let text = run_curl(&[
@@ -273,6 +355,7 @@ fn write_update_script(
 ) -> Result<(), String> {
     let dst_dll = dst_dir.join("WebView2Loader.dll");
     let src_dll_str = src_dll.map(ps_quote).unwrap_or_default();
+    let work_dir = zip_path.parent().unwrap_or_else(|| Path::new(""));
     let script = include_str!("update_helper.ps1")
         .replace("__PID__", &pid.to_string())
         .replace("__SRC_EXE__", &ps_quote(src_exe))
@@ -281,7 +364,8 @@ fn write_update_script(
         .replace("__DST_DLL__", &ps_quote(&dst_dll))
         .replace("__DST_DIR__", &ps_quote(dst_dir))
         .replace("__ZIP__", &ps_quote(zip_path))
-        .replace("__SCRIPT__", &ps_quote(script_path));
+        .replace("__SCRIPT__", &ps_quote(script_path))
+        .replace("__WORK_DIR__", &ps_quote(work_dir));
     // PowerShell 5 需要 BOM 才能正确识别 UTF-8 路径（支持中文用户名目录）
     let mut bytes = vec![0xEFu8, 0xBB, 0xBF];
     bytes.extend_from_slice(script.as_bytes());
@@ -305,88 +389,97 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
         .unwrap_or_else(|| "Minmap.exe".to_string());
     let dst_exe = dst_dir.join(&dst_name);
 
+    cleanup_stale_update_files();
     let work_dir = std::env::temp_dir().join(format!("minmap-update-{}-{}", version, now_ms()));
     fs::create_dir_all(&work_dir).map_err(|e| format!("创建更新临时目录失败：{e}"))?;
-    let zip_path = work_dir.join("update.zip");
-    let zip_str = zip_path.to_string_lossy().to_string();
-    // 校验只针对初始地址（由本仓库 Release 拼接）；GitHub 下载会 302 重定向到
-    // release-assets.githubusercontent.com 等 CDN，由 curl -L 自动跟随。
-    // 限制重定向只允许 HTTPS 且最多 5 跳，避免被降级到不安全协议或无限跳转。
-    run_curl(&[
-        "-fsSL",
-        "--max-time",
-        "180",
-        "--retry",
-        "2",
-        "--max-redirs",
-        "5",
-        "--proto-redir",
-        "=https",
-        "-o",
-        &zip_str,
-        url,
-    ])?;
-    let meta = fs::metadata(&zip_path).map_err(|e| format!("下载更新包失败：{e}"))?;
-    if meta.len() < 100_000 {
-        return Err("下载的更新包异常（文件过小）".to_string());
-    }
+    let result = (|| -> Result<(), String> {
+        let zip_path = work_dir.join("update.zip");
+        let zip_str = zip_path.to_string_lossy().to_string();
+        // 校验只针对初始地址（由本仓库 Release 拼接）；GitHub 下载会 302 重定向到
+        // release-assets.githubusercontent.com 等 CDN，由 curl -L 自动跟随。
+        // 限制重定向只允许 HTTPS 且最多 5 跳，避免被降级到不安全协议或无限跳转。
+        run_curl(&[
+            "-fsSL",
+            "--max-time",
+            "180",
+            "--retry",
+            "2",
+            "--max-redirs",
+            "5",
+            "--proto-redir",
+            "=https",
+            "-o",
+            &zip_str,
+            url,
+        ])?;
+        let meta = fs::metadata(&zip_path).map_err(|e| format!("下载更新包失败：{e}"))?;
+        if meta.len() < 100_000 {
+            return Err("下载的更新包异常（文件过小）".to_string());
+        }
 
-    // 下载同版本的 .sha256 文件并校验更新包完整性，防止下载损坏或被替换
-    let sha_url = format!("{url}.sha256");
-    let sha_text = run_curl(&[
-        "-fsSL",
-        "--max-time",
-        "15",
-        "-H",
-        "User-Agent: Minmap-Updater",
-        &sha_url,
-    ])
-    .map_err(|e| format!("获取 SHA256 校验文件失败（请确认 Release 已上传 .sha256 文件）：{e}"))?;
-    let expected = parse_expected_sha256(&sha_text)?;
-    let actual = sha256_file(&zip_path)?;
-    if actual != expected {
-        let _ = fs::remove_file(&zip_path);
-        return Err(format!(
-            "更新包 SHA256 校验失败，已取消更新（期望 {expected}，实际 {actual}）"
-        ));
-    }
+        // 下载同版本的 .sha256 文件并校验更新包完整性，防止下载损坏或被替换
+        let sha_url = format!("{url}.sha256");
+        let sha_text = run_curl(&[
+            "-fsSL",
+            "--max-time",
+            "15",
+            "-H",
+            "User-Agent: Minmap-Updater",
+            &sha_url,
+        ])
+        .map_err(|e| format!("获取 SHA256 校验文件失败（请确认 Release 已上传 .sha256 文件）：{e}"))?;
+        let expected = parse_expected_sha256(&sha_text)?;
+        let actual = sha256_file(&zip_path)?;
+        if actual != expected {
+            return Err(format!(
+                "更新包 SHA256 校验失败，已取消更新（期望 {expected}，实际 {actual}）"
+            ));
+        }
 
-    let (src_exe, src_dll) = extract_portable_zip(&zip_path, &work_dir.join("new"))?;
+        let (src_exe, src_dll) = extract_portable_zip(&zip_path, &work_dir.join("new"))?;
 
-    #[cfg(windows)]
-    {
-        let script_path = work_dir.join("apply-update.ps1");
-        write_update_script(
-            &script_path,
-            std::process::id(),
-            &src_exe,
-            src_dll.as_deref(),
-            &dst_exe,
-            &dst_dir,
-            &zip_path,
-        )?;
-        let mut cmd = Command::new("powershell");
-        cmd.args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-WindowStyle",
-            "Hidden",
-            "-File",
-            &script_path.to_string_lossy(),
-        ]);
-        cmd.stdin(Stdio::null());
-        cmd.stdout(Stdio::null());
-        cmd.stderr(Stdio::null());
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        cmd.spawn().map_err(|e| format!("启动更新脚本失败：{e}"))?;
-        Ok(())
+        #[cfg(windows)]
+        {
+            let script_path = work_dir.join("apply-update.ps1");
+            write_update_script(
+                &script_path,
+                std::process::id(),
+                &src_exe,
+                src_dll.as_deref(),
+                &dst_exe,
+                &dst_dir,
+                &zip_path,
+            )?;
+            let mut cmd = Command::new("powershell");
+            cmd.args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                &script_path.to_string_lossy(),
+            ]);
+            cmd.stdin(Stdio::null());
+            cmd.stdout(Stdio::null());
+            cmd.stderr(Stdio::null());
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            cmd.spawn().map_err(|e| format!("启动更新脚本失败：{e}"))?;
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (src_exe, src_dll, dst_exe, dst_dir, &zip_path);
+            Err("当前仅支持 Windows 在线更新".to_string())
+        }
+    })();
+    // 准备阶段失败（下载/校验/解压/启动脚本失败）时立即清理临时目录；
+    // 成功时不能删除，因为已启动的更新脚本后续还要从该目录读取新 exe/dll，
+    // 脚本执行完会自动清理，异常残留则由下次启动时的 cleanup_stale_update_files 兜底。
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&work_dir);
     }
-    #[cfg(not(windows))]
-    {
-        let _ = (src_exe, src_dll, dst_exe, dst_dir);
-        Err("当前仅支持 Windows 在线更新".to_string())
-    }
+    result
 }
 
 #[cfg(test)]
@@ -400,6 +493,21 @@ mod tests {
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("0.1.0-beta", "0.1.0"));
         assert!(is_newer("1.0.0", "0.9.9"));
+    }
+
+    #[test]
+    fn update_dir_name_safety() {
+        assert!(is_minmap_update_dir_name("minmap-update-0.2.0-1735000000000"));
+        assert!(is_minmap_update_dir_name(
+            "minmap-update-0.2.0-beta.1-1735000000000"
+        ));
+        assert!(!is_minmap_update_dir_name("minmap-update-"));
+        assert!(!is_minmap_update_dir_name("minmap-update-0.2.0-abc"));
+        assert!(!is_minmap_update_dir_name("minmap-update-foo-bar"));
+        assert!(!is_minmap_update_dir_name(
+            "minmap-update-1.0.0-123/../Windows"
+        ));
+        assert!(!is_minmap_update_dir_name("other-folder"));
     }
 
     #[test]

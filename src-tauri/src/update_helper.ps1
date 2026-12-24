@@ -7,6 +7,7 @@ $dstDll = '__DST_DLL__'
 $dstDir = '__DST_DIR__'
 $zip = '__ZIP__'
 $script = '__SCRIPT__'
+$workDir = '__WORK_DIR__'
 $bak = Join-Path $env:TEMP 'minmap-old-exe.bak'
 
 try {
@@ -41,6 +42,15 @@ try {
   }
   Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath (Split-Path -Parent $zip) -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue
+  # 安全限制：只允许清理系统临时目录下、名字符合 minmap-update-* 的目录
+  $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
+  if ($workDir) {
+    $fullWork = [System.IO.Path]::GetFullPath($workDir)
+    $leaf = Split-Path -Leaf $fullWork
+    $parent = [System.IO.Path]::GetDirectoryName($fullWork)
+    if ($leaf -like 'minmap-update-*' -and $parent -and ($parent.TrimEnd('\') + '\') -ieq $tempRoot -and (Test-Path -LiteralPath $fullWork)) {
+      Remove-Item -LiteralPath $fullWork -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
 } catch {}

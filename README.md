@@ -75,7 +75,7 @@
 <td width="50%" valign="top">
 
 **样式细节**<br/>
-六套主题、填充与字体配色、节点形状、连线样式、节点图标，主题配色可导出/导入为主题包。
+六套主题、填充与字体配色、节点形状、连线样式、节点图标。
 
 </td>
 </tr>
@@ -116,8 +116,8 @@
 </td>
 <td width="50%" valign="top">
 
-**演示模式**<br/>
-<kbd>F5</kbd> 全屏演示：聚焦分支、逐级展开，适合评审与汇报。
+**节点宽度可调**<br/>
+选中节点后拖动右侧手柄即可加宽或收窄，文字自动换行；双击手柄恢复自动宽度。
 
 </td>
 </tr>
@@ -156,7 +156,7 @@
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | 查找与替换 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd> | 撤销 / 重做 |
 | <kbd>Ctrl</kbd>+<kbd>S</kbd> | 保存 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | 另存为 |
 | <kbd>Ctrl</kbd>+<kbd>O</kbd> / <kbd>N</kbd> | 打开 / 新建 | <kbd>Ctrl</kbd>+<kbd>W</kbd> | 关闭标签页 |
-| <kbd>F5</kbd> | 进入演示模式 | <kbd>Esc</kbd> | 退出演示 / 关闭弹层 |
+| <kbd>Ctrl</kbd>+<kbd>Tab</kbd> | 切换标签页 | <kbd>Esc</kbd> | 关闭弹层 |
 
 拖拽空白处平移画布，<kbd>Ctrl</kbd> + 滚轮或触控板捏合缩放，双击节点直接编辑。
 

@@ -2,15 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useStore } from './store'
-import { THEMES, THEME_ORDER, removeCustomTheme } from './lib/themes'
-import { exportThemePack, importThemePack } from './lib/themepack'
+import { THEMES, THEME_ORDER } from './lib/themes'
 import { bytesToBase64 } from './lib/pdf'
 import type { LayoutMode, UpdateInfo } from './types'
 import { getActiveSheet } from './lib/tree'
 import Sidebar from './components/Sidebar'
 import Editor from './components/Editor'
 import TemplatePicker from './components/TemplatePicker'
-import Presenter from './components/Presenter'
 import Icon from './components/Icons'
 
 const STRUCT_OPTIONS: { value: LayoutMode; label: string }[] = [
@@ -95,44 +93,7 @@ export default function App() {
   const [dragging, setDragging] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [templateOpen, setTemplateOpen] = useState(false)
-  const [presentOpen, setPresentOpen] = useState(false)
   // 主题包（导出 / 导入自定义配色）
-  const [themeMenuOpen, setThemeMenuOpen] = useState(false)
-  const themeMenuRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!themeMenuOpen) return
-    const onDown = (e: MouseEvent) => {
-      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) setThemeMenuOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [themeMenuOpen])
-
-  const exportTheme = async () => {
-    setThemeMenuOpen(false)
-    const json = exportThemePack(theme)
-    const res = await window.api.exportFile({
-      base64: bytesToBase64(new TextEncoder().encode(json)),
-      name: `${THEMES[theme]?.label || '主题'}-主题包`,
-      ext: 'json',
-      filterLabel: '主题包 JSON',
-    })
-    if (!res.ok && !res.canceled) window.alert(res.error || '导出主题包失败')
-  }
-
-  const importTheme = async () => {
-    setThemeMenuOpen(false)
-    const res = await window.api.importTextDialog()
-    if (!res) return
-    const parsed = importThemePack(res.content)
-    if (!parsed.ok) {
-      window.alert(parsed.error)
-      return
-    }
-    setTheme(parsed.palette.name)
-    useStore.setState({ notice: `已导入并应用主题「${parsed.palette.label}」` })
-  }
 
   // 在线更新（便携版自动更新）
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
@@ -211,17 +172,6 @@ export default function App() {
       if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '?') {
         e.preventDefault()
         setShortcutsOpen((v) => !v)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'F5') {
-        e.preventDefault()
-        if (useStore.getState().hasDoc) setPresentOpen(true)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -366,17 +316,6 @@ export default function App() {
         <div className="spacer" />
 
         {hasDoc && (
-          <button
-            className="icon-text ghost present-btn"
-            onClick={() => setPresentOpen(true)}
-            title="进入演示模式（F5）：全屏展示、聚焦分支、逐级展开"
-          >
-            <Icon name="play" size={13} />
-            演示
-          </button>
-        )}
-
-        {hasDoc && (
           <div className="select-field">
             <span className="select-label">结构</span>
             <select
@@ -402,33 +341,6 @@ export default function App() {
               </option>
             ))}
           </select>
-        </div>
-
-        <div className="theme-pack-wrap" ref={themeMenuRef}>
-          <button
-            className="icon-text ghost"
-            onClick={() => setThemeMenuOpen((v) => !v)}
-            title="主题包：导出当前配色，或导入他人分享的主题 JSON"
-          >
-            主题包
-          </button>
-          {themeMenuOpen && (
-            <div className="export-menu theme-pack-menu">
-              <button onClick={() => void exportTheme()}>导出当前主题</button>
-              <button onClick={() => void importTheme()}>导入主题包…</button>
-              {theme.startsWith('custom:') && (
-                <button
-                  onClick={() => {
-                    removeCustomTheme(theme)
-                    setThemeMenuOpen(false)
-                    setTheme('classic')
-                  }}
-                >
-                  删除当前自定义主题
-                </button>
-              )}
-            </div>
-          )}
         </div>
 
         <button
@@ -590,8 +502,6 @@ export default function App() {
           </div>
         </div>
       )}
-
-      {presentOpen && hasDoc && <Presenter onExit={() => setPresentOpen(false)} />}
 
       {templateOpen && <TemplatePicker onClose={() => setTemplateOpen(false)} />}
 

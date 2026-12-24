@@ -111,6 +111,12 @@ export function noteBadgeCenter(box: NodeBox): { x: number; y: number } {
   return { x: box.x + box.w - (box.topic.href ? 27 : 11), y: box.y + 11 }
 }
 
+/** 节点宽度拖动手柄的命中区域（世界坐标） */
+export function resizeHandleRect(box: NodeBox): { x: number; y: number; w: number; h: number } {
+  const h = Math.max(18, Math.min(30, box.h * 0.6))
+  return { x: box.x + box.w - 7, y: box.y + (box.h - h) / 2, w: 13, h }
+}
+
 /** 任务行内复选框的矩形区域（世界坐标），非任务节点返回 null */
 export function taskCheckboxRect(box: NodeBox): { x: number; y: number; w: number; h: number } | null {
   if (!box.taskRowHeight) return null
@@ -161,44 +167,60 @@ function drawTaskRow(ctx: CanvasRenderingContext2D, box: NodeBox, color: string,
   }
 
   const muted = palette.dark ? '#93a0bb' : '#8a94a8'
+  // 任务行裁剪在节点范围内，避免任何情况下越界
+  ctx.beginPath()
+  ctx.rect(box.x + 1, box.y + 1, box.w - 2, box.h - 2)
+  ctx.clip()
   ctx.font = '500 10px "Segoe UI", "Microsoft YaHei", sans-serif'
   ctx.textBaseline = 'middle'
-  ctx.textAlign = 'right'
-  let right = box.x + box.w - box.padX
-  if (task.due) {
-    const text = shortDue(task.due)
-    right -= ctx.measureText(text).width
-    ctx.fillStyle = muted
-    ctx.fillText(text, right, cy)
-    right -= 8
-  }
-  if (task.assignee) {
-    const text = `@${task.assignee}`
-    right -= ctx.measureText(text).width
-    ctx.fillStyle = hexToRgba(color, palette.dark ? 0.95 : 0.9)
-    ctx.fillText(text, right, cy)
-    right -= 8
-  }
   ctx.textAlign = 'left'
 
-  // 进度条（未完成且有进度时显示）
-  const barX = rect.x + rect.w + 8
-  const barRoom = right - barX
-  if (!done && typeof task.progress === 'number' && task.progress > 0 && barRoom > 34) {
-    const barW = Math.max(28, Math.min(72, barRoom - 26))
-    const barH = 5
-    const barY = cy - barH / 2
-    ctx.beginPath()
-    ctx.roundRect(barX, barY, barW, barH, barH / 2)
-    ctx.fillStyle = hexToRgba(color, 0.2)
-    ctx.fill()
-    ctx.beginPath()
-    ctx.roundRect(barX, barY, Math.max(2, (barW * task.progress) / 100), barH, barH / 2)
-    ctx.fillStyle = color
-    ctx.fill()
+  const dueText = task.due ? shortDue(task.due) : ''
+  const assigneeText = task.assignee ? `@${task.assignee}` : ''
+  const dueW = dueText ? ctx.measureText(dueText).width : 0
+  const assigneeW = assigneeText ? ctx.measureText(assigneeText).width : 0
+  const chipGap = 7
+
+  // 右侧信息从右边界往左排，记录排完后的左边界
+  let chipsLeft = box.x + box.w - box.padX
+  if (dueText) {
+    chipsLeft -= dueW
     ctx.fillStyle = muted
+    ctx.fillText(dueText, chipsLeft, cy)
+    chipsLeft -= chipGap
+  }
+  if (assigneeText) {
+    chipsLeft -= assigneeW
+    ctx.fillStyle = hexToRgba(color, palette.dark ? 0.95 : 0.9)
+    ctx.fillText(assigneeText, chipsLeft, cy)
+    chipsLeft -= chipGap
+  }
+
+  // 进度：百分比紧贴右侧信息左侧，进度条再占用剩余空间（放不下就不画，绝不重叠）
+  const barX = rect.x + rect.w + 7
+  if (!done && typeof task.progress === 'number' && task.progress > 0) {
     ctx.font = '600 9px "Segoe UI", "Microsoft YaHei", sans-serif'
-    ctx.fillText(`${task.progress}%`, barX + barW + 5, cy)
+    const pctText = `${task.progress}%`
+    const pctW = ctx.measureText(pctText).width
+    const pctX = chipsLeft - pctW
+    const barRoom = pctX - 5 - barX
+    if (barRoom >= 20) {
+      const barW = Math.min(64, barRoom)
+      const barH = 5
+      const barY = cy - barH / 2
+      ctx.beginPath()
+      ctx.roundRect(barX, barY, barW, barH, barH / 2)
+      ctx.fillStyle = hexToRgba(color, 0.2)
+      ctx.fill()
+      ctx.beginPath()
+      ctx.roundRect(barX, barY, Math.max(2, (barW * task.progress) / 100), barH, barH / 2)
+      ctx.fillStyle = color
+      ctx.fill()
+    }
+    if (pctX > barX) {
+      ctx.fillStyle = muted
+      ctx.fillText(pctText, pctX, cy)
+    }
   }
   ctx.restore()
 }
@@ -617,6 +639,13 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
       ctx.strokeStyle = palette.selection
       ctx.lineWidth = 2.4
       ctx.stroke()
+
+      // 右侧宽度手柄：拖动可加宽 / 收窄节点，改变文字换行
+      const hh = Math.max(18, Math.min(30, box.h * 0.6))
+      ctx.beginPath()
+      ctx.roundRect(box.x + box.w - 3, box.y + (box.h - hh) / 2, 6, hh, 3)
+      ctx.fillStyle = palette.selection
+      ctx.fill()
     }
 
     // 搜索命中高亮

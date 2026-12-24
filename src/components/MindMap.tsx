@@ -16,6 +16,7 @@ import {
   relationshipGeometry,
   relationshipSamples,
   taskCheckboxRect,
+  resizeHandleRect,
 } from '../lib/render'
 import { exportDoc, type ExportKind } from '../lib/exporters'
 import { renderNoteHtml } from '../lib/richtext'
@@ -31,6 +32,7 @@ interface Transform {
 type DragState =
   | { kind: 'pan'; startX: number; startY: number; origX: number; origY: number; moved: boolean }
   | { kind: 'node'; id: string; startX: number; startY: number; moved: boolean; lastX: number; lastY: number }
+  | { kind: 'resize'; id: string; startX: number; startW: number; moved: boolean }
   | null
 
 interface ContextMenuState {
@@ -68,6 +70,8 @@ export default function MindMap() {
   const editRequest = useStore((s) => s.editRequest)
   const wheelZoom = useStore((s) => s.wheelZoom)
   const selectTopic = useStore((s) => s.selectTopic)
+  const resizeTopicLive = useStore((s) => s.resizeTopicLive)
+  const setTopicWidth = useStore((s) => s.setTopicWidth)
   const toggleCollapse = useStore((s) => s.toggleCollapse)
   const moveTopicTo = useStore((s) => s.moveTopicTo)
   const exportPng = useStore((s) => s.exportPng)
@@ -409,9 +413,9 @@ export default function MindMap() {
   const hitTest = (
     clientX: number,
     clientY: number,
-  ): { box: NodeBox | null; toggle: NodeBox | null; link: boolean; note: boolean; task: boolean } => {
+  ): { box: NodeBox | null; toggle: NodeBox | null; link: boolean; note: boolean; task: boolean; resize: NodeBox | null } => {
     const canvas = canvasRef.current
-    if (!canvas) return { box: null, toggle: null, link: false, note: false, task: false }
+    if (!canvas) return { box: null, toggle: null, link: false, note: false, task: false, resize: null }
     const rect = canvas.getBoundingClientRect()
     const t = transformRef.current
     const wx = (clientX - rect.left - t.x) / t.k
@@ -424,7 +428,16 @@ export default function MindMap() {
       if (!b.hasChildren) continue
       const p = togglePosition(b, mode)
       if (Math.hypot(wx - p.x, wy - p.y) <= TOGGLE_RADIUS + 3 / t.k) {
-        return { box: b, toggle: b, link: false, note: false, task: false }
+        return { box: b, toggle: b, link: false, note: false, task: false, resize: null }
+      }
+    }
+    // 选中节点的宽度手柄（拖动改变换行宽度）
+    const selectedBox = boxes.find((b) => b.topic.id === selectedId)
+    if (selectedBox) {
+      const hr = resizeHandleRect(selectedBox)
+      const pad = 3 / t.k
+      if (wx >= hr.x - pad && wx <= hr.x + hr.w + pad && wy >= hr.y - pad && wy <= hr.y + hr.h + pad) {
+        return { box: selectedBox, toggle: null, link: false, note: false, task: false, resize: selectedBox }
       }
     }
     for (let i = boxes.length - 1; i >= 0; i--) {
@@ -446,10 +459,10 @@ export default function MindMap() {
           const pad = 3 / t.k
           task = wx >= tr.x - pad && wx <= tr.x + tr.w + pad && wy >= tr.y - pad && wy <= tr.y + tr.h + pad
         }
-        return { box: b, toggle: null, link, note, task }
+        return { box: b, toggle: null, link, note, task, resize: null }
       }
     }
-    return { box: null, toggle: null, link: false, note: false, task: false }
+    return { box: null, toggle: null, link: false, note: false, task: false, resize: null }
   }
 
   // 命中关系线（返回关系 id 及屏幕坐标）
@@ -576,6 +589,10 @@ export default function MindMap() {
       toggleCollapse(hit.toggle.topic.id)
       return
     }
+    if (hit.resize) {
+      dragRef.current = { kind: 'resize', id: hit.resize.topic.id, startX: e.clientX, startW: hit.resize.w, moved: false }
+      return
+    }
     if (hit.box && hit.note) {
       // 点击备注徽标：直接打开节点属性面板
       useStore.getState().requestMetaEdit(hit.box.topic.id)
@@ -644,9 +661,22 @@ export default function MindMap() {
     const d = dragRef.current
     if (!d) {
       updateNoteHover(e)
+      const canvas = canvasRef.current
+      if (canvas) {
+        const h = hitTest(e.clientX, e.clientY)
+        canvas.style.cursor = h.resize ? 'ew-resize' : ''
+      }
       return
     }
     if (noteHover) setNoteHover(null)
+    if (d.kind === 'resize') {
+      const t = transformRef.current
+      const nextW = Math.max(80, Math.min(900, d.startW + (e.clientX - d.startX) / t.k))
+      if (!d.moved && Math.abs(nextW - d.startW) < 2) return
+      d.moved = true
+      resizeTopicLive(d.id, nextW)
+      return
+    }
     if (d.kind === 'pan') {
       const dx = e.clientX - d.startX
       const dy = e.clientY - d.startY
@@ -675,6 +705,15 @@ export default function MindMap() {
     if (!d) return
     if (d.kind === 'pan') {
       setPanning(false)
+      return
+    }
+    if (d.kind === 'resize') {
+      const canvas = canvasRef.current
+      if (canvas) canvas.style.cursor = ''
+      if (d.moved) {
+        const box = layoutRef.current.boxes.find((b) => b.topic.id === d.id)
+        if (box) setTopicWidth(d.id, box.w)
+      }
       return
     }
     const drop = dropRef.current
@@ -727,6 +766,11 @@ export default function MindMap() {
 
   const onDoubleClick = (e: ReactMouseEvent) => {
     const hit = hitTest(e.clientX, e.clientY)
+    if (hit.resize) {
+      // 双击手柄：恢复按内容自动的宽度
+      setTopicWidth(hit.resize.topic.id, null)
+      return
+    }
     if (hit.box) {
       if (hit.link && hit.box.topic.href) {
         void window.api.openUrl(hit.box.topic.href)

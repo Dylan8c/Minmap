@@ -76,6 +76,10 @@ export function normalizeTopic(topic: Topic): Topic {
     : []
   const ox = typeof topic.offsetX === 'number' && Number.isFinite(topic.offsetX) ? Math.round(topic.offsetX) : 0
   const oy = typeof topic.offsetY === 'number' && Number.isFinite(topic.offsetY) ? Math.round(topic.offsetY) : 0
+  const tw =
+    typeof topic.width === 'number' && Number.isFinite(topic.width) && topic.width > 0
+      ? Math.min(900, Math.max(80, Math.round(topic.width)))
+      : 0
   const task = cleanTask(topic.task)
   return {
     id: topic.id || uid(),
@@ -92,6 +96,7 @@ export function normalizeTopic(topic: Topic): Topic {
     attachments: cleanAttachments(topic.attachments),
     offsetX: ox !== 0 ? ox : undefined,
     offsetY: oy !== 0 ? oy : undefined,
+    width: tw || undefined,
   }
 }
 

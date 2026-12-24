@@ -37,6 +37,13 @@ function shortDue(due: string): string {
   return m ? `${m[2]}-${m[3]}` : due.trim()
 }
 
+/** 粗略估算文本宽度：中文按 1 个字宽，其余按 0.56 */
+function textWidth(text: string, fontSize: number): number {
+  let w = 0
+  for (const ch of text) w += /[\u3000-\u9fff]/.test(ch) ? fontSize : fontSize * 0.56
+  return w
+}
+
 function edgePath(from: NodeBox, to: NodeBox, mode: string, style: EdgeStyle): string {
   if (mode === 'org') {
     const x1 = from.x + from.w / 2
@@ -269,28 +276,35 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
         )
       }
       const muted = palette.dark ? '#93a0bb' : '#8a94a8'
-      let right = box.x + box.w - box.padX
-      if (task.due) {
-        const text = shortDue(task.due)
-        right -= text.length * 5.6
-        out.push(`<text x="${right}" y="${cy + 3.4}" ${textAttrs(10, false, false, muted)}>${esc(text)}</text>`)
-        right -= 8
+      const dueText = task.due ? shortDue(task.due) : ''
+      const assigneeText = task.assignee ? `@${task.assignee}` : ''
+      let chipsLeft = box.x + box.w - box.padX
+      if (dueText) {
+        chipsLeft -= textWidth(dueText, 10)
+        out.push(`<text x="${chipsLeft}" y="${cy + 3.4}" ${textAttrs(10, false, false, muted)}>${esc(dueText)}</text>`)
+        chipsLeft -= 7
       }
-      if (task.assignee) {
-        const text = `@${task.assignee}`
-        right -= text.length * 5.6
-        out.push(`<text x="${right}" y="${cy + 3.4}" ${textAttrs(10, false, false, color)}>${esc(text)}</text>`)
-        right -= 8
+      if (assigneeText) {
+        chipsLeft -= textWidth(assigneeText, 10)
+        out.push(`<text x="${chipsLeft}" y="${cy + 3.4}" ${textAttrs(10, false, false, color)}>${esc(assigneeText)}</text>`)
+        chipsLeft -= 7
       }
-      const barX = cbox.x + 22
-      const room = right - barX
-      if (!task.done && typeof task.progress === 'number' && task.progress > 0 && room > 34) {
-        const barW = Math.max(28, Math.min(72, room - 26))
-        out.push(`<rect x="${barX}" y="${cy - 2.5}" width="${barW}" height="5" rx="2.5" fill="${color}" fill-opacity="0.2"/>`)
-        out.push(
-          `<rect x="${barX}" y="${cy - 2.5}" width="${Math.max(2, (barW * task.progress) / 100)}" height="5" rx="2.5" fill="${color}"/>`,
-        )
-        out.push(`<text x="${barX + barW + 5}" y="${cy + 3.4}" ${textAttrs(9, true, false, muted)}>${task.progress}%</text>`)
+      const barX = cbox.x + 21
+      if (!task.done && typeof task.progress === 'number' && task.progress > 0) {
+        const pctText = `${task.progress}%`
+        const pctW = textWidth(pctText, 9)
+        const pctX = chipsLeft - pctW
+        const barRoom = pctX - 5 - barX
+        if (barRoom >= 20) {
+          const barW = Math.min(64, barRoom)
+          out.push(`<rect x="${barX}" y="${cy - 2.5}" width="${barW}" height="5" rx="2.5" fill="${color}" fill-opacity="0.2"/>`)
+          out.push(
+            `<rect x="${barX}" y="${cy - 2.5}" width="${Math.max(2, (barW * task.progress) / 100)}" height="5" rx="2.5" fill="${color}"/>`,
+          )
+        }
+        if (pctX > barX) {
+          out.push(`<text x="${pctX}" y="${cy + 3.4}" ${textAttrs(9, true, false, muted)}>${esc(pctText)}</text>`)
+        }
       }
     }
   }

@@ -185,10 +185,15 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
     const lineHeight = Math.floor(fontSize * 1.5)
     const icon = topic.icon?.trim() || undefined
     const iconWidth = icon ? Math.ceil(fontSize * 1.25) + 6 : 0
-    const limit = Math.max(60, (depth === 0 ? opts.maxWidth + 30 : opts.maxWidth) - iconWidth)
+    // 手动宽度：拖动节点右侧手柄后固定换行宽度
+    const manualW =
+      typeof topic.width === 'number' && Number.isFinite(topic.width) && topic.width > 0 ? Math.round(topic.width) : 0
+    const limit = manualW
+      ? Math.max(20, manualW - iconWidth - padX * 2)
+      : Math.max(60, (depth === 0 ? opts.maxWidth + 30 : opts.maxWidth) - iconWidth)
     const measured = measureWrapped(ctx, font, topic.title || ' ', limit)
     const lines = measured.lines
-    let w = Math.max(depth === 0 ? 78 : 44, Math.ceil(measured.maxW) + iconWidth + padX * 2)
+    let w = manualW || Math.max(depth === 0 ? 78 : 44, Math.ceil(measured.maxW) + iconWidth + padX * 2)
 
     const branchColor = depth === 0 ? undefined : depth === 1 ? topic.style?.branchColor : inheritedColor
 
@@ -211,7 +216,7 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
 
     // 任务行：勾选框 + 进度条 + 负责人 / 截止日期
     const taskRowH = topic.task ? 18 : 0
-    if (taskRowH) w = Math.max(w, 176)
+    if (taskRowH) w = Math.max(w, 204)
 
     // 图片区域：节点内展示缩略图
     const imageH = topic.image?.src ? 96 : 0

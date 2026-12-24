@@ -74,6 +74,8 @@ export interface Topic {
   image?: TopicImage
   /** 附件列表 */
   attachments?: TopicAttachment[]
+  /** 手动调整的节点宽度（px），缺省按内容自动 */
+  width?: number
   /** 手动位置偏移（方向键微调），单位 px */
   offsetX?: number
   offsetY?: number

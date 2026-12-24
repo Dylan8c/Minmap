@@ -7,6 +7,8 @@
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)
 ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey.svg)
 
+![Minmap 界面截图](docs/screenshot.png)
+
 ## 下载使用
 
 前往 [Releases](https://github.com/Dylan8c/Minmap/releases) 下载最新版本：
@@ -31,6 +33,10 @@
 - **撤销 / 重做**：支持多步撤销与重做
 - **导出 PNG**：将当前画布导出为高清图片
 - **多套主题**：经典、商务、清新、深色
+
+| 浅色主题 | 深色主题 |
+| --- | --- |
+| ![浅色主题](docs/screenshot.png) | ![深色主题](docs/screenshot-dark.png) |
 - **自动草稿**：意外关闭后重新打开可恢复未保存内容
 - **未保存校验**：关闭标签页或窗口前提示保存 / 不保存 / 取消
 
@@ -104,6 +110,7 @@ minmap/
 │  ├─ src/store.rs         # 最近文件、草稿持久化
 │  └─ src/lib.rs           # Tauri 命令与窗口
 ├─ scripts/                # 构建打包、示例文件生成、CDP 冒烟测试
+├─ docs/                   # README 使用的界面截图
 ├─ samples/demo.xmind      # 示例脑图
 └─ release/                # 本地打包输出（不提交）
 ```

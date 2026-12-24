@@ -41,8 +41,9 @@ const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
     items: [
       ['Ctrl + Shift + E', '全部展开'],
       ['Ctrl + Shift + C', '全部折叠'],
-      ['↑ ↓ ← →', '微调节点位置'],
-      ['Shift + 方向键', '加大步长移动'],
+      ['↑ ↓ ← →', '微调节点位置（8px）'],
+      ['Shift + 方向键', '加大步长移动（24px）'],
+      ['Alt + 方向键', '精细微调（1px）'],
     ],
   },
   {

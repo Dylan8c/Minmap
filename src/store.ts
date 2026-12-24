@@ -821,7 +821,7 @@ export const useStore = create<AppState>((set, get) => {
       const topic = findTopic(sheet.root, id)
       if (!topic) return
       const note = meta.note.trim()
-      if (note) topic.note = meta.note
+      if (note) topic.note = note
       else delete topic.note
       const href = meta.href.trim()
       if (href) topic.href = href

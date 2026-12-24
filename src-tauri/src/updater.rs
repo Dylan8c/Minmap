@@ -309,12 +309,19 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
     fs::create_dir_all(&work_dir).map_err(|e| format!("创建更新临时目录失败：{e}"))?;
     let zip_path = work_dir.join("update.zip");
     let zip_str = zip_path.to_string_lossy().to_string();
+    // 校验只针对初始地址（由本仓库 Release 拼接）；GitHub 下载会 302 重定向到
+    // release-assets.githubusercontent.com 等 CDN，由 curl -L 自动跟随。
+    // 限制重定向只允许 HTTPS 且最多 5 跳，避免被降级到不安全协议或无限跳转。
     run_curl(&[
         "-fsSL",
         "--max-time",
         "180",
         "--retry",
         "2",
+        "--max-redirs",
+        "5",
+        "--proto-redir",
+        "=https",
         "-o",
         &zip_str,
         url,

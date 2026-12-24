@@ -105,6 +105,8 @@ mod imp {
             unsafe { GlobalFree(mem) };
             return Err("写入系统剪贴板失败".to_string());
         }
+        // SetClipboardData 成功后内存所有权已移交系统剪贴板，由系统负责释放，
+        // 此处绝对不能调用 GlobalFree，否则会造成悬空指针/双重释放。
         Ok(())
     }
 }

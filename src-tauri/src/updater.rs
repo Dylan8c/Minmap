@@ -427,6 +427,7 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
             "User-Agent: Minmap-Updater",
             &sha_url,
         ])
+        // 失败时闭包直接返回 Err，由外层统一清理整个 work_dir（包含已下载的 zip）
         .map_err(|e| format!("获取 SHA256 校验文件失败（请确认 Release 已上传 .sha256 文件）：{e}"))?;
         let expected = parse_expected_sha256(&sha_text)?;
         let actual = sha256_file(&zip_path)?;

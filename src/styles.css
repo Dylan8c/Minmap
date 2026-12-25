@@ -987,6 +987,21 @@ kbd {
   flex: 1;
 }
 
+.style-popover-global {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.style-popover-global.separated {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.style-popover .theme-dot {
+  flex-shrink: 0;
+}
+
 .style-popover-foot {
   display: flex;
   justify-content: flex-end;

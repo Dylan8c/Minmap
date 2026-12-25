@@ -230,15 +230,9 @@ async function main() {
       const ok = !!(t && t.style && t.style.color === '#ef4444' && t.icon === '⭐');
       const styleBtn = document.querySelector('.titlebar .style-picker-wrap > button');
       if (!styleBtn) return 'no-style-button';
-      // 样式按钮位于标题栏最右侧；检查更新按钮在「结构」文案左侧；旧样式工具栏行已删除
-      const updateBtn = document.querySelector('.titlebar .update-check-btn');
-      const structField = [...document.querySelectorAll('.titlebar .select-field')].find(f => f.textContent.includes('结构'));
-      const updateBeforeStruct = !!updateBtn && !!structField &&
-        !!(updateBtn.compareDocumentPosition(structField) & Node.DOCUMENT_POSITION_FOLLOWING);
-      const themeField = document.querySelector('.titlebar .theme-field');
-      const styleAfterTheme = !!themeField &&
-        !!(themeField.compareDocumentPosition(styleBtn) & Node.DOCUMENT_POSITION_FOLLOWING);
-      const layoutOk = updateBeforeStruct && styleAfterTheme && !document.querySelector('.style-toolbar');
+      // 旧样式工具栏行已删除；结构与主题选择已收进样式弹层，标题栏不再有下拉框
+      const titlebarFields = document.querySelectorAll('.titlebar .select-field').length;
+      const layoutOk = titlebarFields === 0 && !document.querySelector('.style-toolbar');
       styleBtn.click();
       await wait(160);
       const pop = document.querySelector('.style-popover');
@@ -251,13 +245,15 @@ async function main() {
       const preview = pop.querySelector('.style-preview-node');
       const previewColor = preview ? getComputedStyle(preview).color : '';
       const previewOk = !!preview && previewColor === 'rgb(16, 185, 129)';
-      // 形状、连线、折叠/展开控件也已收进样式弹层
-      const popSelects = pop.querySelectorAll('select.toolbar-select');
-      const mergedToolsOk = popSelects.length === 3 && !!pop.querySelector('.style-action-btn') &&
-        !!pop.querySelector('.style-preview-node');
+      // 形状、连线、折叠/展开、画布结构、配色主题控件都已收进样式弹层
+      const popSelects = [...pop.querySelectorAll('select.toolbar-select')];
+      const structSelect = popSelects.find(s => [...s.options].some(o => o.value === 'mindmap'));
+      const themeSelect = popSelects.find(s => [...s.options].some(o => o.value === 'dark'));
+      const mergedToolsOk = popSelects.length === 5 && !!structSelect && !!themeSelect &&
+        !!pop.querySelector('.style-action-btn') && !!pop.querySelector('.style-preview-node');
       styleBtn.click();
       await wait(100);
-      return ok && after && after.style && after.style.color === '#10b981' && previewOk && mergedToolsOk && layoutOk ? 'ok' : JSON.stringify({ ok, previewColor, mergedToolsOk, layoutOk, updateBeforeStruct, styleAfterTheme, color: after && after.style && after.style.color, icon: after && after.icon });
+      return ok && after && after.style && after.style.color === '#10b981' && previewOk && mergedToolsOk && layoutOk ? 'ok' : JSON.stringify({ ok, previewColor, mergedToolsOk, layoutOk, titlebarFields, hasStruct: !!structSelect, hasTheme: !!themeSelect, color: after && after.style && after.style.color, icon: after && after.icon });
     })()`)
 
     // 2.6) 样式弹层截图（填充色/字体色/图标/字形合一）
@@ -332,13 +328,21 @@ async function main() {
       return same && cross && restored ? 'ok' : JSON.stringify({ same, cross, restored });
     })()`)
 
-    // 5) 切换结构
+    // 5) 切换结构（在样式弹层内操作）
     results.structure = await js(`(async () => {
-      const sel = [...document.querySelectorAll('.titlebar select')].find(s => [...s.options].some(o => o.value === 'mindmap'));
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const styleBtn = document.querySelector('.titlebar .style-picker-wrap > button');
+      if (!styleBtn) return 'no-style-button';
+      styleBtn.click();
+      await wait(200);
+      const pop = document.querySelector('.style-popover');
+      const sel = pop ? [...pop.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'mindmap')) : null;
       if (!sel) return 'no-select';
       const setVal = (el, v) => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('change', { bubbles: true })); };
       setVal(sel, 'mindmap');
-      await new Promise(r => setTimeout(r, 400));
+      await wait(400);
+      styleBtn.click();
+      await wait(150);
       const s = window.__xmindStore.getState();
       const sh = s.doc.sheets.find(x => x.id === s.doc.activeSheetId);
       return sh.structure === 'mindmap' ? 'ok' : ('got:' + sh.structure);
@@ -347,9 +351,19 @@ async function main() {
     await shot('3-mindmap-structure')
 
     await js(`(async () => {
-      const sel = [...document.querySelectorAll('.titlebar select')].find(s => [...s.options].some(o => o.value === 'org'));
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const styleBtn = document.querySelector('.titlebar .style-picker-wrap > button');
+      if (!styleBtn) return;
+      styleBtn.click();
+      await wait(200);
+      const pop = document.querySelector('.style-popover');
+      const sel = pop ? [...pop.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'org')) : null;
+      if (!sel) return;
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'org');
       sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(300);
+      styleBtn.click();
+      await wait(150);
     })()`)
     await sleep(500)
     await shot('4-org-structure')
@@ -641,14 +655,23 @@ async function main() {
     const pngDataUrl = await js(`window.__lastPng || ''`)
     if (pngDataUrl) fs.writeFileSync(path.join(outDir, 'export.png'), Buffer.from(pngDataUrl.split(',')[1], 'base64'))
 
-    // 9) 深色主题 + 新增画布
+    // 9) 深色主题（样式弹层内切换） + 新增画布
     results.darkThemeAndSheet = await js(`(async () => {
-      const sel = [...document.querySelectorAll('.titlebar select')].find(s => [...s.options].some(o => o.value === 'dark'));
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const styleBtn = document.querySelector('.titlebar .style-picker-wrap > button');
+      if (!styleBtn) return 'no-style-button';
+      styleBtn.click();
+      await wait(200);
+      const pop = document.querySelector('.style-popover');
+      const sel = pop ? [...pop.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'dark')) : null;
+      if (!sel) return 'no-theme-select';
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'dark');
       sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise(r => setTimeout(r, 200));
+      await wait(220);
+      styleBtn.click();
+      await wait(150);
       window.__xmindStore.getState().addSheet();
-      await new Promise(r => setTimeout(r, 400));
+      await wait(400);
       const s = window.__xmindStore.getState();
       return JSON.stringify({ theme: s.theme, sheets: s.doc.sheets.length });
     })()`)

@@ -1,17 +1,27 @@
 import { useEffect, useRef, useState } from 'react'
-import type { EdgeStyle, NodeShape, Topic } from '../types'
+import type { EdgeStyle, LayoutMode, NodeShape, Topic } from '../types'
 import { useStore, selectedTopicOf } from '../store'
 import { getActiveSheet } from '../lib/tree'
-import { COLOR_SWATCHES, ICON_CHOICES, THEMES } from '../lib/themes'
+import { COLOR_SWATCHES, ICON_CHOICES, THEMES, THEME_ORDER } from '../lib/themes'
 import { contrastText } from '../lib/render'
 import Icon from './Icons'
 
 const EXPAND_LEVELS = [1, 2, 3, 4, 5, 6]
 
+const STRUCT_OPTIONS: { value: LayoutMode; label: string }[] = [
+  { value: 'logical-right', label: '逻辑图（向右）' },
+  { value: 'logical-left', label: '逻辑图（向左）' },
+  { value: 'mindmap', label: '思维导图' },
+  { value: 'org', label: '组织结构图' },
+]
+
 export default function StylePicker() {
   const doc = useStore((s) => s.doc)
+  const hasDoc = useStore((s) => s.hasDoc)
   const selectedId = useStore((s) => s.selectedId)
   const theme = useStore((s) => s.theme)
+  const setTheme = useStore((s) => s.setTheme)
+  const setStructure = useStore((s) => s.setStructure)
   const setTopicStyle = useStore((s) => s.setTopicStyle)
   const setTopicIcon = useStore((s) => s.setTopicIcon)
   const setEdgeStyle = useStore((s) => s.setEdgeStyle)
@@ -103,15 +113,16 @@ export default function StylePicker() {
     <div className="style-picker-wrap" ref={wrapRef}>
       <button
         className={open ? 'on' : ''}
-        disabled={!selected}
         onClick={() => setOpen((v) => !v)}
-        title="节点样式：填充色、字体颜色、图标、字形与字号"
+        title="样式与布局：节点样式、画布结构、配色主题"
       >
         <Icon name="edit" />
         样式
       </button>
-      {open && selected && (
+      {open && (
         <div className="style-popover">
+          {selected && (
+            <>
           <div className="style-preview">
             <span className="style-preview-label">实时预览</span>
             <div className="style-preview-stage">
@@ -254,7 +265,7 @@ export default function StylePicker() {
             </select>
           </div>
           <div className="style-popover-row style-popover-inline">
-            <span className="style-popover-label">结构</span>
+            <span className="style-popover-label">层级</span>
             <button
               className="style-action-btn"
               onClick={() => toggleCollapse(selected.id)}
@@ -282,16 +293,55 @@ export default function StylePicker() {
               ))}
             </select>
           </div>
-          <div className="style-popover-foot">
-            <button
-              className="link-btn"
-              disabled={!selected.style}
-              onClick={() => setTopicStyle(selected.id, null)}
-              title="清除该节点的全部自定义样式"
-            >
-              清除该节点全部样式
-            </button>
+            </>
+          )}
+          <div className={`style-popover-global${selected ? ' separated' : ''}`}>
+            {hasDoc && (
+              <div className="style-popover-row style-popover-inline">
+                <span className="style-popover-label">结构</span>
+                <select
+                  className="toolbar-select style-select"
+                  value={sheet.structure}
+                  onChange={(e) => setStructure(e.target.value as LayoutMode)}
+                  title="切换当前画布的布局结构"
+                >
+                  {STRUCT_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="style-popover-row style-popover-inline">
+              <span className="style-popover-label">主题</span>
+              <span className={`theme-dot ${theme}`} />
+              <select
+                className="toolbar-select style-select"
+                value={theme}
+                onChange={(e) => setTheme(e.target.value)}
+                title="界面与脑图配色主题"
+              >
+                {THEME_ORDER.map((t) => (
+                  <option key={t} value={t}>
+                    {THEMES[t].label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
+          {selected && (
+            <div className="style-popover-foot">
+              <button
+                className="link-btn"
+                disabled={!selected.style}
+                onClick={() => setTopicStyle(selected.id, null)}
+                title="清除该节点的全部自定义样式"
+              >
+                清除该节点全部样式
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

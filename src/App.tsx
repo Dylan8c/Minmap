@@ -2,22 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useStore } from './store'
-import { THEMES, THEME_ORDER } from './lib/themes'
 import { bytesToBase64 } from './lib/pdf'
-import type { LayoutMode, UpdateInfo } from './types'
-import { getActiveSheet } from './lib/tree'
+import type { UpdateInfo } from './types'
 import Sidebar from './components/Sidebar'
 import Editor from './components/Editor'
 import StylePicker from './components/StylePicker'
 import TemplatePicker from './components/TemplatePicker'
 import Icon from './components/Icons'
-
-const STRUCT_OPTIONS: { value: LayoutMode; label: string }[] = [
-  { value: 'logical-right', label: '逻辑图（向右）' },
-  { value: 'logical-left', label: '逻辑图（向左）' },
-  { value: 'mindmap', label: '思维导图' },
-  { value: 'org', label: '组织结构图' },
-]
 
 const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
   {
@@ -75,7 +66,6 @@ export default function App() {
   const closeTab = useStore((s) => s.closeTab)
   const fileLabel = useStore((s) => s.fileLabel)
   const dirty = useStore((s) => s.dirty)
-  const theme = useStore((s) => s.theme)
   const sidebarOpen = useStore((s) => s.sidebarOpen)
   const notice = useStore((s) => s.notice)
   const dismissNotice = useStore((s) => s.dismissNotice)
@@ -87,8 +77,6 @@ export default function App() {
   const save = useStore((s) => s.save)
   const undo = useStore((s) => s.undo)
   const redo = useStore((s) => s.redo)
-  const setStructure = useStore((s) => s.setStructure)
-  const setTheme = useStore((s) => s.setTheme)
   const toggleSidebar = useStore((s) => s.toggleSidebar)
 
   const [dragging, setDragging] = useState(false)
@@ -286,8 +274,6 @@ export default function App() {
     }
   }, [openPath])
 
-  const sheet = getActiveSheet(doc)
-
   return (
     <div className="app">
       <header className="titlebar">
@@ -421,34 +407,6 @@ export default function App() {
               ? `发现 v${updateInfo.version}`
               : '检查更新'}
         </button>
-
-        {hasDoc && (
-          <div className="select-field">
-            <span className="select-label">结构</span>
-            <select
-              value={sheet.structure}
-              onChange={(e) => setStructure(e.target.value as LayoutMode)}
-              title="切换当前画布的布局结构"
-            >
-              {STRUCT_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        <div className="select-field theme-field">
-          <span className={`theme-dot ${theme}`} />
-          <select value={theme} onChange={(e) => setTheme(e.target.value)} title="界面与脑图配色主题">
-            {THEME_ORDER.map((t) => (
-              <option key={t} value={t}>
-                {THEMES[t].label}
-              </option>
-            ))}
-          </select>
-        </div>
 
         <StylePicker />
       </header>

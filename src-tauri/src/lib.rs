@@ -298,6 +298,28 @@ fn draft_save(state: State<'_, AppStore>, draft: Value) -> Result<(), String> {
 }
 
 /// 检查 GitHub Latest Release 是否有新版本
+/// 记录最近一次确认到的最新 Release 版本（只升不降，回退安装不会把缓存版本降级）
+fn remember_latest_version(state: &State<'_, AppStore>, version: &str) {
+    let v = version.trim().trim_start_matches(['v', 'V']).to_string();
+    if v.is_empty() {
+        return;
+    }
+    let mut changed = false;
+    if let Ok(mut data) = state.data.lock() {
+        let should_update = match data.last_latest_version.as_deref() {
+            Some(old) => updater::is_newer(&v, old),
+            None => true,
+        };
+        if should_update && data.last_latest_version.as_deref() != Some(v.as_str()) {
+            data.last_latest_version = Some(v);
+            changed = true;
+        }
+    }
+    if changed {
+        state.save();
+    }
+}
+
 #[tauri::command]
 fn legacy_folder_info() -> Option<updater::LegacyFolderInfo> {
     updater::legacy_folder_info()
@@ -315,16 +337,7 @@ async fn check_update(state: State<'_, AppStore>) -> Result<updater::UpdateInfo,
         .map_err(|e| format!("检查更新失败：{e}"))?;
     match result {
         Ok(info) => {
-            let mut changed = false;
-            if let Ok(mut data) = state.data.lock() {
-                if data.last_latest_version.as_deref() != Some(info.version.as_str()) {
-                    data.last_latest_version = Some(info.version.clone());
-                    changed = true;
-                }
-            }
-            if changed {
-                state.save();
-            }
+            remember_latest_version(&state, &info.version);
             Ok(info)
         }
         Err(err) => {
@@ -350,6 +363,58 @@ async fn check_update(state: State<'_, AppStore>) -> Result<updater::UpdateInfo,
     }
 }
 
+/// 获取可升级/可回退的版本列表
+#[tauri::command]
+async fn list_versions(state: State<'_, AppStore>) -> Result<updater::VersionList, String> {
+    let result = tauri::async_runtime::spawn_blocking(updater::list_versions_impl)
+        .await
+        .map_err(|e| format!("获取版本列表失败：{e}"))?;
+    match result {
+        Ok(list) => {
+            if let Some(latest) = list.releases.first() {
+                remember_latest_version(&state, &latest.version);
+            }
+            Ok(list)
+        }
+        Err(err) => {
+            let cached = state
+                .data
+                .lock()
+                .ok()
+                .and_then(|d| d.last_latest_version.clone());
+            if let Some(latest) = cached {
+                if let Some(list) = updater::offline_version_list(&latest) {
+                    return Ok(list);
+                }
+                return Err(format!(
+                    "{err}（上次检测到新版本 v{}，请稍后重试）",
+                    latest.trim_start_matches(['v', 'V'])
+                ));
+            }
+            Err(format!(
+                "{err}（当前版本 v{}，无法联网确认是否已是最新版本）",
+                env!("CARGO_PKG_VERSION")
+            ))
+        }
+    }
+}
+
+/// 安装指定版本（支持升级到新版本或回退到旧版本）
+#[tauri::command]
+async fn install_version(state: State<'_, AppStore>, version: String) -> Result<(), String> {
+    let target_version = version.trim().trim_start_matches(['v', 'V']).to_string();
+    let requested = target_version.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        updater::install_version_impl(&requested)
+    })
+    .await
+    .map_err(|e| format!("安装指定版本失败：{e}"))?;
+    if result.is_ok() {
+        remember_latest_version(&state, &target_version);
+    }
+    result
+}
+
 /// 下载并安装便携版更新（调用后会启动替换脚本，前端随后应调用 quit_app 退出）
 #[tauri::command]
 async fn install_update(
@@ -364,10 +429,7 @@ async fn install_update(
     .await
     .map_err(|e| format!("安装更新失败：{e}"))?;
     if result.is_ok() {
-        if let Ok(mut data) = state.data.lock() {
-            data.last_latest_version = Some(target_version);
-        }
-        state.save();
+        remember_latest_version(&state, &target_version);
     }
     result
 }
@@ -463,7 +525,9 @@ pub fn run() {
             legacy_folder_info,
             migrate_legacy_folder,
             check_update,
+            list_versions,
             install_update,
+            install_version,
             quit_app,
             clipboard_read_text,
             clipboard_write_text

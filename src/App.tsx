@@ -3,7 +3,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useStore } from './store'
 import { bytesToBase64 } from './lib/pdf'
-import type { UpdateInfo } from './types'
+import type { ReleaseInfo, UpdateInfo, VersionList } from './types'
 import Sidebar from './components/Sidebar'
 import Editor from './components/Editor'
 import StylePicker from './components/StylePicker'
@@ -53,6 +53,21 @@ const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
   },
 ]
 
+const GITHUB_REPO_URL = 'https://github.com/Dylan8c/Minmap'
+
+/** 比较两个语义化版本号：a>b 返回 1，a<b 返回 -1，相等返回 0 */
+function compareVersions(a: string, b: string): number {
+  const pa = a.trim().replace(/^[vV]/, '').split('.').map((x) => parseInt(x, 10) || 0)
+  const pb = b.trim().replace(/^[vV]/, '').split('.').map((x) => parseInt(x, 10) || 0)
+  const len = Math.max(pa.length, pb.length)
+  for (let i = 0; i < len; i++) {
+    const x = pa[i] || 0
+    const y = pb[i] || 0
+    if (x !== y) return x > y ? 1 : -1
+  }
+  return 0
+}
+
 export default function App() {
   const init = useStore((s) => s.init)
   const ready = useStore((s) => s.ready)
@@ -91,26 +106,47 @@ export default function App() {
   const [updateInstalling, setUpdateInstalling] = useState(false)
   const [updateProgress, setUpdateProgress] = useState('')
   const [updateError, setUpdateError] = useState('')
+  const [versionList, setVersionList] = useState<VersionList | null>(null)
+  const [selectedVersion, setSelectedVersion] = useState('')
   const autoUpdateChecked = useRef(false)
 
   const runUpdateCheck = async (manual: boolean) => {
     if (updateChecking || updateInstalling) return
     setUpdateChecking(true)
-    const info = await window.api.checkUpdate()
+    const list = await window.api.listVersions()
     setUpdateChecking(false)
-    if (info.error) {
-      if (manual) useStore.setState({ notice: `检查更新失败：${info.error}` })
+    if (list.error || !list.releases || list.releases.length === 0) {
+      if (manual) useStore.setState({ notice: `检查更新失败：${list.error || '未获取到版本信息'}` })
       return
     }
-    setUpdateInfo(info)
-    if (info.available) {
+    const cur = list.currentVersion || '0.1.0'
+    const latest = list.releases[0]
+    const newer = list.releases.find((r) => compareVersions(r.version, cur) > 0) || null
+    setVersionList(list)
+    setUpdateInfo({
+      available: !!newer,
+      currentVersion: cur,
+      version: newer?.version || latest.version,
+      name: newer?.name || latest.name,
+      notes: newer?.notes || '',
+      downloadUrl: null,
+      assetName: null,
+      size: 0,
+      publishedAt: newer?.publishedAt || latest.publishedAt,
+      offlineCheck: list.offlineCheck,
+    })
+    if (newer) {
+      setSelectedVersion(newer.version)
       setUpdateError('')
       setUpdateModalOpen(true)
     } else if (manual) {
+      setSelectedVersion(cur)
+      setUpdateError('')
+      setUpdateModalOpen(true)
       useStore.setState({
-        notice: info.offlineCheck
-          ? `当前已是最新版本 v${info.currentVersion || '0.1.0'}（网络不可用，基于上次检查结果）`
-          : `当前已是最新版本 v${info.currentVersion || '0.1.0'}`,
+        notice: list.offlineCheck
+          ? `当前已是最新版本 v${cur}（网络不可用，基于上次检查结果）`
+          : `当前已是最新版本 v${cur}，可在弹窗中回退到历史版本`,
       })
     }
   }
@@ -148,8 +184,15 @@ export default function App() {
     return () => clearTimeout(timer)
   }, [ready])
 
+  const selectedRelease: ReleaseInfo | null =
+    versionList?.releases.find((r) => r.version === selectedVersion) || null
+  const selectedCmp =
+    selectedRelease && versionList ? compareVersions(selectedRelease.version, versionList.currentVersion) : 0
+
   const startUpdate = async () => {
-    if (!updateInfo?.downloadUrl || updateInstalling) return
+    if (!selectedRelease || !versionList || selectedCmp === 0 || updateInstalling) return
+    const target = selectedRelease.version
+    const isRollback = selectedCmp < 0
     setUpdateError('')
     setUpdateInstalling(true)
     setUpdateProgress('正在保存当前文档…')
@@ -159,9 +202,9 @@ export default function App() {
       setUpdateProgress('')
       return
     }
-    setUpdateProgress('正在下载更新包并准备替换文件…')
+    setUpdateProgress(isRollback ? `正在下载 v${target} 并准备回退…` : `正在下载 v${target} 并准备更新…`)
     try {
-      await window.api.installUpdate(updateInfo.downloadUrl, updateInfo.version)
+      await window.api.installVersion(target)
       setUpdateProgress('更新已就绪，正在重启应用…')
       await new Promise((r) => setTimeout(r, 600))
       await window.api.quitApp()
@@ -425,13 +468,21 @@ export default function App() {
           className={`update-check-btn${updateInfo?.available ? ' has-update' : ''}`}
           onClick={() => void runUpdateCheck(true)}
           disabled={updateChecking || updateInstalling}
-          title="从 GitHub Release 检查新版本"
+          title="查看版本并检查更新 / 回退到历史版本"
         >
           {updateChecking
             ? '检查中…'
             : updateInfo?.available
               ? `发现 v${updateInfo.version}`
               : '检查更新'}
+        </button>
+
+        <button
+          className="icon-btn github-btn"
+          onClick={() => void window.api.openUrl(GITHUB_REPO_URL)}
+          title="打开 GitHub 仓库"
+        >
+          <Icon name="github" />
         </button>
 
         <StylePicker />
@@ -540,7 +591,7 @@ export default function App() {
         </div>
       )}
 
-      {updateModalOpen && updateInfo && (
+      {updateModalOpen && versionList && (
         <div
           className="modal-mask"
           role="dialog"
@@ -550,16 +601,46 @@ export default function App() {
           }}
         >
           <div className="modal update-modal">
-            <h3>发现新版本 v{updateInfo.version}</h3>
+            <h3>版本管理</h3>
             <div className="update-versions">
-              当前版本 v{updateInfo.currentVersion} → 最新版本 v{updateInfo.version}
+              当前版本 v{versionList.currentVersion}
+              {versionList.offlineCheck ? ' · 离线检查结果' : ''}
             </div>
-            {updateInfo.notes && <pre className="update-notes">{updateInfo.notes}</pre>}
-            <div className="update-meta">
-              {updateInfo.assetName ? `更新包：${updateInfo.assetName}` : ''}
-              {updateInfo.size > 0 ? ` · ${(updateInfo.size / 1024 / 1024).toFixed(1)} MB` : ''}
-              <div>点击「立即更新」会自动下载并重启应用，替换为最新版本。</div>
+            <div className="version-list" role="listbox" aria-label="可选版本">
+              {versionList.releases.map((r, idx) => {
+                const cmp = compareVersions(r.version, versionList.currentVersion)
+                const active = r.version === selectedVersion
+                return (
+                  <button
+                    key={r.version}
+                    type="button"
+                    className={`version-item${active ? ' selected' : ''}`}
+                    onClick={() => {
+                      if (updateInstalling) return
+                      setSelectedVersion(r.version)
+                      setUpdateError('')
+                    }}
+                    disabled={updateInstalling}
+                  >
+                    <span className="version-number">
+                      v{r.version}
+                      {idx === 0 ? ' · 最新' : ''}
+                    </span>
+                    {r.publishedAt && <span className="version-date">{r.publishedAt.slice(0, 10)}</span>}
+                    <span className={`version-tag ${cmp > 0 ? 'up' : cmp < 0 ? 'down' : 'current'}`}>
+                      {cmp === 0 ? '当前版本' : cmp > 0 ? '升级' : '回退'}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
+            {selectedRelease?.notes && <pre className="update-notes">{selectedRelease.notes}</pre>}
+            {selectedRelease && selectedCmp !== 0 && (
+              <div className="update-meta">
+                {selectedCmp > 0 ? `将升级到 v${selectedRelease.version}` : `将回退到 v${selectedRelease.version}`}
+                ，点击下方按钮会自动保存文档、下载并重启应用。
+              </div>
+            )}
             {updateError && <div className="update-error">{updateError}</div>}
             {updateInstalling && (
               <div className="update-progress">
@@ -569,14 +650,22 @@ export default function App() {
             )}
             <div className="actions">
               <button onClick={() => setUpdateModalOpen(false)} disabled={updateInstalling}>
-                稍后
+                关闭
               </button>
               <button
                 className="primary"
                 onClick={() => void startUpdate()}
-                disabled={updateInstalling || !updateInfo.downloadUrl}
+                disabled={updateInstalling || !selectedRelease || selectedCmp === 0}
               >
-                {updateInstalling ? '正在更新…' : '立即更新'}
+                {updateInstalling
+                  ? selectedCmp < 0
+                    ? '正在回退…'
+                    : '正在更新…'
+                  : selectedCmp < 0
+                    ? `回退到 v${selectedVersion}`
+                    : selectedCmp > 0
+                      ? `升级到 v${selectedVersion}`
+                      : '当前版本'}
               </button>
             </div>
           </div>

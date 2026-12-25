@@ -45,7 +45,7 @@ fn parse_version(raw: &str) -> Vec<u64> {
         .collect()
 }
 
-fn is_newer(latest: &str, current: &str) -> bool {
+pub(crate) fn is_newer(latest: &str, current: &str) -> bool {
     let a = parse_version(latest);
     let b = parse_version(current);
     let len = a.len().max(b.len());
@@ -100,32 +100,41 @@ fn html_to_text(html: &str) -> String {
     lines.join("\n")
 }
 
-/// 从 GitHub Releases Atom feed 解析最新版本（纯函数，便于单元测试）
-pub fn update_info_from_atom(current: &str, xml: &str) -> Result<UpdateInfo, String> {
-    let entry_start = xml
-        .find("<entry>")
-        .ok_or_else(|| "Release 订阅源中没有发布记录".to_string())?;
-    let entry_rel_end = xml[entry_start..]
-        .find("</entry>")
-        .ok_or_else(|| "Release 订阅源格式异常".to_string())?;
-    let entry = &xml[entry_start..entry_start + entry_rel_end];
+/// 单个 GitHub Release 版本条目
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseInfo {
+    pub tag: String,
+    pub version: String,
+    pub name: String,
+    pub notes: String,
+    pub published_at: String,
+}
 
+/// 版本管理列表：当前版本 + 可切换的历史/最新版本
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionList {
+    pub current_version: String,
+    pub releases: Vec<ReleaseInfo>,
+    #[serde(default)]
+    pub offline_check: bool,
+}
+
+fn parse_release_entry(entry: &str) -> Option<ReleaseInfo> {
     // <link rel="alternate" type="text/html" href="https://github.com/.../releases/tag/v0.2.0"/>
     let href = entry
         .find("href=\"")
-        .and_then(|i| extract_between(&entry[i..], "href=\"", "\""))
-        .ok_or_else(|| "Release 订阅源缺少版本链接".to_string())?;
+        .and_then(|i| extract_between(&entry[i..], "href=\"", "\""))?;
     let tag = href
         .rsplit("/tag/")
         .next()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && s != href)
-        .ok_or_else(|| "无法解析发布标签".to_string())?;
+        .filter(|s| !s.is_empty() && s != href)?;
     let version = tag.trim_start_matches(['v', 'V']).to_string();
     if version.is_empty() {
-        return Err("无法解析发布版本号".to_string());
+        return None;
     }
-
     let title = extract_between(entry, "<title>", "</title>")
         .map(decode_xml_entities)
         .filter(|s| !s.trim().is_empty())
@@ -138,21 +147,54 @@ pub fn update_info_from_atom(current: &str, xml: &str) -> Result<UpdateInfo, Str
         .and_then(|rest| rest.find('>').map(|i| &rest[i + 1..]))
         .map(html_to_text)
         .unwrap_or_default();
-
-    // 便携包使用固定文件名，版本号通过 Release tag 区分
-    let asset_name = PORTABLE_ASSET_NAME.to_string();
-    let download_url = format!("https://github.com/{REPO}/releases/download/{tag}/{asset_name}");
-    let available = is_newer(&version, current);
-    Ok(UpdateInfo {
-        available,
-        current_version: current.to_string(),
+    Some(ReleaseInfo {
+        tag,
         version,
         name: title,
         notes,
+        published_at: updated,
+    })
+}
+
+/// 从 GitHub Releases Atom feed 解析所有发布版本（按源中的最新优先顺序）
+pub fn releases_from_atom(xml: &str) -> Vec<ReleaseInfo> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find("<entry>") {
+        let after = &rest[start + "<entry>".len()..];
+        let Some(end) = after.find("</entry>") else {
+            break;
+        };
+        if let Some(info) = parse_release_entry(&after[..end]) {
+            out.push(info);
+        }
+        rest = &after[end + "</entry>".len()..];
+    }
+    out
+}
+
+/// 从 GitHub Releases Atom feed 解析最新版本（纯函数，便于单元测试）
+pub fn update_info_from_atom(current: &str, xml: &str) -> Result<UpdateInfo, String> {
+    let releases = releases_from_atom(xml);
+    let latest = releases
+        .first()
+        .ok_or_else(|| "Release 订阅源中没有发布记录".to_string())?;
+    // 便携包使用固定文件名，版本号通过 Release tag 区分
+    let asset_name = PORTABLE_ASSET_NAME.to_string();
+    let download_url = format!(
+        "https://github.com/{REPO}/releases/download/{}/{}",
+        latest.tag, asset_name
+    );
+    Ok(UpdateInfo {
+        available: is_newer(&latest.version, current),
+        current_version: current.to_string(),
+        version: latest.version.clone(),
+        name: latest.name.clone(),
+        notes: latest.notes.clone(),
         download_url: Some(download_url),
         asset_name: Some(asset_name),
         size: 0,
-        published_at: updated,
+        published_at: latest.published_at.clone(),
         offline_check: false,
     })
 }
@@ -415,19 +457,96 @@ fn cleanup_stale_update_files() {
     }
 }
 
-pub fn check_update_impl() -> Result<UpdateInfo, String> {
-    cleanup_stale_update_files();
+fn fetch_releases_atom() -> Result<String, String> {
     // Atom feed 不受 GitHub API 60 次/小时限流影响
     let url = format!("https://github.com/{REPO}/releases.atom");
-    let text = run_curl(&[
+    run_curl(&[
         "-fsSL",
         "--max-time",
         "15",
         "-H",
         "User-Agent: Minmap-Updater",
         &url,
-    ])?;
+    ])
+}
+
+pub fn check_update_impl() -> Result<UpdateInfo, String> {
+    cleanup_stale_update_files();
+    let text = fetch_releases_atom()?;
     update_info_from_atom(env!("CARGO_PKG_VERSION"), &text)
+}
+
+/// 解析所有可切换版本（支持升级到最新版与回退到历史版本）
+pub fn list_versions_impl() -> Result<VersionList, String> {
+    cleanup_stale_update_files();
+    let text = fetch_releases_atom()?;
+    let releases = releases_from_atom(&text);
+    if releases.is_empty() {
+        return Err("Release 订阅源中没有发布记录".to_string());
+    }
+    Ok(VersionList {
+        current_version: env!("CARGO_PKG_VERSION").to_string(),
+        releases,
+        offline_check: false,
+    })
+}
+
+/// 断网兜底：仅当上次记录的最新版本不高于当前版本时，返回离线的单版本列表
+pub fn offline_version_list(cached_latest: &str) -> Option<VersionList> {
+    let info = offline_latest_info(cached_latest)?;
+    Some(VersionList {
+        current_version: info.current_version,
+        releases: vec![ReleaseInfo {
+            tag: format!("v{}", info.version),
+            version: info.version,
+            name: info.name,
+            notes: String::new(),
+            published_at: String::new(),
+        }],
+        offline_check: true,
+    })
+}
+
+/// 按版本号尝试常见的 Release 资源命名，返回第一个可用更新包的下载地址
+fn release_asset_candidates(version: &str) -> Vec<String> {
+    vec![
+        PORTABLE_ASSET_NAME.to_string(),
+        format!("Minmap-{version}-win-x64-portable.zip"),
+        format!("Minmap-{version}-win-x64.zip"),
+        "Minmap.zip".to_string(),
+        format!("Minmap-{version}.zip"),
+    ]
+}
+
+/// 安装指定版本（可高于当前版本用于升级，也可低于当前版本用于回退）
+pub fn install_version_impl(version: &str) -> Result<(), String> {
+    let ver = version.trim().trim_start_matches(['v', 'V']);
+    if !is_safe_folder_version(ver) {
+        return Err(format!("版本号无效：{version}"));
+    }
+    let mut last_err: Option<String> = None;
+    for asset in release_asset_candidates(ver) {
+        let url = format!("https://github.com/{REPO}/releases/download/v{ver}/{asset}");
+        match install_update_impl(&url, ver) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                if err.contains("获取 SHA256 校验文件失败") || err.contains("SHA256 校验失败") {
+                    if err.contains("404") {
+                        return Err(format!(
+                            "v{ver} 未提供 SHA256 校验文件，无法通过应用内安全校验，请手动下载安装"
+                        ));
+                    }
+                    return Err(err);
+                }
+                if err.contains("404") {
+                    last_err = Some(err);
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| format!("未找到 v{ver} 可用的便携更新包")))
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
@@ -764,6 +883,34 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         assert!(parse_expected_sha256("not-a-hash").is_err());
+    }
+
+    #[test]
+    fn parse_multiple_releases_and_assets() {
+        let xml = r#"<feed>
+  <entry>
+    <updated>2026-12-25T10:00:00Z</updated>
+    <link rel="alternate" href="https://github.com/Dylan8c/Minmap/releases/tag/v0.2.3"/>
+    <title>Minmap v0.2.3</title>
+    <content type="html">&lt;p&gt;newest&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <updated>2026-12-24T10:00:00Z</updated>
+    <link rel="alternate" href="https://github.com/Dylan8c/Minmap/releases/tag/v0.2.0"/>
+    <title>Minmap v0.2.0</title>
+    <content type="html">&lt;p&gt;older&lt;/p&gt;</content>
+  </entry>
+</feed>"#;
+        let releases = releases_from_atom(xml);
+        assert_eq!(releases.len(), 2);
+        assert_eq!(releases[0].version, "0.2.3");
+        assert_eq!(releases[0].tag, "v0.2.3");
+        assert_eq!(releases[1].version, "0.2.0");
+        assert_eq!(releases[1].notes, "older");
+        let assets = release_asset_candidates("0.2.0");
+        assert_eq!(assets[0], "Minmap-win-x64.zip");
+        assert!(assets.contains(&"Minmap-0.2.0-win-x64-portable.zip".to_string()));
+        assert!(install_version_impl("../evil").is_err());
     }
 
     #[test]

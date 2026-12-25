@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Draft, LegacyFolderInfo, MapDoc, RecentItem, SaveResult, UpdateInfo, XmindOpenResult } from '../types'
+import type { Draft, LegacyFolderInfo, MapDoc, RecentItem, SaveResult, UpdateInfo, VersionList, XmindOpenResult } from '../types'
 
 interface OpenedFile {
   path: string
@@ -157,6 +157,23 @@ export const api: Window['api'] = {
 
   async migrateLegacyFolder(): Promise<void> {
     await invoke('migrate_legacy_folder')
+  },
+
+  async listVersions(): Promise<VersionList> {
+    try {
+      return await invoke<VersionList>('list_versions')
+    } catch (err) {
+      return {
+        currentVersion: '',
+        releases: [],
+        offlineCheck: false,
+        error: String(err),
+      }
+    }
+  },
+
+  async installVersion(version: string): Promise<void> {
+    await invoke('install_version', { version })
   },
 
   async installUpdate(url: string, version: string): Promise<void> {

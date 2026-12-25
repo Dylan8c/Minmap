@@ -170,6 +170,21 @@ export interface LegacyFolderInfo {
   exeName: string
 }
 
+export interface ReleaseInfo {
+  tag: string
+  version: string
+  name: string
+  notes: string
+  publishedAt: string
+}
+
+export interface VersionList {
+  currentVersion: string
+  releases: ReleaseInfo[]
+  offlineCheck?: boolean
+  error?: string
+}
+
 export interface UpdateInfo {
   available: boolean
   currentVersion: string
@@ -241,6 +256,8 @@ declare global {
       legacyFolderInfo(): Promise<LegacyFolderInfo | null>
       migrateLegacyFolder(): Promise<void>
       checkUpdate(): Promise<UpdateInfo>
+      listVersions(): Promise<VersionList>
+      installVersion(version: string): Promise<void>
       installUpdate(url: string, version: string): Promise<void>
       quitApp(): Promise<void>
       clipboardReadText(): Promise<string>

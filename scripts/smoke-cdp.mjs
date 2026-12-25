@@ -988,6 +988,8 @@ async function main() {
     // 9.5) 在线更新检查（GitHub Releases Atom 源）与非法下载地址拦截
     results.checkUpdate = await js(`(async () => {
       const hasBtn = !!document.querySelector('.update-check-btn');
+      const githubBtn = document.querySelector('.titlebar .github-btn');
+      const hasGithub = !!githubBtn && (githubBtn.getAttribute('title') || '').includes('GitHub');
       const info = await window.api.checkUpdate();
       const cur = ${JSON.stringify(appVersion)};
       let latestOk = false;
@@ -1000,8 +1002,30 @@ async function main() {
       }
       let untrustedRejected = false;
       try { await window.api.installUpdate('https://example.com/evil.zip', '9.9.9'); } catch { untrustedRejected = true; }
-      const ok = hasBtn && !info.error && info.currentVersion === cur && latestOk && untrustedRejected;
-      return (ok ? 'ok:' : 'bad:') + JSON.stringify({ hasBtn, error: info.error || '', current: info.currentVersion, latest: info.version, available: info.available, latestOk, untrustedRejected });
+      // 版本列表与回退能力
+      const list = await window.api.listVersions();
+      const hasVersions = !list.error && list.currentVersion === cur && list.releases.length >= 1 && list.releases.some(r => r.version === cur);
+      let invalidVersionRejected = false;
+      try { await window.api.installVersion('../evil'); } catch { invalidVersionRejected = true; }
+      // 手动检查：弹出版本管理弹窗，可看到当前版本与历史版本的回退标记
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      document.querySelector('.update-check-btn')?.click();
+      let modal = null;
+      for (let i = 0; i < 30; i++) {
+        await wait(150);
+        modal = document.querySelector('.update-modal');
+        if (modal) break;
+      }
+      const items = modal ? [...modal.querySelectorAll('.version-item')] : [];
+      const hasCurrentRow = items.some(el => (el.querySelector('.version-tag')?.textContent || '').trim() === '当前版本');
+      const hasRollbackRow = items.some(el => (el.querySelector('.version-tag')?.textContent || '').trim() === '回退');
+      const modalOk = !!modal && items.length >= 1 && hasCurrentRow;
+      const closeBtn = modal ? [...modal.querySelectorAll('.actions button')].find(b => b.textContent.trim() === '关闭') : null;
+      closeBtn?.click();
+      await wait(150);
+      const modalClosed = !document.querySelector('.update-modal');
+      const ok = hasBtn && hasGithub && !info.error && info.currentVersion === cur && latestOk && untrustedRejected && hasVersions && invalidVersionRejected && modalOk && modalClosed;
+      return (ok ? 'ok:' : 'bad:') + JSON.stringify({ hasBtn, hasGithub, error: info.error || '', current: info.currentVersion, latest: info.version, available: info.available, latestOk, untrustedRejected, hasVersions, invalidVersionRejected, modalOk, hasCurrentRow, hasRollbackRow, modalClosed });
     })()`)
 
     // 9.6) 原生剪贴板读写（不触发 WebView 剪贴板权限弹窗）

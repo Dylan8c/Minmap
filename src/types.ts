@@ -173,6 +173,8 @@ export interface UpdateInfo {
   assetName?: string | null
   size: number
   publishedAt: string
+  /** 联网失败时基于上次成功检查记录判断为已是最新版 */
+  offlineCheck?: boolean
   error?: string
 }
 

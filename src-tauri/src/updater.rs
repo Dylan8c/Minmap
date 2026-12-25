@@ -29,6 +29,9 @@ pub struct UpdateInfo {
     pub asset_name: Option<String>,
     pub size: u64,
     pub published_at: String,
+    /// 本次结果并非联网实时获取，而是根据上一次成功检查记录判断为已是最新版
+    #[serde(default)]
+    pub offline_check: bool,
 }
 
 fn parse_version(raw: &str) -> Vec<u64> {
@@ -150,6 +153,29 @@ pub fn update_info_from_atom(current: &str, xml: &str) -> Result<UpdateInfo, Str
         asset_name: Some(asset_name),
         size: 0,
         published_at: updated,
+        offline_check: false,
+    })
+}
+
+/// 联网检查失败时，用上次成功记录的最新版本兜底：
+/// 仅当当前版本不小于已记录的最新版本时，才返回“已是最新版”的离线结果
+pub fn offline_latest_info(cached_latest: &str) -> Option<UpdateInfo> {
+    let current = env!("CARGO_PKG_VERSION");
+    let latest = cached_latest.trim().trim_start_matches(['v', 'V']);
+    if latest.is_empty() || is_newer(latest, current) {
+        return None;
+    }
+    Some(UpdateInfo {
+        available: false,
+        current_version: current.to_string(),
+        version: latest.to_string(),
+        name: format!("Minmap v{latest}"),
+        notes: String::new(),
+        download_url: None,
+        asset_name: None,
+        size: 0,
+        published_at: String::new(),
+        offline_check: true,
     })
 }
 
@@ -164,6 +190,16 @@ fn run_curl(args: &[&str]) -> Result<String, String> {
     let out = cmd.output().map_err(|e| format!("调用系统 curl 失败：{e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let lower = err.to_lowercase();
+        if lower.contains("timed out") {
+            return Err("网络连接超时，请检查网络或代理后重试".to_string());
+        }
+        if lower.contains("could not resolve")
+            || lower.contains("failed to connect")
+            || lower.contains("connection refused")
+        {
+            return Err("无法连接更新服务器，请检查网络或代理后重试".to_string());
+        }
         return Err(format!("网络请求失败：{err}"));
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
@@ -503,6 +539,20 @@ mod tests {
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("0.1.0-beta", "0.1.0"));
         assert!(is_newer("1.0.0", "0.9.9"));
+    }
+
+    #[test]
+    fn offline_latest_detection() {
+        let current = env!("CARGO_PKG_VERSION");
+        let same = offline_latest_info(current).expect("当前版本应判定为已是最新");
+        assert!(!same.available);
+        assert!(same.offline_check);
+        assert_eq!(same.current_version, current);
+        assert_eq!(same.version, current);
+        assert!(offline_latest_info(&format!("v{}", current)).is_some());
+        assert!(offline_latest_info("0.0.1").is_some());
+        assert!(offline_latest_info("99.0.0").is_none());
+        assert!(offline_latest_info("").is_none());
     }
 
     #[test]

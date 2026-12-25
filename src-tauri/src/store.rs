@@ -32,6 +32,9 @@ pub struct PersistedStore {
     pub recent: Vec<RecentItem>,
     #[serde(default)]
     pub draft: Option<Value>,
+    /// 最近一次成功检查/安装到的版本号，用于断网时判断当前是否已是最新版本
+    #[serde(default)]
+    pub last_latest_version: Option<String>,
 }
 
 pub struct AppStore {

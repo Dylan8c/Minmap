@@ -107,7 +107,11 @@ export default function App() {
       setUpdateError('')
       setUpdateModalOpen(true)
     } else if (manual) {
-      useStore.setState({ notice: `当前已是最新版本 v${info.currentVersion || '0.1.0'}` })
+      useStore.setState({
+        notice: info.offlineCheck
+          ? `当前已是最新版本 v${info.currentVersion || '0.1.0'}（网络不可用，基于上次检查结果）`
+          : `当前已是最新版本 v${info.currentVersion || '0.1.0'}`,
+      })
     }
   }
 

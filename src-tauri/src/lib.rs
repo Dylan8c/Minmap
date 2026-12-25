@@ -299,18 +299,67 @@ fn draft_save(state: State<'_, AppStore>, draft: Value) -> Result<(), String> {
 
 /// 检查 GitHub Latest Release 是否有新版本
 #[tauri::command]
-async fn check_update() -> Result<updater::UpdateInfo, String> {
-    tauri::async_runtime::spawn_blocking(updater::check_update_impl)
+async fn check_update(state: State<'_, AppStore>) -> Result<updater::UpdateInfo, String> {
+    let result = tauri::async_runtime::spawn_blocking(updater::check_update_impl)
         .await
-        .map_err(|e| format!("检查更新失败：{e}"))?
+        .map_err(|e| format!("检查更新失败：{e}"))?;
+    match result {
+        Ok(info) => {
+            let mut changed = false;
+            if let Ok(mut data) = state.data.lock() {
+                if data.last_latest_version.as_deref() != Some(info.version.as_str()) {
+                    data.last_latest_version = Some(info.version.clone());
+                    changed = true;
+                }
+            }
+            if changed {
+                state.save();
+            }
+            Ok(info)
+        }
+        Err(err) => {
+            let cached = state
+                .data
+                .lock()
+                .ok()
+                .and_then(|d| d.last_latest_version.clone());
+            if let Some(latest) = cached {
+                if let Some(info) = updater::offline_latest_info(&latest) {
+                    return Ok(info);
+                }
+                return Err(format!(
+                    "{err}（上次检测到新版本 v{}，请稍后重试）",
+                    latest.trim_start_matches(['v', 'V'])
+                ));
+            }
+            Err(format!(
+                "{err}（当前版本 v{}，无法联网确认是否已是最新版本）",
+                env!("CARGO_PKG_VERSION")
+            ))
+        }
+    }
 }
 
 /// 下载并安装便携版更新（调用后会启动替换脚本，前端随后应调用 quit_app 退出）
 #[tauri::command]
-async fn install_update(url: String, version: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || updater::install_update_impl(&url, &version))
-        .await
-        .map_err(|e| format!("安装更新失败：{e}"))?
+async fn install_update(
+    state: State<'_, AppStore>,
+    url: String,
+    version: String,
+) -> Result<(), String> {
+    let target_version = version.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        updater::install_update_impl(&url, &version)
+    })
+    .await
+    .map_err(|e| format!("安装更新失败：{e}"))?;
+    if result.is_ok() {
+        if let Ok(mut data) = state.data.lock() {
+            data.last_latest_version = Some(target_version);
+        }
+        state.save();
+    }
+    result
 }
 
 /// 立即退出应用（用于在线更新替换文件）

@@ -90,26 +90,24 @@ export default function Editor() {
   const sheet = getActiveSheet(doc)
   const selected: Topic | null = selectedTopicOf({ doc, selectedId })
 
+  const applyMetaFields = (t: Topic | null) => {
+    setMetaNote(t?.note || '')
+    setMetaHref(t?.href || '')
+    setMetaLabels((t?.labels || []).join(', '))
+    setMetaTaskOn(!!t?.task)
+    setMetaTaskDone(!!t?.task?.done)
+    setMetaProgress(typeof t?.task?.progress === 'number' ? t.task.progress : t?.task?.done ? 100 : 0)
+    setMetaAssignee(t?.task?.assignee || '')
+    setMetaDue(t?.task?.due || '')
+  }
+
   // 选中节点变化时同步属性面板字段（仅切换节点时同步，避免编辑中被覆盖）
   useEffect(() => {
-    setMetaNote(selected?.note || '')
-    setMetaHref(selected?.href || '')
-    setMetaLabels((selected?.labels || []).join(', '))
-    setMetaTaskOn(!!selected?.task)
-    setMetaTaskDone(!!selected?.task?.done)
-    setMetaProgress(
-      typeof selected?.task?.progress === 'number'
-        ? selected.task.progress
-        : selected?.task?.done
-          ? 100
-          : 0,
-    )
-    setMetaAssignee(selected?.task?.assignee || '')
-    setMetaDue(selected?.task?.due || '')
+    applyMetaFields(selected)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id])
 
-  // 右键「备注 / 链接 / 标签」请求打开面板
+  // 右键「备注 / 链接 / 标签」请求打开面板：每次都从最新节点数据同步，避免快捷勾选后进度滞后
   useEffect(() => {
     if (!metaRequest) return
     if (lastMetaReqRef.current === metaRequest.nonce) return
@@ -118,9 +116,7 @@ export default function Editor() {
     const cur = getActiveSheet(st.doc)
     const t = findTopic(cur.root, metaRequest.id)
     if (!t) return
-    setMetaNote(t.note || '')
-    setMetaHref(t.href || '')
-    setMetaLabels((t.labels || []).join(', '))
+    applyMetaFields(t)
     setMetaOpen(true)
   }, [metaRequest])
 

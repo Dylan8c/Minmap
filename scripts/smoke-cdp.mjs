@@ -760,6 +760,29 @@ async function main() {
       if (panel && document.querySelector('.meta-panel')) {
         const cancel = [...document.querySelectorAll('.meta-panel .meta-actions button')].find(b => b.textContent.trim() === '取消');
         cancel?.click();
+        await wait(150);
+      }
+      // 快捷勾选完成再取消后，右键属性面板里的进度应与节点一致为 90（不显示旧进度）
+      s().selectTopic(rootOf().id);
+      await wait(180);
+      s().setTopicTask(tgt.id, { progress: 45 });
+      await wait(160);
+      s().selectTopic(tgt.id);
+      await wait(180);
+      s().setTopicTask(tgt.id, { done: true });
+      await wait(160);
+      s().setTopicTask(tgt.id, { done: false });
+      await wait(160);
+      s().requestMetaEdit(tgt.id);
+      await wait(280);
+      const panel2 = document.querySelector('.meta-panel');
+      const range2 = panel2?.querySelector('.meta-task input[type="range"]');
+      const done2 = panel2?.querySelector('.meta-task .meta-check input[type="checkbox"]');
+      out.quickTogglePanel = !!range2 && Number(range2.value) === 90 && !!done2 && !done2.checked;
+      if (panel2) {
+        const cancel2 = [...panel2.querySelectorAll('.meta-actions button')].find(b => b.textContent.trim() === '取消');
+        cancel2?.click();
+        await wait(120);
       }
       out._tab = s().activeTabId;
       window.__templateRoot = root0.id;

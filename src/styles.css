@@ -793,6 +793,30 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+}
+
+.style-popover-row.style-popover-inline {
+  align-items: center;
+  gap: 8px;
+}
+
+.style-popover-label-inline {
+  width: auto;
+  padding-top: 0;
+}
+
+.style-popover .style-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.style-action-btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12.5px;
+  flex-shrink: 0;
 }
 
 .style-preview {

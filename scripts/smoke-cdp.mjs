@@ -214,9 +214,13 @@ async function main() {
       const preview = pop.querySelector('.style-preview-node');
       const previewColor = preview ? getComputedStyle(preview).color : '';
       const previewOk = !!preview && previewColor === 'rgb(16, 185, 129)';
+      // 形状、连线、折叠/展开控件也已收进样式弹层
+      const popSelects = pop.querySelectorAll('select.toolbar-select');
+      const mergedToolsOk = popSelects.length === 3 && !!pop.querySelector('.style-action-btn') &&
+        !!pop.querySelector('.style-preview-node');
       styleBtn.click();
       await wait(100);
-      return ok && after && after.style && after.style.color === '#10b981' && previewOk ? 'ok' : JSON.stringify({ ok, previewColor, color: after && after.style && after.style.color, icon: after && after.icon });
+      return ok && after && after.style && after.style.color === '#10b981' && previewOk && mergedToolsOk ? 'ok' : JSON.stringify({ ok, previewColor, mergedToolsOk, color: after && after.style && after.style.color, icon: after && after.icon });
     })()`)
 
     // 2.6) 样式弹层截图（填充色/字体色/图标/字形合一）

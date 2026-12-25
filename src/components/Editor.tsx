@@ -476,60 +476,6 @@ export default function Editor() {
           {selected?.icon && <span className="chip-icon">{selected.icon}</span>}
           <span className="chip-text">{selected?.title || '未选中节点'}</span>
         </div>
-        <button
-          onClick={() => selected && toggleCollapse(selected.id)}
-          disabled={!selected || selected.children.length === 0 || !!selected.collapsed}
-          title="折叠该节点的子节点"
-        >
-          <Icon name="chevronDown" />
-          折叠
-        </button>
-        <select
-          className="toolbar-select"
-          value=""
-          disabled={!selected || selected.children.length === 0}
-          onChange={(e) => {
-            const lv = Number(e.target.value)
-            if (lv && selected) expandToLevel(selected.id, lv)
-            e.currentTarget.value = ''
-          }}
-          title="选择展开层级（1~6 级）"
-        >
-          <option value="">展开到…</option>
-          {EXPAND_LEVELS.map((lv) => (
-            <option key={lv} value={lv}>
-              展开 {lv} 级
-            </option>
-          ))}
-        </select>
-        <select
-          className="toolbar-select"
-          value={shapeValue}
-          disabled={!selected}
-          onChange={(e) => {
-            if (!selected) return
-            const v = e.target.value as NodeShape | ''
-            setTopicStyle(selected.id, { shape: v || undefined })
-          }}
-          title="节点形状"
-        >
-          <option value="">形状：默认</option>
-          <option value="rounded">圆角</option>
-          <option value="rect">矩形</option>
-          <option value="pill">胶囊</option>
-          <option value="underline">下划线</option>
-        </select>
-        <select
-          className="toolbar-select"
-          value={edgeStyle}
-          onChange={(e) => setEdgeStyle(e.target.value as EdgeStyle)}
-          title="连线样式"
-        >
-          <option value="curve">连线：曲线</option>
-          <option value="straight">直线</option>
-          <option value="elbow">折线</option>
-        </select>
-
         <span className="toolbar-sep" />
 
         <div className="style-picker-wrap" ref={stylePickerRef}>
@@ -646,6 +592,64 @@ export default function Editor() {
                     A＋
                   </button>
                 </div>
+              </div>
+              <div className="style-popover-row style-popover-inline">
+                <span className="style-popover-label">形状</span>
+                <select
+                  className="toolbar-select style-select"
+                  value={shapeValue}
+                  onChange={(e) => {
+                    const v = e.target.value as NodeShape | ''
+                    setTopicStyle(selected.id, { shape: v || undefined })
+                  }}
+                  title="节点形状"
+                >
+                  <option value="">默认</option>
+                  <option value="rounded">圆角</option>
+                  <option value="rect">矩形</option>
+                  <option value="pill">胶囊</option>
+                  <option value="underline">下划线</option>
+                </select>
+                <span className="style-popover-label style-popover-label-inline">连线</span>
+                <select
+                  className="toolbar-select style-select"
+                  value={edgeStyle}
+                  onChange={(e) => setEdgeStyle(e.target.value as EdgeStyle)}
+                  title="连线样式"
+                >
+                  <option value="curve">曲线</option>
+                  <option value="straight">直线</option>
+                  <option value="elbow">折线</option>
+                </select>
+              </div>
+              <div className="style-popover-row style-popover-inline">
+                <span className="style-popover-label">结构</span>
+                <button
+                  className="style-action-btn"
+                  onClick={() => toggleCollapse(selected.id)}
+                  disabled={selected.children.length === 0 || !!selected.collapsed}
+                  title="折叠该节点的子节点"
+                >
+                  折叠子级
+                </button>
+                <select
+                  className="toolbar-select style-select"
+                  value=""
+                  disabled={selected.children.length === 0}
+                  onChange={(e) => {
+                    const lv = Number(e.target.value)
+                    if (lv) expandToLevel(selected.id, lv)
+                    e.currentTarget.value = ''
+                  }}
+                  title="选择展开层级（1~6 级）"
+                >
+                  <option value="">展开到…</option>
+                  {EXPAND_LEVELS.map((lv) => (
+                    <option key={lv} value={lv}>
+                      展开 {lv} 级
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="style-popover-foot">
                 <button

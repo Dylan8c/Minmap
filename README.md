@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/banner.svg" alt="Minmap — 本地优先的思维导图编辑器" width="100%" />
+<img src="https://cdn.jsdelivr.net/gh/Dylan8c/Minmap@main/docs/banner.svg" alt="Minmap — 本地优先的思维导图编辑器" width="100%" />
 
 <br/>
 
@@ -24,8 +24,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png" />
-    <img src="docs/screenshot.png" alt="Minmap 主界面" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/Dylan8c/Minmap@main/docs/screenshot-dark.png" />
+    <img src="https://cdn.jsdelivr.net/gh/Dylan8c/Minmap@main/docs/screenshot.png" alt="Minmap 主界面" width="100%" />
   </picture>
   <br/>
   <sub>主界面 · 左侧最近文件、中间点阵画布、顶部工具栏与节点样式栏</sub>
@@ -34,15 +34,15 @@
 <table>
 <tr>
 <td width="33%" align="center" valign="top">
-  <img src="docs/screenshot-dark.png" alt="暗夜主题" width="100%" /><br/>
+  <img src="https://cdn.jsdelivr.net/gh/Dylan8c/Minmap@main/docs/screenshot-dark.png" alt="暗夜主题" width="100%" /><br/>
   <sub><b>暗夜主题</b> · 六套配色一键切换</sub>
 </td>
 <td width="33%" align="center" valign="top">
-  <img src="docs/screenshot-panel.png" alt="节点属性" width="100%" /><br/>
+  <img src="https://cdn.jsdelivr.net/gh/Dylan8c/Minmap@main/docs/screenshot-panel.png" alt="节点属性" width="100%" /><br/>
   <sub><b>节点属性</b> · 备注、链接与标签</sub>
 </td>
 <td width="33%" align="center" valign="top">
-  <img src="docs/screenshot-org.png" alt="组织结构图" width="100%" /><br/>
+  <img src="https://cdn.jsdelivr.net/gh/Dylan8c/Minmap@main/docs/screenshot-org.png" alt="组织结构图" width="100%" /><br/>
   <sub><b>组织结构图</b> · 与逻辑图随时切换</sub>
 </td>
 </tr>

@@ -1,6 +1,6 @@
 import type { GraphLayout, NodeBox } from './layout'
-import type { EdgeStyle, NodeShape, Sheet, ThemePalette } from '../types'
-import { branchColor, boxFill, boxTextColor, contrastText, hexToRgba, subtreeBounds } from './render'
+import type { NodeShape, Sheet, ThemePalette } from '../types'
+import { branchColor, boxFill, boxTextColor, contrastText, edgeGeometry, hexToRgba, subtreeBounds } from './render'
 
 const FONT_FAMILY = "'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif"
 const EMOJI_FAMILY = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif"
@@ -42,34 +42,6 @@ function textWidth(text: string, fontSize: number): number {
   let w = 0
   for (const ch of text) w += /[\u3000-\u9fff]/.test(ch) ? fontSize : fontSize * 0.56
   return w
-}
-
-function edgePath(from: NodeBox, to: NodeBox, mode: string, style: EdgeStyle): string {
-  if (mode === 'org') {
-    const x1 = from.x + from.w / 2
-    const y1 = from.y + from.h
-    const x2 = to.x + to.w / 2
-    const y2 = to.y
-    if (style === 'straight') return `M${x1} ${y1} L${x2} ${y2}`
-    if (style === 'elbow') {
-      const midY = y1 + (y2 - y1) / 2
-      return `M${x1} ${y1} L${x1} ${midY} L${x2} ${midY} L${x2} ${y2}`
-    }
-    const c1 = y1 + (y2 - y1) * 0.5
-    return `M${x1} ${y1} C${x1} ${c1} ${x2} ${c1} ${x2} ${y2}`
-  }
-  const left = to.dir < 0
-  const x1 = left ? from.x : from.x + from.w
-  const y1 = from.y + from.h / 2
-  const x2 = left ? to.x + to.w : to.x
-  const y2 = to.y + to.h / 2
-  if (style === 'straight') return `M${x1} ${y1} L${x2} ${y2}`
-  if (style === 'elbow') {
-    const midX = (x1 + x2) / 2
-    return `M${x1} ${y1} L${midX} ${y1} L${midX} ${y2} L${x2} ${y2}`
-  }
-  const mx = (x1 + x2) / 2
-  return `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`
 }
 
 /** 把当前脑图导出为独立 SVG 字符串（不含脚本，可直接用浏览器/矢量工具打开） */
@@ -128,11 +100,17 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
 
   // 2. 连线
   const edgeStyle = sheet?.edgeStyle || 'curve'
+  const edgeWidth = sheet?.edgeWidth ?? 1.6
   for (const e of layout.edges) {
     const color = branchColor(palette, e.to)
-    out.push(
-      `<path d="${edgePath(e.from, e.to, layout.mode, edgeStyle)}" fill="none" stroke="${color}" stroke-opacity="0.72" stroke-width="${e.from.depth === 0 ? 2 : 1.6}"/>`,
-    )
+    const g = edgeGeometry(e.from, e.to, layout.mode, edgeStyle, edgeWidth)
+    if (g.fill) {
+      out.push(`<path d="${g.d}" fill="${color}" fill-opacity="0.78"/>`)
+    } else {
+      out.push(
+        `<path d="${g.d}" fill="none" stroke="${color}" stroke-opacity="0.72" stroke-width="${g.width}" stroke-linecap="round" stroke-linejoin="round"/>`,
+      )
+    }
   }
 
   // 3. 概要括号

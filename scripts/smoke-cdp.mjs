@@ -328,7 +328,7 @@ async function main() {
       return same && cross && restored ? 'ok' : JSON.stringify({ same, cross, restored });
     })()`)
 
-    // 5) 切换结构（在样式弹层内操作）
+    // 5) 切换结构（在样式弹层内操作）：验证树枝状、连线粗细与思维导图
     results.structure = await js(`(async () => {
       const wait = (ms) => new Promise(r => setTimeout(r, ms));
       const styleBtn = document.querySelector('.titlebar .style-picker-wrap > button');
@@ -339,13 +339,22 @@ async function main() {
       const sel = pop ? [...pop.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'mindmap')) : null;
       if (!sel) return 'no-select';
       const setVal = (el, v) => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('change', { bubbles: true })); };
+      const sheetNow = () => { const s = window.__xmindStore.getState(); return s.doc.sheets.find(x => x.id === s.doc.activeSheetId); };
+      const hasBranch = [...sel.options].some(o => o.value === 'branch');
+      setVal(sel, 'branch');
+      await wait(400);
+      const branchOk = sheetNow().structure === 'branch';
+      const widthSel = [...pop.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === '3.2'));
+      if (widthSel) setVal(widthSel, '3.2');
+      await wait(220);
+      const widthOk = sheetNow().edgeWidth === 3.2;
       setVal(sel, 'mindmap');
       await wait(400);
       styleBtn.click();
       await wait(150);
-      const s = window.__xmindStore.getState();
-      const sh = s.doc.sheets.find(x => x.id === s.doc.activeSheetId);
-      return sh.structure === 'mindmap' ? 'ok' : ('got:' + sh.structure);
+      const sh = sheetNow();
+      const allOk = hasBranch && branchOk && widthOk && sh.structure === 'mindmap' && sh.edgeWidth === 3.2;
+      return allOk ? 'ok:branch+width' : JSON.stringify({ hasBranch, branchOk, widthOk, structure: sh.structure, edgeWidth: sh.edgeWidth });
     })()`)
     await sleep(500)
     await shot('3-mindmap-structure')
@@ -665,7 +674,9 @@ async function main() {
       const sh0 = cur0.doc.sheets.find(x => x.id === cur0.doc.activeSheetId);
       const styledTopic = sh0.root.children.find(c => c.title === '功能设计');
       cur0.setTopicIcon(styledTopic.id, '✅');
-      await wait(150);
+      cur0.setEdgeWidth(3.2);
+      cur0.setStructure('branch');
+      await wait(180);
       const cur = window.__xmindStore.getState();
       const tabs = cur.tabs.map(t => t.id === cur.activeTabId ? { ...t, path: ${JSON.stringify(savedOut)}, fileLabel: 'saved-roundtrip' } : t);
       window.__xmindStore.setState({ path: ${JSON.stringify(savedOut)}, fileLabel: 'saved-roundtrip', tabs });
@@ -685,9 +696,10 @@ async function main() {
       const metaReOk = !!(childRe && childRe.note === 'replaced note' && childRe.href === 'https://example.com' && Array.isArray(childRe.labels) && childRe.labels.length === 2);
       const styleReOk = !!(childRe && childRe.style && childRe.style.shape === 'pill' && childRe.offsetX === 8);
       const decorReOk = s0.edgeStyle === 'elbow' && (s0.relationships || []).length === 1 && (s0.boundaries || []).length === 1 && (s0.summaries || []).length === 1;
+      const branchReOk = s0.structure === 'branch' && s0.edgeWidth === 3.2;
       const recent = await window.api.recentList();
-      const allOk = rootOk && orgOk && foldedOk && iconOk && metaReOk && styleReOk && decorReOk && recent.length > 0;
-      return (allOk ? 'ok' : 'bad') + ':' + JSON.stringify({ rootOk, orgOk, foldedOk, iconOk, metaReOk, styleReOk, decorReOk, recent: recent.length });
+      const allOk = rootOk && orgOk && foldedOk && iconOk && metaReOk && styleReOk && decorReOk && branchReOk && recent.length > 0;
+      return (allOk ? 'ok' : 'bad') + ':' + JSON.stringify({ rootOk, orgOk, foldedOk, iconOk, metaReOk, styleReOk, decorReOk, branchReOk, recent: recent.length });
     })()`)
 
     // 8.4) 最近文件顺序：重新打开已存在的最近文件不应改变其排序
@@ -791,6 +803,81 @@ async function main() {
       await wait(220);
       const sec = findId(rootOf(), section.id);
       out.labelData = !!(sec && sec.labels && sec.labels.length === 2 && sec.task && sec.task.progress === 45 && sec.note === '进度正常');
+
+      // 通过 React fiber 读取画布布局与视图变换，验证双击进度百分比直接修改、右键菜单已移除任务入口
+      const readGeo = () => {
+        const canvasEl = document.querySelector('.map-canvas-wrap canvas');
+        if (!canvasEl) return null;
+        const key = Object.keys(canvasEl).find(k => k.startsWith('__reactFiber$'));
+        let fiber = key ? canvasEl[key] : null;
+        let layout = null, transform = null;
+        while (fiber) {
+          let hook = fiber.memoizedState;
+          while (hook) {
+            const raw = hook.memoizedState;
+            if (raw && typeof raw === 'object' && raw.current) {
+              const c = raw.current;
+              if (c && Array.isArray(c.boxes) && Array.isArray(c.edges) && typeof c.width === 'number') layout = c;
+              if (c && typeof c === 'object' && typeof c.x === 'number' && typeof c.y === 'number' && typeof c.k === 'number') transform = c;
+            }
+            const v = Array.isArray(raw) && raw.length === 2 && raw[0] && typeof raw[0] === 'object' ? raw[0] : raw;
+            if (v && Array.isArray(v.boxes) && Array.isArray(v.edges) && typeof v.width === 'number') layout = v;
+            if (v && typeof v === 'object' && typeof v.x === 'number' && typeof v.y === 'number' && typeof v.k === 'number') transform = v;
+            hook = hook.next;
+          }
+          fiber = fiber.return;
+        }
+        return layout && transform ? { layout, transform, canvasEl, rect: canvasEl.getBoundingClientRect() } : null;
+      };
+      const geo = readGeo();
+      const taskBox = geo && geo.layout.boxes.find(b => b.topic.id === section.id);
+      if (geo && taskBox) {
+        const t = geo.transform;
+        const mctx = document.createElement('canvas').getContext('2d');
+        const padX = taskBox.padX;
+        const top = taskBox.y + taskBox.padY + taskBox.lines.length * taskBox.lineHeight + taskBox.labelHeight;
+        const cb = { x: taskBox.x + padX, y: top + (taskBox.taskRowHeight - 14) / 2, w: 14, h: 14 };
+        const task = sec.task;
+        const dueTxt = task.due && /^\\d{4}-\\d{2}-\\d{2}$/.test(task.due.trim()) ? task.due.trim().slice(5) : (task.due || '');
+        const assigneeText = task.assignee ? '@' + task.assignee : '';
+        mctx.font = '500 10px "Segoe UI", "Microsoft YaHei", sans-serif';
+        const dueW = dueTxt ? mctx.measureText(dueTxt).width : 0;
+        const assigneeW = assigneeText ? mctx.measureText(assigneeText).width : 0;
+        let chipsLeft = taskBox.x + taskBox.w - padX;
+        if (dueTxt) chipsLeft -= dueW + 7;
+        if (assigneeText) chipsLeft -= assigneeW + 7;
+        mctx.font = '600 10px "Segoe UI", "Microsoft YaHei", sans-serif';
+        const pctW = mctx.measureText('45%').width;
+        const pctX = chipsLeft - pctW;
+        const cy = cb.y + cb.h / 2;
+        const clientX = geo.rect.left + (pctX + pctW / 2) * t.k + t.x;
+        const clientY = geo.rect.top + cy * t.k + t.y;
+        geo.canvasEl.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX, clientY }));
+        await wait(240);
+        const pInput = document.querySelector('.progress-input');
+        if (pInput) {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(pInput, '77');
+          pInput.dispatchEvent(new Event('input', { bubbles: true }));
+          pInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          await wait(260);
+          const sec2 = findId(rootOf(), section.id);
+          out.progressInlineEdit = !!(sec2 && sec2.task && sec2.task.progress === 77);
+        }
+        const rcX = geo.rect.left + (taskBox.x + taskBox.w / 2) * t.k + t.x;
+        const rcY = geo.rect.top + (taskBox.y + taskBox.h / 2) * t.k + t.y;
+        geo.canvasEl.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rcX, clientY: rcY, button: 2 }));
+        await wait(200);
+        const cMenu = document.querySelector('.context-menu');
+        const cText = cMenu ? cMenu.textContent : '';
+        out.ctxTaskRemoved = !!cMenu && cText.includes('备注 / 链接 / 标签') && !cText.includes('设为任务节点') && !cText.includes('移除任务属性') && !cText.includes('标记为已完成');
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await wait(120);
+      }
+      if (out.progressInlineEdit === undefined) out.progressInlineEdit = false;
+      if (out.ctxTaskRemoved === undefined) out.ctxTaskRemoved = false;
+      // 后续步骤继续使用 45% 进度做其他场景校验
+      s().setTopicTask(section.id, { progress: 45 });
+      await wait(160);
 
       // 标记已完成 -> 进度自动 100
       const todo = find(root0, t => t.title === '性能优化专项');

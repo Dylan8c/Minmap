@@ -169,6 +169,8 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
   const opts: LayoutOptions = { ...DEFAULT_LAYOUT, ...partial }
   const ctx = getCtx()
   const verticalMode = mode === 'org'
+  // 思维导图与树枝状都是中心主题向左右两侧展开
+  const balancedMode = mode === 'mindmap' || mode === 'branch'
   // 组织结构图中折叠按钮画在父节点底部（半径 7.5、圆心下移 13），
   // 子节点必须留出足够垂直间距，避免按钮压住子节点文字或边框
   const verticalGap = verticalMode ? Math.max(opts.vGap, 26) : opts.vGap
@@ -250,7 +252,7 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
     const half = Math.ceil(visible.length / 2)
     visible.forEach((child, i) => {
       let childDir: -1 | 0 | 1
-      if (mode === 'mindmap') {
+      if (balancedMode) {
         // 根节点左右分叉；根节点以下的分支必须继承所在侧的方向，否则左侧子树会反向重叠
         childDir = depth === 0 ? (i < half ? 1 : -1) : dir
       } else if (mode === 'logical-left') childDir = -1
@@ -335,7 +337,7 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
   if (verticalMode) {
     computeSpan(rootMeta)
     placeVertical(rootMeta, 0, 0)
-  } else if (mode === 'mindmap') {
+  } else if (balancedMode) {
     // 根节点垂直居中，左右两侧分支分别排版
     const right = rootMeta.children.filter((c) => c.dir > 0)
     const left = rootMeta.children.filter((c) => c.dir < 0)

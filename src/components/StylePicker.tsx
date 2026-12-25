@@ -12,7 +12,16 @@ const STRUCT_OPTIONS: { value: LayoutMode; label: string }[] = [
   { value: 'logical-right', label: '逻辑图（向右）' },
   { value: 'logical-left', label: '逻辑图（向左）' },
   { value: 'mindmap', label: '思维导图' },
+  { value: 'branch', label: '树枝状' },
   { value: 'org', label: '组织结构图' },
+]
+
+const EDGE_WIDTH_OPTIONS: { value: number; label: string }[] = [
+  { value: 1.2, label: '细' },
+  { value: 1.6, label: '标准' },
+  { value: 2.4, label: '较粗' },
+  { value: 3.2, label: '粗' },
+  { value: 4.5, label: '特粗' },
 ]
 
 export default function StylePicker() {
@@ -26,6 +35,7 @@ export default function StylePicker() {
   const setTopicsStyle = useStore((s) => s.setTopicsStyle)
   const setTopicsIcon = useStore((s) => s.setTopicsIcon)
   const setEdgeStyle = useStore((s) => s.setEdgeStyle)
+  const setEdgeWidth = useStore((s) => s.setEdgeWidth)
   const toggleCollapse = useStore((s) => s.toggleCollapse)
   const expandToLevel = useStore((s) => s.expandToLevel)
 
@@ -44,6 +54,7 @@ export default function StylePicker() {
   const sheet = getActiveSheet(doc)
   const selected: Topic | null = selectedTopicOf({ doc, selectedId })
   const edgeStyle: EdgeStyle = sheet.edgeStyle || 'curve'
+  const edgeWidth = sheet.edgeWidth ?? 1.6
   const shapeValue: NodeShape | '' = selected?.style?.shape || ''
   const rawIds = selectedIds && selectedIds.length ? selectedIds : selected ? [selected.id] : []
   const targetIds = rawIds.filter((id, i) => rawIds.indexOf(id) === i && !!findTopic(sheet.root, id))
@@ -265,6 +276,21 @@ export default function StylePicker() {
               <option value="curve">曲线</option>
               <option value="straight">直线</option>
               <option value="elbow">折线</option>
+            </select>
+          </div>
+          <div className="style-popover-row style-popover-inline">
+            <span className="style-popover-label">粗细</span>
+            <select
+              className="toolbar-select style-select style-width-select"
+              value={String(edgeWidth)}
+              onChange={(e) => setEdgeWidth(Number(e.target.value))}
+              title="连线粗细"
+            >
+              {EDGE_WIDTH_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
             </select>
           </div>
           <div className="style-popover-row style-popover-inline">

@@ -129,6 +129,41 @@ export function taskCheckboxRect(box: NodeBox): { x: number; y: number; w: numbe
   return { x: box.x + box.padX, y: top + (box.taskRowHeight - size) / 2, w: size, h: size }
 }
 
+let taskMeasureCtx: CanvasRenderingContext2D | null = null
+function getTaskMeasureCtx(): CanvasRenderingContext2D | null {
+  if (!taskMeasureCtx && typeof document !== 'undefined') {
+    taskMeasureCtx = document.createElement('canvas').getContext('2d')
+  }
+  return taskMeasureCtx
+}
+
+/** 任务进度百分比文字的区域（世界坐标），仅当该数值实际绘制时返回 */
+export function taskProgressTextRect(box: NodeBox): { x: number; y: number; w: number; h: number } | null {
+  const task = box.topic.task
+  const rect = taskCheckboxRect(box)
+  if (!task || !rect) return null
+  const progress = typeof task.progress === 'number' ? task.progress : task.done ? 100 : 0
+  if (progress <= 0) return null
+  const mctx = getTaskMeasureCtx()
+  if (!mctx) return null
+  const dueText = task.due ? shortDue(task.due) : ''
+  const assigneeText = task.assignee ? `@${task.assignee}` : ''
+  mctx.font = '500 10px "Segoe UI", "Microsoft YaHei", sans-serif'
+  const dueW = dueText ? mctx.measureText(dueText).width : 0
+  const assigneeW = assigneeText ? mctx.measureText(assigneeText).width : 0
+  const chipGap = 7
+  let chipsLeft = box.x + box.w - box.padX
+  if (dueText) chipsLeft -= dueW + chipGap
+  if (assigneeText) chipsLeft -= assigneeW + chipGap
+  mctx.font = '600 10px "Segoe UI", "Microsoft YaHei", sans-serif'
+  const pctW = mctx.measureText(`${progress}%`).width
+  const pctX = chipsLeft - pctW
+  const barX = rect.x + rect.w + 7
+  if (pctX <= barX) return null
+  const cy = rect.y + rect.h / 2
+  return { x: pctX, y: cy - 9, w: pctW, h: 18 }
+}
+
 /** 截止日期只显示到日：2026-01-08 → 01-08 */
 function shortDue(due: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(due.trim())
@@ -344,6 +379,90 @@ function drawLabelPill(
   ctx.textAlign = 'left'
 }
 
+export interface EdgeGeometry {
+  /** SVG 路径数据，画布与导出共用 */
+  d: string
+  /** true 表示填充渐细的树枝形，false 表示按 width 描边 */
+  fill: boolean
+  width: number
+}
+
+function fmt(n: number): string {
+  return (Math.round(n * 100) / 100).toString()
+}
+
+/** 计算节点间连线的几何路径与粗细，所有结构统一走这里，保证画布与 SVG 导出一致 */
+export function edgeGeometry(
+  from: NodeBox,
+  to: NodeBox,
+  mode: LayoutMode,
+  edgeStyle: EdgeStyle,
+  baseWidth = 1.6,
+): EdgeGeometry {
+  const base = Math.max(0.5, baseWidth)
+  if (mode === 'org') {
+    const x1 = from.x + from.w / 2
+    const y1 = from.y + from.h
+    const x2 = to.x + to.w / 2
+    const y2 = to.y
+    let d: string
+    if (edgeStyle === 'straight') {
+      d = `M${fmt(x1)} ${fmt(y1)} L${fmt(x2)} ${fmt(y2)}`
+    } else if (edgeStyle === 'elbow') {
+      const midY = y1 + (y2 - y1) / 2
+      d = `M${fmt(x1)} ${fmt(y1)} L${fmt(x1)} ${fmt(midY)} L${fmt(x2)} ${fmt(midY)} L${fmt(x2)} ${fmt(y2)}`
+    } else {
+      const cy = y1 + (y2 - y1) * 0.5
+      d = `M${fmt(x1)} ${fmt(y1)} C${fmt(x1)} ${fmt(cy)} ${fmt(x2)} ${fmt(cy)} ${fmt(x2)} ${fmt(y2)}`
+    }
+    return { d, fill: false, width: from.depth === 0 ? base * 1.25 : base }
+  }
+  const left = to.dir < 0
+  const x1 = left ? from.x : from.x + from.w
+  const y1 = from.y + from.h / 2
+  const x2 = left ? to.x + to.w : to.x
+  const y2 = to.y + to.h / 2
+  if (mode === 'branch' && edgeStyle === 'curve') {
+    // 树枝状：沿贝塞尔中心线生成从粗到细的带状路径
+    const mx = (x1 + x2) / 2
+    const wStart = from.depth === 0 ? base * 2 : from.depth === 1 ? base * 1.35 : base * 0.95
+    const wEnd = from.depth === 0 ? base * 0.85 : from.depth === 1 ? base * 0.6 : base * 0.45
+    const steps = 20
+    const leftPts: [number, number][] = []
+    const rightPts: [number, number][] = []
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps
+      const mt = 1 - t
+      const px = mt * mt * mt * x1 + 3 * mt * mt * t * mx + 3 * mt * t * t * mx + t * t * t * x2
+      const py = mt * mt * mt * y1 + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y2
+      const dx = 3 * mt * mt * (mx - x1) + 3 * t * t * (x2 - mx)
+      const dy = 6 * mt * t * (y2 - y1)
+      const len = Math.hypot(dx, dy) || 1
+      const nx = -dy / len
+      const ny = dx / len
+      const hw = (wStart + (wEnd - wStart) * t) / 2
+      leftPts.push([px + nx * hw, py + ny * hw])
+      rightPts.push([px - nx * hw, py - ny * hw])
+    }
+    const pts = [...leftPts, ...rightPts.reverse()]
+    const d = `${pts.map((p, i) => `${i ? 'L' : 'M'}${fmt(p[0])} ${fmt(p[1])}`).join(' ')} Z`
+    return { d, fill: true, width: base }
+  }
+  let d: string
+  if (edgeStyle === 'straight') {
+    d = `M${fmt(x1)} ${fmt(y1)} L${fmt(x2)} ${fmt(y2)}`
+  } else if (edgeStyle === 'elbow') {
+    const midX = (x1 + x2) / 2
+    d = `M${fmt(x1)} ${fmt(y1)} L${fmt(midX)} ${fmt(y1)} L${fmt(midX)} ${fmt(y2)} L${fmt(x2)} ${fmt(y2)}`
+  } else {
+    const mx = (x1 + x2) / 2
+    d = `M${fmt(x1)} ${fmt(y1)} C${fmt(mx)} ${fmt(y1)} ${fmt(mx)} ${fmt(y2)} ${fmt(x2)} ${fmt(y2)}`
+  }
+  const branch = mode === 'branch'
+  const width = from.depth === 0 ? base * (branch ? 1.6 : 1.25) : base * (branch ? 1.15 : 1)
+  return { d, fill: false, width }
+}
+
 function drawEdge(
   ctx: CanvasRenderingContext2D,
   from: NodeBox,
@@ -351,52 +470,22 @@ function drawEdge(
   mode: LayoutMode,
   edgeStyle: EdgeStyle,
   color: string,
+  baseWidth: number,
 ) {
-  ctx.strokeStyle = hexToRgba(color, 0.72)
-  ctx.lineWidth = from.depth === 0 ? 2 : 1.6
-  ctx.beginPath()
-  if (mode === 'org') {
-    const x1 = from.x + from.w / 2
-    const y1 = from.y + from.h
-    const x2 = to.x + to.w / 2
-    const y2 = to.y
-    if (edgeStyle === 'straight') {
-      ctx.moveTo(x1, y1)
-      ctx.lineTo(x2, y2)
-    } else if (edgeStyle === 'elbow') {
-      const midY = y1 + (y2 - y1) / 2
-      ctx.moveTo(x1, y1)
-      ctx.lineTo(x1, midY)
-      ctx.lineTo(x2, midY)
-      ctx.lineTo(x2, y2)
-    } else {
-      const c1 = y1 + (y2 - y1) * 0.5
-      const c2 = y1 + (y2 - y1) * 0.5
-      ctx.moveTo(x1, y1)
-      ctx.bezierCurveTo(x1, c1, x2, c2, x2, y2)
-    }
+  const g = edgeGeometry(from, to, mode, edgeStyle, baseWidth)
+  ctx.save()
+  const path = new Path2D(g.d)
+  if (g.fill) {
+    ctx.fillStyle = hexToRgba(color, 0.78)
+    ctx.fill(path)
   } else {
-    const left = to.dir < 0
-    const x1 = left ? from.x : from.x + from.w
-    const y1 = from.y + from.h / 2
-    const x2 = left ? to.x + to.w : to.x
-    const y2 = to.y + to.h / 2
-    if (edgeStyle === 'straight') {
-      ctx.moveTo(x1, y1)
-      ctx.lineTo(x2, y2)
-    } else if (edgeStyle === 'elbow') {
-      const midX = (x1 + x2) / 2
-      ctx.moveTo(x1, y1)
-      ctx.lineTo(midX, y1)
-      ctx.lineTo(midX, y2)
-      ctx.lineTo(x2, y2)
-    } else {
-      const mx = (x1 + x2) / 2
-      ctx.moveTo(x1, y1)
-      ctx.bezierCurveTo(mx, y1, mx, y2, x2, y2)
-    }
+    ctx.strokeStyle = hexToRgba(color, 0.72)
+    ctx.lineWidth = g.width
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.stroke(path)
   }
-  ctx.stroke()
+  ctx.restore()
 }
 
 function drawBoundaries(ctx: CanvasRenderingContext2D, layout: GraphLayout, palette: ThemePalette, vp: Viewport | undefined, sheet?: Sheet) {
@@ -617,6 +706,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
     resizeHintId,
   } = opts
   const edgeStyle: EdgeStyle = sheet?.edgeStyle || 'curve'
+  const edgeWidth = sheet?.edgeWidth ?? 1.6
   const selectedSet =
     !exportMode && selectedIds && selectedIds.length > 0
       ? new Set(selectedIds)
@@ -634,7 +724,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
     const maxX = Math.max(e.from.x + e.from.w, e.to.x + e.to.w)
     const maxY = Math.max(e.from.y + e.from.h, e.to.y + e.to.h)
     if (!rectVisible(minX, minY, maxX - minX, maxY - minY, viewport, 40)) continue
-    drawEdge(ctx, e.from, e.to, layout.mode, edgeStyle, branchColor(palette, e.to))
+    drawEdge(ctx, e.from, e.to, layout.mode, edgeStyle, branchColor(palette, e.to), edgeWidth)
   }
 
   // 2. 概要括号
@@ -863,9 +953,10 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
         ctx.fillStyle = hexToRgba(color, 0.95)
         ctx.font = '600 11px "Segoe UI", "Microsoft YaHei", sans-serif'
         ctx.textBaseline = 'middle'
-        const side = layout.mode === 'org' || (layout.mode === 'mindmap' && box.depth === 0) ? 1 : box.dir < 0 ? -1 : 1
-        const tx = layout.mode === 'org' || (layout.mode === 'mindmap' && box.depth === 0) ? p.x + 12 : side > 0 ? p.x + 12 : p.x - 12
-        if (layout.mode === 'org' || (layout.mode === 'mindmap' && box.depth === 0)) {
+        const rootSplit = (layout.mode === 'mindmap' || layout.mode === 'branch') && box.depth === 0
+        const side = layout.mode === 'org' || rootSplit ? 1 : box.dir < 0 ? -1 : 1
+        const tx = layout.mode === 'org' || rootSplit ? p.x + 12 : side > 0 ? p.x + 12 : p.x - 12
+        if (layout.mode === 'org' || rootSplit) {
           ctx.fillText(String(box.hiddenCount), p.x + 12, p.y + 14)
         } else if (side > 0) {
           ctx.fillText(String(box.hiddenCount), tx, p.y + 1)

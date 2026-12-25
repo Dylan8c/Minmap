@@ -1,4 +1,4 @@
-export type LayoutMode = 'logical-right' | 'logical-left' | 'mindmap' | 'org'
+export type LayoutMode = 'logical-right' | 'logical-left' | 'mindmap' | 'org' | 'branch'
 
 /** 连线样式：曲线 / 直线 / 折线 */
 export type EdgeStyle = 'curve' | 'straight' | 'elbow'
@@ -107,6 +107,8 @@ export interface Sheet {
   structure: LayoutMode
   /** 连线样式（缺省为曲线） */
   edgeStyle?: EdgeStyle
+  /** 连线粗细（px，缺省 1.6） */
+  edgeWidth?: number
   relationships?: Relationship[]
   boundaries?: Boundary[]
   summaries?: Summary[]

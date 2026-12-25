@@ -85,6 +85,10 @@ function normalizeDoc(doc: MapDoc): MapDoc {
         root: normalizeTopic(s.root),
       }
       if (s.edgeStyle === 'straight' || s.edgeStyle === 'elbow') clean.edgeStyle = s.edgeStyle
+      if (typeof s.edgeWidth === 'number' && Number.isFinite(s.edgeWidth) && s.edgeWidth > 0) {
+        const w = Math.max(0.8, Math.min(8, s.edgeWidth))
+        if (Math.abs(w - 1.6) > 0.01) clean.edgeWidth = w
+      }
       if (Array.isArray(s.relationships)) {
         const rels = s.relationships
           .filter((r) => r && r.id && r.from && r.to)
@@ -306,6 +310,7 @@ interface AppState {
   moveTopicTo(id: string, targetId: string, position: DropPosition): boolean
   setStructure(mode: LayoutMode): void
   setEdgeStyle(mode: EdgeStyle): void
+  setEdgeWidth(width: number): void
 
   addRelationship(from: string, to: string, label?: string): string | null
   updateRelationship(id: string, label: string): void
@@ -1432,6 +1437,18 @@ export const useStore = create<AppState>((set, get) => {
       if (cur === mode) return
       if (mode === 'curve') delete sheet.edgeStyle
       else sheet.edgeStyle = mode
+      commit(doc)
+    },
+
+    setEdgeWidth(width: number) {
+      if (!Number.isFinite(width)) return
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const next = Math.max(0.8, Math.min(8, Math.round(width * 10) / 10))
+      const cur = sheet.edgeWidth ?? 1.6
+      if (Math.abs(cur - next) < 0.01) return
+      if (Math.abs(next - 1.6) < 0.01) delete sheet.edgeWidth
+      else sheet.edgeWidth = next
       commit(doc)
     },
 

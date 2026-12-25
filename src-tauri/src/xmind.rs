@@ -145,6 +145,8 @@ pub struct Sheet {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edge_style: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge_width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub relationships: Option<Vec<Relationship>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub boundaries: Option<Vec<Boundary>>,
@@ -178,9 +180,21 @@ pub fn structure_from_class(cls: &str) -> &'static str {
 pub fn structure_to_class(mode: &str) -> &'static str {
     match mode {
         "logical-left" => "org.xmind.ui.logic.left",
-        "mindmap" => "org.xmind.ui.map.unbalanced",
+        "mindmap" | "branch" => "org.xmind.ui.map.unbalanced",
         "org" => "org.xmind.ui.org-chart.down",
         _ => "org.xmind.ui.logic.right",
+    }
+}
+
+/// 解析本应用自定义的布局结构字段（树枝状在 XMind 中无对应结构，用自定义字段保留）
+fn layout_from_custom(name: &str) -> Option<&'static str> {
+    match name {
+        "logical-right" => Some("logical-right"),
+        "logical-left" => Some("logical-left"),
+        "mindmap" => Some("mindmap"),
+        "branch" => Some("branch"),
+        "org" => Some("org"),
+        _ => None,
     }
 }
 
@@ -247,6 +261,11 @@ fn parse_style_pairs<'a>(pairs: impl Iterator<Item = (&'a str, &'a str)>) -> Opt
 
 // ---------------- 新版 content.json 解析 ----------------
 
+/// 读取自定义字段：优先新字段名（不带冒号，避免 XMind 当成未声明的 XML 命名空间前缀），兼容旧版 `minmap:` 字段
+fn custom_value<'a>(v: &'a Value, new_key: &str, old_key: &str) -> Option<&'a Value> {
+    v.get(new_key).or_else(|| v.get(old_key))
+}
+
 pub fn parse_content_json(raw: &str) -> Result<Vec<Sheet>, String> {
     let v: Value = serde_json::from_str(raw).map_err(|e| format!("解析 content.json 失败：{e}"))?;
     let list: Vec<Value> = if let Some(arr) = v.as_array() {
@@ -274,28 +293,33 @@ pub fn parse_content_json(raw: &str) -> Result<Vec<Sheet>, String> {
             .and_then(|x| x.as_str())
             .or_else(|| root_v.get("structureClass").and_then(|x| x.as_str()))
             .unwrap_or("");
-        let edge_style = s
-            .get("minmap:edgeStyle")
+        let edge_style = custom_value(s, "minmapEdgeStyle", "minmap:edgeStyle")
             .and_then(|x| x.as_str())
             .map(|x| x.to_string());
-        let relationships = s
-            .get("minmap:relationships")
+        let structure = custom_value(s, "minmapStructure", "minmap:structure")
+            .and_then(|x| x.as_str())
+            .and_then(layout_from_custom)
+            .unwrap_or_else(|| structure_from_class(cls));
+        let edge_width = custom_value(s, "minmapEdgeWidth", "minmap:edgeWidth")
+            .and_then(|x| x.as_f64())
+            .filter(|n| n.is_finite() && *n > 0.0)
+            .map(|n| n.clamp(0.8, 8.0));
+        let relationships = custom_value(s, "minmapRelationships", "minmap:relationships")
             .and_then(|x| serde_json::from_value::<Vec<Relationship>>(x.clone()).ok())
             .filter(|v| !v.is_empty());
-        let boundaries = s
-            .get("minmap:boundaries")
+        let boundaries = custom_value(s, "minmapBoundaries", "minmap:boundaries")
             .and_then(|x| serde_json::from_value::<Vec<Boundary>>(x.clone()).ok())
             .filter(|v| !v.is_empty());
-        let summaries = s
-            .get("minmap:summaries")
+        let summaries = custom_value(s, "minmapSummaries", "minmap:summaries")
             .and_then(|x| serde_json::from_value::<Vec<Summary>>(x.clone()).ok())
             .filter(|v| !v.is_empty());
         sheets.push(Sheet {
             id,
             title,
-            structure: structure_from_class(cls).to_string(),
+            structure: structure.to_string(),
             root: parse_json_topic(root_v),
             edge_style,
+            edge_width,
             relationships,
             boundaries,
             summaries,
@@ -352,12 +376,10 @@ fn parse_json_topic(v: &Value) -> Topic {
                 .collect::<Vec<String>>()
         })
         .filter(|v| !v.is_empty());
-    let offset_x = v
-        .get("minmap:offsetX")
+    let offset_x = custom_value(v, "minmapOffsetX", "minmap:offsetX")
         .and_then(|x| x.as_f64())
         .filter(|n| n.is_finite() && *n != 0.0);
-    let offset_y = v
-        .get("minmap:offsetY")
+    let offset_y = custom_value(v, "minmapOffsetY", "minmap:offsetY")
         .and_then(|x| x.as_f64())
         .filter(|n| n.is_finite() && *n != 0.0);
     let icon = v
@@ -365,7 +387,7 @@ fn parse_json_topic(v: &Value) -> Topic {
         .and_then(|x| x.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    let style = v
+    let mut style = v
         .pointer("/style/properties")
         .and_then(|p| p.as_object())
         .and_then(|m| {
@@ -374,9 +396,29 @@ fn parse_json_topic(v: &Value) -> Topic {
                     .map(|(k, val)| (k.as_str(), val.as_str().unwrap_or(""))),
             )
         });
-    let task = v.get("minmap:task").and_then(parse_json_task);
+    // 形状与支路颜色存放在节点顶层自定义字段，避免写入 style.properties 后被 XMind 当作未声明命名空间属性
+    let top_shape = v
+        .get("minmapShape")
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let top_branch_color = v
+        .get("minmapBranchColor")
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if top_shape.is_some() || top_branch_color.is_some() {
+        let st = style.get_or_insert_with(TopicStyle::default);
+        if let Some(shape) = top_shape {
+            st.shape = Some(shape.to_string());
+        }
+        if let Some(color) = top_branch_color {
+            st.branch_color = Some(color.to_string());
+        }
+    }
+    let task = custom_value(v, "minmapTask", "minmap:task").and_then(parse_json_task);
     let image = parse_json_image(v.get("image"));
-    let attachments = parse_json_attachments(v.get("minmap:attachments"));
+    let attachments = parse_json_attachments(custom_value(v, "minmapAttachments", "minmap:attachments"));
     Topic {
         id,
         title,
@@ -683,6 +725,7 @@ pub fn parse_content_xml(raw: &str) -> Result<Vec<Sheet>, String> {
             structure: structure.to_string(),
             root: parse_xml_topic(root_topic),
             edge_style: None,
+            edge_width: None,
             relationships: None,
             boundaries: None,
             summaries: None,
@@ -864,7 +907,7 @@ fn topic_to_json(t: &Topic, root_structure: Option<&str>) -> Value {
                 m.insert("due".to_string(), json!(d.trim()));
             }
         }
-        obj.insert("minmap:task".to_string(), Value::Object(m));
+        obj.insert("minmapTask".to_string(), Value::Object(m));
     }
     if let Some(image) = &t.image {
         if !image.src.is_empty() {
@@ -881,17 +924,17 @@ fn topic_to_json(t: &Topic, root_structure: Option<&str>) -> Value {
     }
     if let Some(list) = &t.attachments {
         if !list.is_empty() {
-            obj.insert("minmap:attachments".to_string(), json!(list));
+            obj.insert("minmapAttachments".to_string(), json!(list));
         }
     }
     if let Some(ox) = t.offset_x {
         if ox != 0.0 {
-            obj.insert("minmap:offsetX".to_string(), json!(ox));
+            obj.insert("minmapOffsetX".to_string(), json!(ox));
         }
     }
     if let Some(oy) = t.offset_y {
         if oy != 0.0 {
-            obj.insert("minmap:offsetY".to_string(), json!(oy));
+            obj.insert("minmapOffsetY".to_string(), json!(oy));
         }
     }
     if let Some(style) = &t.style {
@@ -912,12 +955,6 @@ fn topic_to_json(t: &Topic, root_structure: Option<&str>) -> Value {
             let pt = ((fs as f32 / 1.333) * 10.0).round() / 10.0;
             props.insert("fo:font-size".to_string(), json!(format!("{pt}pt")));
         }
-        if let Some(shape) = &style.shape {
-            props.insert("minmap:shape".to_string(), json!(shape));
-        }
-        if let Some(bc) = &style.branch_color {
-            props.insert("minmap:branchColor".to_string(), json!(bc));
-        }
         if !props.is_empty() {
             obj.insert(
                 "style".to_string(),
@@ -927,6 +964,13 @@ fn topic_to_json(t: &Topic, root_structure: Option<&str>) -> Value {
                     "properties": props,
                 }),
             );
+        }
+        // 形状与支路颜色写入节点顶层字段：style.properties 会被 XMind 生成带命名空间前缀的 XML 属性
+        if let Some(shape) = &style.shape {
+            obj.insert("minmapShape".to_string(), json!(shape));
+        }
+        if let Some(bc) = &style.branch_color {
+            obj.insert("minmapBranchColor".to_string(), json!(bc));
         }
     }
     Value::Object(obj)
@@ -1039,24 +1083,33 @@ pub fn serialize_xmind(doc: &MapDoc) -> Result<HashMap<String, Vec<u8>>, String>
                 "rootTopic".to_string(),
                 topic_to_json(&s.root, Some(&s.structure)),
             );
+            if s.structure == "branch" {
+                // XMind 不识别树枝状，写回 map 结构，同时保留自定义字段让本应用重新打开仍是树枝状
+                obj.insert("minmapStructure".to_string(), json!("branch"));
+            }
             if let Some(es) = &s.edge_style {
                 if !es.is_empty() {
-                    obj.insert("minmap:edgeStyle".to_string(), json!(es));
+                    obj.insert("minmapEdgeStyle".to_string(), json!(es));
+                }
+            }
+            if let Some(ew) = s.edge_width {
+                if ew.is_finite() && ew > 0.0 && (ew - 1.6).abs() > 0.01 {
+                    obj.insert("minmapEdgeWidth".to_string(), json!(ew));
                 }
             }
             if let Some(rels) = &s.relationships {
                 if !rels.is_empty() {
-                    obj.insert("minmap:relationships".to_string(), json!(rels));
+                    obj.insert("minmapRelationships".to_string(), json!(rels));
                 }
             }
             if let Some(bs) = &s.boundaries {
                 if !bs.is_empty() {
-                    obj.insert("minmap:boundaries".to_string(), json!(bs));
+                    obj.insert("minmapBoundaries".to_string(), json!(bs));
                 }
             }
             if let Some(ss) = &s.summaries {
                 if !ss.is_empty() {
-                    obj.insert("minmap:summaries".to_string(), json!(ss));
+                    obj.insert("minmapSummaries".to_string(), json!(ss));
                 }
             }
             Value::Object(obj)
@@ -1162,6 +1215,39 @@ mod tests {
         assert!(content.contains("org.xmind.ui.logic.right"));
         assert!(entries.contains_key("metadata.json"));
         assert!(entries.contains_key("manifest.json"));
+    }
+
+    #[test]
+    fn custom_fields_avoid_namespace_prefix_and_keep_compat() {
+        // 旧文件里 shape/branchColor 写在 style.properties 中（minmap: 前缀），仍应能读取
+        let legacy = r##"[{"id":"s1","title":"T","minmap:edgeStyle":"elbow","minmap:edgeWidth":3.2,"minmapStructure":"branch","rootTopic":{"id":"r","title":"R","children":{"attached":[{"id":"c","title":"C","minmap:task":{"done":true},"style":{"id":"st","type":"topic","properties":{"svg:fill":"#fff","minmap:shape":"pill","minmap:branchColor":"#ef4444"}}}]}}}]"##;
+        let sheets = parse_content_json(legacy).unwrap();
+        assert_eq!(sheets[0].edge_style.as_deref(), Some("elbow"));
+        assert_eq!(sheets[0].edge_width, Some(3.2));
+        assert_eq!(sheets[0].structure, "branch");
+        let child = &sheets[0].root.children[0];
+        assert_eq!(child.task.as_ref().unwrap().done, Some(true));
+        let legacy_style = child.style.as_ref().unwrap();
+        assert_eq!(legacy_style.shape.as_deref(), Some("pill"));
+        assert_eq!(legacy_style.branch_color.as_deref(), Some("#ef4444"));
+
+        let doc = MapDoc { sheets, active_sheet_id: "s1".into() };
+        let entries = serialize_xmind(&doc).unwrap();
+        let content = String::from_utf8(entries["content.json"].clone()).unwrap();
+        // 生成的 content.json 里不能再出现带冒号的自定义字段，XMind 会把样式属性当 XML 属性导致命名空间报错
+        assert!(!content.contains("minmap:"), "content.json 不应包含 minmap: 前缀字段：{content}");
+        assert!(content.contains("minmapShape"));
+        assert!(content.contains("minmapBranchColor"));
+
+        let reparsed = parse_content_json(&content).unwrap();
+        let style = reparsed[0].root.children[0].style.as_ref().unwrap();
+        assert_eq!(style.fill.as_deref(), Some("#fff"));
+        assert_eq!(style.shape.as_deref(), Some("pill"));
+        assert_eq!(style.branch_color.as_deref(), Some("#ef4444"));
+        assert_eq!(reparsed[0].root.children[0].task.as_ref().unwrap().done, Some(true));
+        assert_eq!(reparsed[0].edge_style.as_deref(), Some("elbow"));
+        assert_eq!(reparsed[0].edge_width, Some(3.2));
+        assert_eq!(reparsed[0].structure, "branch");
     }
 
     #[test]

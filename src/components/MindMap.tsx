@@ -16,6 +16,7 @@ import {
   relationshipGeometry,
   relationshipSamples,
   taskCheckboxRect,
+  taskProgressTextRect,
   resizeHandleRect,
   subtreeBounds,
 } from '../lib/render'
@@ -164,6 +165,10 @@ export default function MindMap() {
   } | null>(null)
   const labelEditRef = useRef(labelEdit)
   labelEditRef.current = labelEdit
+  // 画布上双击任务进度百分比直接修改数值
+  const [progressEdit, setProgressEdit] = useState<{ id: string; text: string; sx: number; sy: number } | null>(null)
+  const progressEditRef = useRef(progressEdit)
+  progressEditRef.current = progressEdit
   // 悬停备注徽标时的备注预览
   const [noteHover, setNoteHover] = useState<{ x: number; y: number; title: string; note: string } | null>(null)
   // 导出菜单
@@ -835,6 +840,41 @@ export default function MindMap() {
     if (t && t.title !== text) renameTopic(ed.id, text)
   }
 
+  const beginProgressEdit = (box: NodeBox) => {
+    const r = taskProgressTextRect(box)
+    const task = box.topic.task
+    if (!r || !task) return
+    const t = transformRef.current
+    const cur = typeof task.progress === 'number' ? task.progress : task.done ? 100 : 0
+    setProgressEdit({
+      id: box.topic.id,
+      text: String(cur),
+      sx: (r.x + r.w / 2) * t.k + t.x,
+      sy: (r.y + r.h / 2) * t.k + t.y,
+    })
+    requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLInputElement>('.progress-input')
+      el?.focus()
+      el?.select()
+    })
+  }
+
+  const commitProgressEdit = () => {
+    const cur = progressEditRef.current
+    if (!cur) return
+    progressEditRef.current = null
+    setProgressEdit(null)
+    const raw = cur.text.trim().replace(/%$/, '')
+    if (!raw) return
+    const n = Number(raw)
+    if (!Number.isFinite(n)) return
+    const v = Math.max(0, Math.min(100, Math.round(n)))
+    const topic = findTopic(sheetRef.current.root, cur.id)
+    if (!topic?.task) return
+    const prev = typeof topic.task.progress === 'number' ? topic.task.progress : topic.task.done ? 100 : 0
+    if (prev !== v) useStore.getState().setTopicTask(cur.id, { progress: v })
+  }
+
   const onDoubleClick = (e: ReactMouseEvent) => {
     const hit = hitTest(e.clientX, e.clientY)
     if (hit.resize) {
@@ -850,6 +890,21 @@ export default function MindMap() {
       return
     }
     if (hit.box) {
+      // 双击任务进度百分比：直接输入 0~100 的数值
+      if (hit.box.topic.task) {
+        const pr = taskProgressTextRect(hit.box)
+        const canvas = canvasRef.current
+        if (pr && canvas) {
+          const rect = canvas.getBoundingClientRect()
+          const t = transformRef.current
+          const wx = (e.clientX - rect.left - t.x) / t.k
+          const wy = (e.clientY - rect.top - t.y) / t.k
+          if (wx >= pr.x - 3 && wx <= pr.x + pr.w + 3 && wy >= pr.y - 3 && wy <= pr.y + pr.h + 3) {
+            beginProgressEdit(hit.box)
+            return
+          }
+        }
+      }
       if (hit.link && hit.box.topic.href) {
         void window.api.openUrl(hit.box.topic.href)
         return
@@ -1164,6 +1219,30 @@ export default function MindMap() {
         />
       )}
 
+      {progressEdit && (
+        <input
+          className="rel-label-input progress-input"
+          style={{ left: progressEdit.sx, top: progressEdit.sy, width: 62 }}
+          value={progressEdit.text}
+          inputMode="numeric"
+          placeholder="0-100"
+          spellCheck={false}
+          onChange={(e) => setProgressEdit({ ...progressEdit, text: e.target.value.replace(/[^\d]/g, '').slice(0, 3) })}
+          onBlur={commitProgressEdit}
+          onKeyDown={(e) => {
+            e.stopPropagation()
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              commitProgressEdit()
+            } else if (e.key === 'Escape') {
+              e.preventDefault()
+              progressEditRef.current = null
+              setProgressEdit(null)
+            }
+          }}
+        />
+      )}
+
       {relationFrom && (
         <div className="link-mode-tip">点击目标节点创建关系线 · 点击空白或按 Esc 取消</div>
       )}
@@ -1312,27 +1391,6 @@ export default function MindMap() {
               >
                 <span>备注 / 链接 / 标签…</span>
               </button>
-              <button
-                className="ctx-item"
-                onClick={() => {
-                  closeMenu()
-                  if (ctxTopic.task) useStore.getState().setTopicTask(ctxTopic.id, null)
-                  else useStore.getState().setTopicTask(ctxTopic.id, {})
-                }}
-              >
-                <span>{ctxTopic.task ? '移除任务属性' : '设为任务节点'}</span>
-              </button>
-              {ctxTopic.task && (
-                <button
-                  className="ctx-item"
-                  onClick={() => {
-                    closeMenu()
-                    useStore.getState().setTopicTask(ctxTopic.id, { done: !ctxTopic.task?.done })
-                  }}
-                >
-                  <span>{ctxTopic.task.done ? '标记为未完成' : '标记为已完成'}</span>
-                </button>
-              )}
               {ctxTopic.href && (
                 <button
                   className="ctx-item"

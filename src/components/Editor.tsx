@@ -28,6 +28,7 @@ const STRUCTURE_LABELS: Record<LayoutMode, string> = {
   'logical-right': '逻辑图（向右）',
   'logical-left': '逻辑图（向左）',
   mindmap: '思维导图',
+  branch: '树枝状',
   org: '组织结构图',
 }
 

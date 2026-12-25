@@ -958,6 +958,10 @@ kbd {
   min-width: 0;
 }
 
+.style-popover .style-select.style-width-select {
+  flex: 0 0 96px;
+}
+
 .style-action-btn {
   height: 28px;
   padding: 0 9px;
@@ -1833,6 +1837,12 @@ kbd {
   color: var(--text);
   box-shadow: 0 6px 16px rgba(15, 18, 26, 0.2);
   outline: none;
+}
+
+.rel-label-input.progress-input {
+  padding: 2px 4px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .map-canvas-wrap canvas.linking {

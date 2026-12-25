@@ -1,6 +1,6 @@
 [package]
 name = "minmap"
-version = "0.2.3"
+version = "0.2.4"
 description = "Minmap — 本地 XMind 脑图编辑工具（Tauri v2 + Rust + React）"
 authors = ["Minmap"]
 edition = "2021"

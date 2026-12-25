@@ -8,6 +8,7 @@ import type { LayoutMode, UpdateInfo } from './types'
 import { getActiveSheet } from './lib/tree'
 import Sidebar from './components/Sidebar'
 import Editor from './components/Editor'
+import StylePicker from './components/StylePicker'
 import TemplatePicker from './components/TemplatePicker'
 import Icon from './components/Icons'
 
@@ -169,6 +170,21 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
       const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+      const mod = e.ctrlKey || e.metaKey
+      const key = e.key.toLowerCase()
+      // 欢迎页没有 Editor 的快捷键监听，这里补上 Ctrl+N / Ctrl+O
+      if (mod && !useStore.getState().hasDoc) {
+        if (key === 'n') {
+          e.preventDefault()
+          newDoc()
+          return
+        }
+        if (key === 'o') {
+          e.preventDefault()
+          openFromDialog()
+          return
+        }
+      }
       if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '?') {
         e.preventDefault()
         setShortcutsOpen((v) => !v)
@@ -176,7 +192,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [newDoc, openFromDialog])
 
   useEffect(() => {
     init()
@@ -315,6 +331,19 @@ export default function App() {
 
         <div className="spacer" />
 
+        <button
+          className={`update-check-btn${updateInfo?.available ? ' has-update' : ''}`}
+          onClick={() => void runUpdateCheck(true)}
+          disabled={updateChecking || updateInstalling}
+          title="从 GitHub Release 检查新版本"
+        >
+          {updateChecking
+            ? '检查中…'
+            : updateInfo?.available
+              ? `发现 v${updateInfo.version}`
+              : '检查更新'}
+        </button>
+
         {hasDoc && (
           <div className="select-field">
             <span className="select-label">结构</span>
@@ -343,18 +372,7 @@ export default function App() {
           </select>
         </div>
 
-        <button
-          className={`update-check-btn${updateInfo?.available ? ' has-update' : ''}`}
-          onClick={() => void runUpdateCheck(true)}
-          disabled={updateChecking || updateInstalling}
-          title="从 GitHub Release 检查新版本"
-        >
-          {updateChecking
-            ? '检查中…'
-            : updateInfo?.available
-              ? `发现 v${updateInfo.version}`
-              : '检查更新'}
-        </button>
+        <StylePicker />
       </header>
 
       {notice && (
@@ -542,7 +560,6 @@ function Welcome({
           <Icon name="map" size={28} />
         </div>
         <div className="welcome-title">打开或新建一个 XMind 脑图</div>
-        <div className="welcome-sub">支持 XMind 8 与 XMind 2020+ 格式，也可以把 .xmind 文件拖进窗口</div>
         <div className="welcome-actions">
           <button className="primary" onClick={onOpen}>
             <Icon name="folderOpen" />

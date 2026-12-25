@@ -122,7 +122,7 @@ textarea:focus {
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
-  z-index: 10;
+  z-index: 110;
 }
 
 .brand {
@@ -624,57 +624,6 @@ kbd {
   flex-direction: column;
 }
 
-.style-toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  row-gap: 6px;
-  padding: 7px 12px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-  overflow: visible;
-}
-
-.selected-chip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 150px;
-  padding: 4px 9px;
-  border-radius: 7px;
-  background: var(--panel-2);
-  border: 1px solid var(--border);
-  color: var(--text-dim);
-  flex-shrink: 0;
-}
-
-.chip-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-  flex-shrink: 0;
-}
-
-.chip-text {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.toolbar-sep {
-  width: 1px;
-  height: 20px;
-  background: var(--border);
-  margin: 0 3px;
-  flex-shrink: 0;
-}
-
 .swatches {
   display: flex;
   align-items: center;
@@ -734,7 +683,7 @@ kbd {
   cursor: not-allowed;
 }
 
-.style-toolbar .swatch.text-swatch {
+.style-popover .swatch.text-swatch {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -747,26 +696,20 @@ kbd {
   line-height: 1;
 }
 
-.style-toolbar .swatch.text-swatch:hover:not(:disabled) {
+.style-popover .swatch.text-swatch:hover:not(:disabled) {
   background: var(--panel-2);
   border-color: var(--border);
   transform: scale(1.1);
 }
 
-.style-toolbar .swatch.text-swatch.on {
+.style-popover .swatch.text-swatch.on {
   box-shadow: 0 0 0 2px var(--accent);
   border-color: transparent;
 }
 
-.style-toolbar .swatch.text-swatch-default {
+.style-popover .swatch.text-swatch-default {
   color: var(--text-dim);
   border: 1px dashed var(--border);
-}
-
-.chip-icon {
-  font-size: 13px;
-  line-height: 1;
-  flex-shrink: 0;
 }
 
 .style-picker-wrap {
@@ -774,9 +717,20 @@ kbd {
   flex-shrink: 0;
 }
 
+.titlebar .style-picker-wrap > button {
+  padding: 5px 9px;
+}
+
 .style-picker-wrap > button.on {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.titlebar .style-popover {
+  left: auto;
+  right: 0;
+  top: calc(100% + 12px);
+  max-height: calc(100vh - 72px);
 }
 
 .style-popover {
@@ -940,13 +894,7 @@ kbd {
   box-shadow: 0 12px 30px rgba(15, 18, 26, 0.22);
 }
 
-.style-toolbar .icon-grid {
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 4px;
-}
-
-.style-toolbar .icon-choice {
+.style-popover .icon-choice {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -960,19 +908,18 @@ kbd {
   line-height: 1;
 }
 
-.style-toolbar .icon-choice:hover:not(:disabled) {
+.style-popover .icon-choice:hover:not(:disabled) {
   background: var(--panel-2);
   border-color: var(--border);
 }
 
-.style-toolbar .icon-choice.on {
+.style-popover .icon-choice.on {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
 
-.style-toolbar .icon-clear {
+.style-popover .icon-clear {
   width: 100%;
-  margin-top: 8px;
   padding: 5px 8px;
   font-size: 12px;
   justify-content: center;
@@ -1389,13 +1336,6 @@ kbd {
   color: var(--text);
 }
 
-.welcome-sub {
-  font-size: 12.5px;
-  color: var(--text-dim);
-  max-width: 360px;
-  line-height: 1.6;
-}
-
 .welcome-actions {
   display: flex;
   gap: 10px;
@@ -1519,6 +1459,11 @@ kbd {
   border: 1px solid var(--border);
   background: var(--panel-2);
   color: var(--text);
+}
+
+.find-bar .find-search-btn {
+  padding: 4px 10px;
+  flex-shrink: 0;
 }
 
 .find-bar .replace-btn:hover:not(:disabled) {
@@ -1699,13 +1644,7 @@ kbd {
   color: var(--accent);
 }
 
-/* 工具栏：备注/链接按钮、支路配色 */
-.style-toolbar .meta-toggle.on {
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
-  color: var(--accent);
-}
-
+/* 支路配色 */
 .branch-picker-wrap {
   position: relative;
   flex-shrink: 0;

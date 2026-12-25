@@ -62,6 +62,25 @@ function getGridTile(gap: number, color: string): HTMLCanvasElement {
   return tile
 }
 
+function collectMatches(root: Topic, raw: string): Topic[] {
+  const q = raw.trim().toLowerCase()
+  if (!q) return []
+  const out: Topic[] = []
+  const walk = (t: Topic) => {
+    if (
+      (t.title || '').toLowerCase().includes(q) ||
+      (t.note || '').toLowerCase().includes(q) ||
+      (t.href || '').toLowerCase().includes(q) ||
+      (t.labels || []).some((l) => l.toLowerCase().includes(q))
+    ) {
+      out.push(t)
+    }
+    t.children.forEach(walk)
+  }
+  walk(root)
+  return out
+}
+
 export default function MindMap() {
   const doc = useStore((s) => s.doc)
   const selectedId = useStore((s) => s.selectedId)
@@ -117,9 +136,10 @@ export default function MindMap() {
   editingRef.current = editing
   const lastEditReqRef = useRef<number | null>(null)
 
-  // 画布内搜索（Ctrl+F）与替换
+  // 画布内搜索（Ctrl+F）与替换：输入只改草稿，点击「搜索」或 Enter 后才真正定位
   const [findOpen, setFindOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [searchTerm, setSearchTerm] = useState('')
   const [activeIdx, setActiveIdx] = useState(0)
   const [replaceOpen, setReplaceOpen] = useState(false)
   const [replaceWith, setReplaceWith] = useState('')
@@ -153,24 +173,7 @@ export default function MindMap() {
 
   useEffect(() => onImageLoaded(() => setImgNonce((n) => n + 1)), [])
 
-  const matches = useMemo<Topic[]>(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return []
-    const out: Topic[] = []
-    const walk = (t: Topic) => {
-      if (
-        (t.title || '').toLowerCase().includes(q) ||
-        (t.note || '').toLowerCase().includes(q) ||
-        (t.href || '').toLowerCase().includes(q) ||
-        (t.labels || []).some((l) => l.toLowerCase().includes(q))
-      ) {
-        out.push(t)
-      }
-      t.children.forEach(walk)
-    }
-    walk(sheet.root)
-    return out
-  }, [sheet.root, query])
+  const matches = useMemo<Topic[]>(() => collectMatches(sheet.root, searchTerm), [sheet.root, searchTerm])
   const matchIds = useMemo(() => new Set(matches.map((t) => t.id)), [matches])
 
   useEffect(() => {
@@ -347,6 +350,15 @@ export default function MindMap() {
     ctx.restore()
   }, [layout, transform, selectedId, dragId, dropTargetId, dropPos, palette, size, matchIds, sheet, imgNonce, resizeHintId])
 
+  const closeFind = useCallback(() => {
+    setFindOpen(false)
+    setQuery('')
+    setSearchTerm('')
+    setActiveIdx(0)
+    setReplaceOpen(false)
+    setReplaceWith('')
+  }, [])
+
   // Ctrl+F 打开搜索，Esc 关闭
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -358,31 +370,14 @@ export default function MindMap() {
           findInputRef.current?.select()
         })
       } else if (e.key === 'Escape') {
-        if (findOpen) {
-          setFindOpen(false)
-          setQuery('')
-          setReplaceOpen(false)
-          setReplaceWith('')
-        }
+        if (findOpen) closeFind()
         if (relationFrom) setRelationFrom(null)
         if (ctxMenu) setCtxMenu(null)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [findOpen, relationFrom, ctxMenu])
-
-  // 查询变化时自动定位到第一个命中项
-  useEffect(() => {
-    if (!findOpen) return
-    if (matches.length === 0) {
-      setActiveIdx(0)
-      return
-    }
-    setActiveIdx(0)
-    useStore.getState().revealTopic(matches[0].id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, findOpen])
+  }, [findOpen, relationFrom, ctxMenu, closeFind])
 
   // 右键菜单点击外部 / Escape 关闭
   useEffect(() => {
@@ -417,6 +412,24 @@ export default function MindMap() {
     const i = ((idx % matches.length) + matches.length) % matches.length
     setActiveIdx(i)
     useStore.getState().revealTopic(matches[i].id)
+  }
+
+  // 显式搜索：首次点击按当前输入查找并定位第一个命中项；已搜索过同一关键词则跳到下一个
+  const runSearch = () => {
+    const q = query.trim()
+    if (!q) {
+      setSearchTerm('')
+      setActiveIdx(0)
+      return
+    }
+    if (searchTerm === q) {
+      if (matches.length > 0) goToMatch(activeIdx + 1)
+      return
+    }
+    const found = collectMatches(sheet.root, q)
+    setSearchTerm(q)
+    setActiveIdx(0)
+    if (found.length > 0) useStore.getState().revealTopic(found[0].id)
   }
 
   const hitTest = (
@@ -915,7 +928,7 @@ export default function MindMap() {
   }
 
   const doReplaceCurrent = () => {
-    const q = query.trim()
+    const q = searchTerm.trim()
     if (!q) return
     const target = matches[activeIdx]?.id || matches[0]?.id
     if (!target) return
@@ -923,7 +936,7 @@ export default function MindMap() {
   }
 
   const doReplaceAll = () => {
-    const q = query.trim()
+    const q = searchTerm.trim()
     if (!q) return
     useStore.getState().replaceText(q, replaceWith, null)
   }
@@ -1139,22 +1152,36 @@ export default function MindMap() {
               value={query}
               placeholder="查找节点（标题 / 备注 / 标签 / 链接）…"
               spellCheck={false}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                // 输入阶段只更新草稿，不触发定位/展开；清空已提交的搜索结果
+                setQuery(e.target.value)
+                setSearchTerm('')
+                setActiveIdx(0)
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault()
-                  goToMatch(e.shiftKey ? activeIdx - 1 : activeIdx + 1)
+                  if (searchTerm && searchTerm === query.trim()) {
+                    goToMatch(e.shiftKey ? activeIdx - 1 : activeIdx + 1)
+                  } else {
+                    runSearch()
+                  }
                 } else if (e.key === 'Escape') {
                   e.preventDefault()
-                  setFindOpen(false)
-                  setQuery('')
-                  setReplaceOpen(false)
-                  setReplaceWith('')
+                  closeFind()
                 }
               }}
             />
+            <button
+              className="replace-btn find-search-btn"
+              onClick={runSearch}
+              disabled={!query.trim()}
+              title="搜索（Enter）"
+            >
+              搜索
+            </button>
             <span className="find-count">
-              {query.trim() ? (matches.length ? `${Math.min(activeIdx, matches.length - 1) + 1}/${matches.length}` : '无匹配') : ''}
+              {searchTerm ? (matches.length ? `${Math.min(activeIdx, matches.length - 1) + 1}/${matches.length}` : '无匹配') : ''}
             </span>
             <button className="find-nav" onClick={() => goToMatch(activeIdx - 1)} disabled={matches.length === 0} title="上一个（Shift+Enter）">
               <Icon name="chevronUp" size={13} />
@@ -1174,16 +1201,7 @@ export default function MindMap() {
             >
               替换
             </button>
-            <button
-              className="find-nav"
-              onClick={() => {
-                setFindOpen(false)
-                setQuery('')
-                setReplaceOpen(false)
-                setReplaceWith('')
-              }}
-              title="关闭搜索（Esc）"
-            >
+            <button className="find-nav" onClick={closeFind} title="关闭搜索（Esc）">
               <Icon name="close" size={13} />
             </button>
           </div>

@@ -200,8 +200,17 @@ async function main() {
       const sh = s().doc.sheets.find(x => x.id === s().doc.activeSheetId);
       const t = find(sh.root, id);
       const ok = !!(t && t.style && t.style.color === '#ef4444' && t.icon === '⭐');
-      const styleBtn = [...document.querySelectorAll('.style-toolbar button')].find(b => b.textContent.trim() === '样式');
+      const styleBtn = document.querySelector('.titlebar .style-picker-wrap > button');
       if (!styleBtn) return 'no-style-button';
+      // 样式按钮位于标题栏最右侧；检查更新按钮在「结构」文案左侧；旧样式工具栏行已删除
+      const updateBtn = document.querySelector('.titlebar .update-check-btn');
+      const structField = [...document.querySelectorAll('.titlebar .select-field')].find(f => f.textContent.includes('结构'));
+      const updateBeforeStruct = !!updateBtn && !!structField &&
+        !!(updateBtn.compareDocumentPosition(structField) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const themeField = document.querySelector('.titlebar .theme-field');
+      const styleAfterTheme = !!themeField &&
+        !!(themeField.compareDocumentPosition(styleBtn) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const layoutOk = updateBeforeStruct && styleAfterTheme && !document.querySelector('.style-toolbar');
       styleBtn.click();
       await wait(160);
       const pop = document.querySelector('.style-popover');
@@ -220,14 +229,14 @@ async function main() {
         !!pop.querySelector('.style-preview-node');
       styleBtn.click();
       await wait(100);
-      return ok && after && after.style && after.style.color === '#10b981' && previewOk && mergedToolsOk ? 'ok' : JSON.stringify({ ok, previewColor, mergedToolsOk, color: after && after.style && after.style.color, icon: after && after.icon });
+      return ok && after && after.style && after.style.color === '#10b981' && previewOk && mergedToolsOk && layoutOk ? 'ok' : JSON.stringify({ ok, previewColor, mergedToolsOk, layoutOk, updateBeforeStruct, styleAfterTheme, color: after && after.style && after.style.color, icon: after && after.icon });
     })()`)
 
     // 2.6) 样式弹层截图（填充色/字体色/图标/字形合一）
-    await js(`(() => { const b = [...document.querySelectorAll('.style-toolbar button')].find(x => x.textContent.trim() === '样式'); if (b) b.click(); })()`)
+    await js(`(() => { const b = document.querySelector('.titlebar .style-picker-wrap > button'); if (b) b.click(); })()`)
     await sleep(350)
     await shot('2.5-style-popover')
-    await js(`(() => { if (document.querySelector('.style-popover')) { const b = [...document.querySelectorAll('.style-toolbar button')].find(x => x.textContent.trim() === '样式'); if (b) b.click(); } })()`)
+    await js(`(() => { if (document.querySelector('.style-popover')) { const b = document.querySelector('.titlebar .style-picker-wrap > button'); if (b) b.click(); } })()`)
     await sleep(120)
 
     // 3) Enter 快捷键添加同级节点
@@ -360,29 +369,55 @@ async function main() {
       return 'ok';
     })()`)
 
-    // 6.2) Ctrl+F 搜索节点：定位并展开命中路径
+    // 6.2) Ctrl+F 搜索节点：输入阶段不展开/不定位，点击「搜索」后逐个定位并展开命中路径
     results.search = await js(`(async () => {
       const s = () => window.__xmindStore.getState();
       const wait = (ms) => new Promise(r => setTimeout(r, ms));
       const find = (t, id) => { if (t.id === id) return t; for (const c of t.children || []) { const r = find(c, id); if (r) return r; } return null; };
+      const findTitle = (t, title) => { if (t.title === title) return t; for (const c of t.children || []) { const r = findTitle(c, title); if (r) return r; } return null; };
+      const rootOf = () => { const st = s(); return st.doc.sheets.find(x => x.id === st.doc.activeSheetId).root; };
+      const setInput = (el, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+      const research0 = findTitle(rootOf(), '用户研究');
+      if (research0 && !research0.collapsed) s().toggleCollapse(research0.id);
+      await wait(220);
+      const selBefore = s().selectedId;
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }));
       await wait(200);
       const input = document.querySelector('.find-bar input');
       if (!input) return 'no-find-bar';
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '竞品');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      setInput(input, '竞品');
       await wait(400);
-      const count = document.querySelector('.find-count')?.textContent || '';
+      // 输入后尚未点击搜索：命中路径保持折叠、选中不变、不显示结果
+      const research1 = findTitle(rootOf(), '用户研究');
+      const countBefore = document.querySelector('.find-count')?.textContent || '';
+      const notSearchedYet = !!research1 && !!research1.collapsed && s().selectedId === selBefore && countBefore === '';
+      // 点击「搜索」后才定位并展开命中路径
+      document.querySelector('.find-search-btn')?.click();
+      await wait(450);
+      const count1 = document.querySelector('.find-count')?.textContent || '';
       const st = s();
       const sh = st.doc.sheets.find(x => x.id === st.doc.activeSheetId);
       const sel = find(sh.root, st.selectedId);
-      const selOk = !!sel && sel.title.includes('竞品') && !find(sh.root, sel.id)?.collapsed;
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      await wait(250);
+      const research2 = findTitle(sh.root, '用户研究');
+      const searchedOk = !!sel && sel.title.includes('竞品') && !!research2 && !research2.collapsed && /^1\\/1$/.test(count1);
+      // 多结果逐个定位：修改输入清空旧结果，点击搜索定位 1/2，再次点击依次跳到 2/2
+      setInput(input, '测');
+      await wait(300);
+      const clearedOnEdit = (document.querySelector('.find-count')?.textContent || '') === '';
+      document.querySelector('.find-search-btn')?.click();
+      await wait(500);
+      const multi1 = document.querySelector('.find-count')?.textContent || '';
+      document.querySelector('.find-search-btn')?.click();
+      await wait(500);
+      const multi2 = document.querySelector('.find-count')?.textContent || '';
+      const multiOk = multi1 === '1/2' && multi2 === '2/2';
       const closeBtn = [...document.querySelectorAll('.find-bar .find-nav')].find(b => (b.title || '').includes('关闭'));
       closeBtn?.click();
       await wait(200);
-      return selOk && /\\d+\\/\\d+/.test(count) && !document.querySelector('.find-bar') ? 'ok:' + count : JSON.stringify({ count, selTitle: sel && sel.title, closed: !document.querySelector('.find-bar') });
+      const closed = !document.querySelector('.find-bar');
+      return notSearchedYet && searchedOk && clearedOnEdit && multiOk && closed
+        ? 'ok:' + count1 + ',' + multi1 + ',' + multi2
+        : JSON.stringify({ notSearchedYet, countBefore, count1, selTitle: sel && sel.title, searchedOk, clearedOnEdit, multi1, multi2, multiOk, closed });
     })()`)
 
     // 6.3) Ctrl+C / Ctrl+V 复制粘贴节点（粘贴为新 id 且可撤销）
@@ -890,6 +925,26 @@ async function main() {
     })()`)
     await sleep(300)
     await shot('9-closed-empty')
+
+    // 9.2) 欢迎页：副标题已删除，Ctrl+O / Ctrl+N 快捷键可用
+    results.welcomeShortcuts = await js(`(async () => {
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const noSub = !document.querySelector('.welcome-sub');
+      const tipOk = (document.querySelector('.welcome-tip')?.textContent || '').includes('Ctrl + O');
+      const apiRef = window.api;
+      const origOpen = apiRef.openXmindDialog;
+      let openCalled = 0;
+      apiRef.openXmindDialog = async () => { openCalled++; return null; };
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', ctrlKey: true, bubbles: true }));
+      await wait(350);
+      apiRef.openXmindDialog = origOpen;
+      const ctrlOOk = openCalled === 1;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true, bubbles: true }));
+      await wait(550);
+      const st = window.__xmindStore.getState();
+      const ctrlNOk = st.hasDoc && !!document.querySelector('.map-canvas-wrap canvas');
+      return noSub && tipOk && ctrlOOk && ctrlNOk ? 'ok' : JSON.stringify({ noSub, tipOk, ctrlOOk, ctrlNOk });
+    })()`)
 
     // 12) 指定外部 .xmind 文件测试（XMIND_SMOKE_FILE=路径 npm run smoke）
     const userFile = process.env.XMIND_SMOKE_FILE

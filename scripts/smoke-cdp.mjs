@@ -1023,6 +1023,36 @@ async function main() {
       return noSub && tipOk && ctrlOOk && ctrlNOk ? 'ok' : JSON.stringify({ noSub, tipOk, ctrlOOk, ctrlNOk });
     })()`)
 
+    // 9.3) 最近文件失效标记与一键移除
+    const missingRecent = path.join(outDir, 'recent-missing.xmind')
+    fs.copyFileSync(path.join(projectRoot, 'samples', 'demo.xmind'), missingRecent)
+    await js(`(async () => {
+      const res = await window.api.openXmindPath(${JSON.stringify(missingRecent)});
+      return res.ok ? 'ok' : 'fail';
+    })()`)
+    fs.rmSync(missingRecent, { force: true })
+    results.recentMissing = await js(`(async () => {
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      window.__xmindStore.getState().refreshRecent();
+      await wait(350);
+      const items = [...document.querySelectorAll('.recent-item')];
+      const item = items.find(el => (el.getAttribute('title') || '').includes('recent-missing.xmind'));
+      if (!item) return 'not-listed:' + items.length;
+      const marked = item.classList.contains('missing');
+      const badge = item.querySelector('.recent-badge')?.textContent?.trim() || '';
+      const removeBtn = item.querySelector('.recent-remove');
+      if (!marked || badge !== '已失效' || !removeBtn) return 'bad-ui:' + JSON.stringify({ marked, badge, hasBtn: !!removeBtn });
+      item.click();
+      await wait(120);
+      const notice = document.querySelector('.notice-banner')?.textContent || '';
+      removeBtn.click();
+      await wait(350);
+      const still = [...document.querySelectorAll('.recent-item')].some(el => (el.getAttribute('title') || '').includes('recent-missing.xmind'));
+      const list = await window.api.recentList();
+      const removed = !still && !list.some(r => r.path.includes('recent-missing.xmind'));
+      return removed && notice.includes('文件不存在') ? 'ok:marked+notice+removed' : 'remove-failed:' + JSON.stringify({ removed, notice });
+    })()`)
+
     // 12) 指定外部 .xmind 文件测试（XMIND_SMOKE_FILE=路径 npm run smoke）
     const userFile = process.env.XMIND_SMOKE_FILE
     if (userFile) {

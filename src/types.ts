@@ -159,6 +159,8 @@ export interface RecentItem {
   path: string
   name: string
   openedAt: number
+  /** 文件当前是否仍存在（由后端按需检测，不落盘） */
+  exists?: boolean
 }
 
 export interface UpdateInfo {

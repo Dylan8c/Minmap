@@ -417,6 +417,7 @@ export const useStore = create<AppState>((set, get) => {
     if (!res) return
     if (!res.ok || !res.doc) {
       window.alert(res.error || '打开 XMind 文件失败')
+      get().refreshRecent()
       return
     }
     const doc = normalizeDoc(res.doc)

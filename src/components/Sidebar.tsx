@@ -53,27 +53,57 @@ export default function Sidebar() {
               <div className="recent-empty-sub">没有匹配「{recentQuery.trim()}」的最近文件</div>
             </div>
           )}
-          {filtered.map((r) => (
-            <div key={r.path} className="recent-item" onClick={() => openPath(r.path)} title={r.path}>
-              <span className="recent-icon">
-                <Icon name="map" size={14} />
-              </span>
-              <div className="recent-meta">
-                <div className="recent-name">{r.name}</div>
-                <div className="recent-path">{r.path}</div>
-              </div>
-              <button
-                className="recent-del"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  removeRecent(r.path)
+          {filtered.map((r) => {
+            const missing = r.exists === false
+            return (
+              <div
+                key={r.path}
+                className={`recent-item${missing ? ' missing' : ''}`}
+                onClick={() => {
+                  if (missing) {
+                    useStore.setState({ notice: `文件不存在或已被移动，无法打开：${r.path}` })
+                    return
+                  }
+                  openPath(r.path)
                 }}
-                title="从列表移除（不删除文件）"
+                title={missing ? `${r.path}（文件不存在）` : r.path}
               >
-                <Icon name="close" size={12} />
-              </button>
-            </div>
-          ))}
+                <span className="recent-icon">
+                  <Icon name="map" size={14} />
+                </span>
+                <div className="recent-meta">
+                  <div className="recent-name-row">
+                    <div className="recent-name">{r.name}</div>
+                    {missing && <span className="recent-badge">已失效</span>}
+                  </div>
+                  <div className="recent-path">{r.path}</div>
+                </div>
+                {missing ? (
+                  <button
+                    className="recent-remove"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      removeRecent(r.path)
+                    }}
+                    title="从最近文件列表移除（不删除文件）"
+                  >
+                    移除
+                  </button>
+                ) : (
+                  <button
+                    className="recent-del"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      removeRecent(r.path)
+                    }}
+                    title="从列表移除（不删除文件）"
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                )}
+              </div>
+            )
+          })}
         </div>
       </div>
 

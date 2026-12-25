@@ -24,6 +24,28 @@ struct OpenedFile {
     doc: MapDoc,
 }
 
+/// 返回给前端的最近文件视图：额外标记文件当前是否仍存在（不写入本地存储）
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecentItemView {
+    path: String,
+    name: String,
+    opened_at: u64,
+    exists: bool,
+}
+
+fn recent_views(items: &[RecentItem]) -> Vec<RecentItemView> {
+    items
+        .iter()
+        .map(|r| RecentItemView {
+            path: r.path.clone(),
+            name: r.name.clone(),
+            opened_at: r.opened_at,
+            exists: Path::new(&r.path).exists(),
+        })
+        .collect()
+}
+
 #[derive(Serialize)]
 struct SavedInfo {
     path: String,
@@ -241,16 +263,16 @@ async fn import_text_dialog(app: tauri::AppHandle) -> Result<Option<ImportedText
 }
 
 #[tauri::command]
-fn recent_list(state: State<'_, AppStore>) -> Vec<RecentItem> {
+fn recent_list(state: State<'_, AppStore>) -> Vec<RecentItemView> {
     state
         .data
         .lock()
-        .map(|d| d.recent.clone())
+        .map(|d| recent_views(&d.recent))
         .unwrap_or_default()
 }
 
 #[tauri::command]
-fn recent_remove(state: State<'_, AppStore>, path: String) -> Vec<RecentItem> {
+fn recent_remove(state: State<'_, AppStore>, path: String) -> Vec<RecentItemView> {
     if let Ok(mut data) = state.data.lock() {
         data.recent.retain(|r| r.path != path);
     }
@@ -258,7 +280,7 @@ fn recent_remove(state: State<'_, AppStore>, path: String) -> Vec<RecentItem> {
     state
         .data
         .lock()
-        .map(|d| d.recent.clone())
+        .map(|d| recent_views(&d.recent))
         .unwrap_or_default()
 }
 

@@ -865,7 +865,13 @@ export const useStore = create<AppState>((set, get) => {
       const ids = base.filter((x) => !!findTopic(sheet.root, x))
       const idx = ids.indexOf(id)
       if (idx >= 0) {
-        if (ids.length === 1) return
+        if (ids.length === 1) {
+          // 预留至少一个选中项：取消最后一个非根节点时回退到根节点，避免静默无响应
+          if (id !== sheet.root.id) {
+            patchActive({ selectedId: sheet.root.id, selectedIds: [sheet.root.id] })
+          }
+          return
+        }
         ids.splice(idx, 1)
         const primary = cur.selectedId === id ? ids[ids.length - 1] : cur.selectedId || ids[0]
         patchActive({ selectedId: primary, selectedIds: ids })

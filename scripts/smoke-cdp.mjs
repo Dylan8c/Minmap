@@ -531,8 +531,15 @@ async function main() {
       s().undo();
       await wait(250);
       const restored = !!find(rootOf(), a.id) && !!find(rootOf(), b.id);
-      const multiOk = selectedOk && multiLabel && styleOk && removed && restored;
-      return multiOk ? 'ok:multi-style-delete' : JSON.stringify({ selectedOk, multiLabel, styleOk, removed, restored });
+      // 取消最后一个选中节点时回退为选中根节点，而不是静默无响应
+      s().selectTopic(a.id);
+      await wait(80);
+      s().toggleTopicSelection(a.id);
+      await wait(100);
+      const rootId = rootOf().id;
+      const fallbackRoot = s().selectedId === rootId && (s().selectedIds || []).length === 1 && s().selectedIds[0] === rootId;
+      const multiOk = selectedOk && multiLabel && styleOk && removed && restored && fallbackRoot;
+      return multiOk ? 'ok:multi-style-delete' : JSON.stringify({ selectedOk, multiLabel, styleOk, removed, restored, fallbackRoot });
     })()`)
 
     // 6.4) 开发分支新功能：右键菜单、备注/链接/标签、节点形状、连线样式、支路配色、外框/概要/关系线、全部展开折叠、方向键微调、替换、属性面板

@@ -150,8 +150,7 @@ async function main() {
     // 1) 通过工具栏添加子节点
     results.afterAddChild = await js(`(async () => {
       const setVal = (el, v) => { const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
-      const btn = [...document.querySelectorAll('.style-toolbar button')].find(b => b.textContent.includes('子节点'));
-      btn.click();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
       await new Promise(r => setTimeout(r, 150));
       const ta = document.querySelector('.modal textarea');
       if (!ta) return 'no-modal';
@@ -167,8 +166,7 @@ async function main() {
     // 2) 节点内联编辑（无弹窗确认）+ 撤销/重做
     results.editUndoRedo = await js(`(async () => {
       const setVal = (el, v) => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
-      const btn = [...document.querySelectorAll('.style-toolbar button')].find(b => b.textContent.includes('编辑'));
-      btn.click();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
       await new Promise(r => setTimeout(r, 200));
       const ta = document.querySelector('.inline-editor');
       if (!ta) return 'no-inline-editor';

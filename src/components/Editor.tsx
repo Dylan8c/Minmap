@@ -100,7 +100,6 @@ export default function Editor() {
     if (!metaOpen) return
     const onDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null
-      if (target?.closest('.meta-toggle')) return
       if (metaRef.current && !metaRef.current.contains(e.target as Node)) setMetaOpen(false)
     }
     document.addEventListener('mousedown', onDown)
@@ -109,7 +108,6 @@ export default function Editor() {
 
   const sheet = getActiveSheet(doc)
   const selected: Topic | null = selectedTopicOf({ doc, selectedId })
-  const isRoot = !!selected && selected.id === sheet.root.id
   const edgeStyle: EdgeStyle = sheet.edgeStyle || 'curve'
   const shapeValue: NodeShape | '' = selected?.style?.shape || ''
 
@@ -438,31 +436,6 @@ export default function Editor() {
           {selected?.icon && <span className="chip-icon">{selected.icon}</span>}
           <span className="chip-text">{selected?.title || '未选中节点'}</span>
         </div>
-        <button onClick={openAddChild} title="添加子节点（Tab）">
-          <Icon name="plus" />
-          子节点
-        </button>
-        <button onClick={openAddSibling} title="添加同级节点（Enter）">
-          <Icon name="layers" />
-          同级
-        </button>
-        <button onClick={openEdit} title="编辑节点（F2 / 双击节点）">
-          <Icon name="edit" />
-          编辑
-        </button>
-        <button
-          className={`meta-toggle${metaOpen ? ' on' : ''}`}
-          disabled={!selected}
-          onClick={() => setMetaOpen((v) => !v)}
-          title="编辑节点备注、超链接与标签"
-        >
-          <Icon name="edit" />
-          备注/链接
-        </button>
-        <button className="danger" onClick={handleDelete} disabled={isRoot} title="删除节点及其子节点（Delete）">
-          <Icon name="trash" />
-          删除
-        </button>
         <button
           onClick={() => selected && toggleCollapse(selected.id)}
           disabled={!selected || selected.children.length === 0 || !!selected.collapsed}

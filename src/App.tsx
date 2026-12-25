@@ -482,7 +482,7 @@ export default function App() {
           onClick={() => void window.api.openUrl(GITHUB_REPO_URL)}
           title="打开 GitHub 仓库"
         >
-          <Icon name="github" />
+          <Icon name="github" size={16} />
         </button>
 
         <StylePicker />

@@ -56,7 +56,6 @@ const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
 export default function App() {
   const init = useStore((s) => s.init)
   const ready = useStore((s) => s.ready)
-  const doc = useStore((s) => s.doc)
   const hasDoc = useStore((s) => s.hasDoc)
   const savePrompt = useStore((s) => s.savePrompt)
   const answerSavePrompt = useStore((s) => s.answerSavePrompt)

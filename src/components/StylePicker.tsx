@@ -49,7 +49,7 @@ export default function StylePicker() {
   const palette = THEMES[theme]
   let previewDepth = 0
   let previewBranch = 0
-  if (selected && selected.id !== sheet.root.id) {
+  if (open && selected && selected.id !== sheet.root.id) {
     const path: Topic[] = []
     const walk = (t: Topic, trail: Topic[]): boolean => {
       const next = [...trail, t]

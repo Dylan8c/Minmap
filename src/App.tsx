@@ -94,7 +94,8 @@ export default function App() {
   const [dragging, setDragging] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [templateOpen, setTemplateOpen] = useState(false)
-  // 主题包（导出 / 导入自定义配色）
+  const [fileMenuOpen, setFileMenuOpen] = useState(false)
+  const fileMenuRef = useRef<HTMLDivElement>(null)
 
   // 在线更新（便携版自动更新）
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
@@ -165,6 +166,23 @@ export default function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [shortcutsOpen])
+
+  // 文件菜单：点击外部或按 Esc 关闭
+  useEffect(() => {
+    if (!fileMenuOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (fileMenuRef.current && !fileMenuRef.current.contains(e.target as Node)) setFileMenuOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFileMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [fileMenuOpen])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -288,32 +306,92 @@ export default function App() {
           <Icon name="sidebar" />
         </button>
 
-        <div className="file-actions">
-          <button onClick={() => newDoc()} title="新建脑图（Ctrl+N）">
-            <Icon name="filePlus" />
-            新建
-          </button>
-          <button onClick={() => setTemplateOpen(true)} title="从模板新建（周报 / 读书笔记 / 项目拆解 / OKR / 会议纪要）">
-            <Icon name="layers" />
-            模板
-          </button>
-          <button onClick={() => openFromDialog()} title="打开 XMind 文件（Ctrl+O）">
+        <span className="topbar-divider" />
+
+        <div className="file-menu-wrap" ref={fileMenuRef}>
+          <button
+            className={`file-menu-btn${fileMenuOpen ? ' on' : ''}`}
+            onClick={() => setFileMenuOpen((v) => !v)}
+            aria-haspopup="menu"
+            aria-expanded={fileMenuOpen}
+            title="文件操作：新建 / 模板 / 打开 / 导入大纲 / 另存为"
+          >
             <Icon name="folderOpen" />
-            打开
+            文件
+            <Icon name="chevronDown" size={12} style={{ opacity: 0.55 }} />
           </button>
-          <button onClick={() => void useStore.getState().importOutline()} title="从 Markdown / OPML 大纲导入为新脑图">
-            <Icon name="layers" />
-            导入大纲
-          </button>
-          <button className="primary" onClick={() => save(false)} disabled={!hasDoc} title="保存（Ctrl+S）">
-            <Icon name="save" />
-            保存
-          </button>
-          <button onClick={() => save(true)} disabled={!hasDoc} title="另存为（Ctrl+Shift+S）">
-            <Icon name="saveAs" />
-            另存为
-          </button>
+          {fileMenuOpen && (
+            <div className="file-menu" role="menu">
+              <button
+                className="file-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setFileMenuOpen(false)
+                  newDoc()
+                }}
+              >
+                <Icon name="filePlus" />
+                <span className="file-menu-label">新建</span>
+                <kbd>Ctrl+N</kbd>
+              </button>
+              <button
+                className="file-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setFileMenuOpen(false)
+                  setTemplateOpen(true)
+                }}
+                title="从模板新建（周报 / 读书笔记 / 项目拆解 / OKR / 会议纪要）"
+              >
+                <Icon name="layers" />
+                <span className="file-menu-label">从模板新建</span>
+              </button>
+              <button
+                className="file-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setFileMenuOpen(false)
+                  openFromDialog()
+                }}
+              >
+                <Icon name="folderOpen" />
+                <span className="file-menu-label">打开</span>
+                <kbd>Ctrl+O</kbd>
+              </button>
+              <button
+                className="file-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setFileMenuOpen(false)
+                  void useStore.getState().importOutline()
+                }}
+              >
+                <Icon name="fileText" />
+                <span className="file-menu-label">导入大纲</span>
+                <span className="file-menu-hint">Markdown / OPML</span>
+              </button>
+              <div className="file-menu-sep" />
+              <button
+                className="file-menu-item"
+                role="menuitem"
+                disabled={!hasDoc}
+                onClick={() => {
+                  setFileMenuOpen(false)
+                  save(true)
+                }}
+              >
+                <Icon name="saveAs" />
+                <span className="file-menu-label">另存为</span>
+                <kbd>Ctrl+Shift+S</kbd>
+              </button>
+            </div>
+          )}
         </div>
+
+        <button className="primary topbar-save" onClick={() => save(false)} disabled={!hasDoc} title="保存（Ctrl+S）">
+          <Icon name="save" />
+          保存
+        </button>
 
         <span className="topbar-divider" />
 

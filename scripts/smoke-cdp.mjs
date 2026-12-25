@@ -147,6 +147,34 @@ async function main() {
     results.initialTopics = await js(`(() => { const s = window.__xmindStore.getState(); const sheet = s.doc.sheets.find(x => x.id === s.doc.activeSheetId); return 1 + sheet.root.children.length })()`)
     await shot('1-initial')
 
+    // 1.0) 顶部菜单栏：文件操作合并为一个下拉菜单 + 独立保存按钮
+    results.topbarLayout = await js(`(async () => {
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const titlebar = document.querySelector('.titlebar');
+      if (!titlebar) return 'no-titlebar';
+      const menuBtn = titlebar.querySelector('.file-menu-btn');
+      const saveBtn = titlebar.querySelector('.topbar-save');
+      if (!menuBtn || !saveBtn) return 'missing-controls';
+      const oldActions = titlebar.querySelectorAll('.file-actions').length;
+      menuBtn.click();
+      await wait(180);
+      const menu = titlebar.querySelector('.file-menu');
+      const labels = menu ? [...menu.querySelectorAll('.file-menu-item')].map(b => b.textContent.replace(/\\s+/g, ' ').trim()) : [];
+      const menuOk = !!menu && labels.length === 5 &&
+        labels.some(t => t.startsWith('新建')) && labels.some(t => t.includes('模板')) &&
+        labels.some(t => t.startsWith('打开')) && labels.some(t => t.includes('导入大纲')) &&
+        labels.some(t => t.startsWith('另存为'));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(180);
+      const closed = !titlebar.querySelector('.file-menu');
+      return oldActions === 0 && menuOk && closed ? 'ok:' + labels.length : JSON.stringify({ oldActions, menuOk, closed, labels });
+    })()`)
+    await js(`(() => { document.querySelector('.titlebar .file-menu-btn')?.click(); return true })()`)
+    await sleep(300)
+    await shot('1b-file-menu')
+    await js(`(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true })()`)
+    await sleep(160)
+
     // 1) 通过工具栏添加子节点
     results.afterAddChild = await js(`(async () => {
       const setVal = (el, v) => { const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
@@ -642,10 +670,13 @@ async function main() {
       // 切回浅色主题，验证浅色下彩色节点的标签/任务行/徽标显示
       s().setTheme('classic');
       await wait(220);
-      // 模板选择器 UI
-      const tplBtn = [...document.querySelectorAll('.titlebar button')].find(b => b.textContent.trim() === '模板');
-      tplBtn?.click();
-      await wait(220);
+      // 模板选择器 UI（标题栏「文件」下拉菜单 -> 从模板新建）
+      const menuBtn = document.querySelector('.titlebar .file-menu-btn');
+      menuBtn?.click();
+      await wait(200);
+      const tplItem = [...document.querySelectorAll('.file-menu .file-menu-item')].find(b => b.textContent.includes('模板'));
+      tplItem?.click();
+      await wait(260);
       const modal = document.querySelector('.template-modal');
       out.templateUi = !!modal && modal.querySelectorAll('.template-card').length >= 5;
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

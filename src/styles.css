@@ -116,9 +116,9 @@ textarea:focus {
 .titlebar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 48px;
-  padding: 0 14px;
+  gap: 6px;
+  height: 50px;
+  padding: 0 12px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -129,7 +129,7 @@ textarea:focus {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-right: 4px;
+  margin-right: 2px;
 }
 
 .brand-mark {
@@ -156,9 +156,9 @@ textarea:focus {
 
 .topbar-divider {
   width: 1px;
-  height: 22px;
+  height: 20px;
   background: var(--border);
-  margin: 0 2px;
+  margin: 0 3px;
   flex-shrink: 0;
 }
 
@@ -328,43 +328,164 @@ textarea:focus {
   box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.22);
 }
 
-.file-actions {
+.file-menu-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.file-menu-btn {
+  height: 30px;
+  padding: 0 9px;
+  gap: 5px;
+  background: var(--panel-2);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.file-menu-btn:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--panel-2);
+}
+
+.file-menu-btn.on {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--accent);
+}
+
+.file-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 120;
+  min-width: 232px;
+  padding: 6px;
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  box-shadow: 0 14px 36px rgba(15, 18, 26, 0.2);
+  animation: popIn 0.12s ease-out;
+}
+
+.file-menu-item {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 9px;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.file-menu-item:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+}
+
+.file-menu-item svg {
+  color: var(--text-dim);
+}
+
+.file-menu-item:hover:not(:disabled) svg {
+  color: var(--accent);
+}
+
+.file-menu-label {
+  flex: 1;
+}
+
+.file-menu-item kbd {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text-faint);
+  font-family: inherit;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.file-menu-item:hover:not(:disabled) kbd {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+  color: var(--accent);
+}
+
+.file-menu-hint {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.file-menu-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border);
+}
+
+.topbar-save {
+  height: 30px;
+  padding: 0 12px;
+  font-weight: 600;
 }
 
 .history-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 .icon-btn {
   padding: 5px 7px;
 }
 
+.history-actions .icon-btn {
+  height: 30px;
+  padding: 0 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.history-actions .icon-btn:hover:not(:disabled) {
+  background: var(--panel-2);
+  border-color: transparent;
+  color: var(--text);
+}
+
 .select-field {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .select-label {
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: 11.5px;
   white-space: nowrap;
 }
 
 .select-field select {
-  padding: 5px 6px;
+  height: 30px;
+  padding: 0 6px 0 9px;
   background: var(--panel-2);
   border-color: transparent;
   font-size: 12.5px;
+  cursor: pointer;
 }
 
 .select-field select:hover {
   border-color: var(--border);
+}
+
+.select-field:hover .select-label {
+  color: var(--text-dim);
 }
 
 .theme-dot {
@@ -718,12 +839,23 @@ kbd {
 }
 
 .titlebar .style-picker-wrap > button {
-  padding: 5px 9px;
+  height: 30px;
+  padding: 0 10px;
+  background: var(--panel-2);
+  border-color: transparent;
+  font-weight: 600;
 }
 
+.titlebar .style-picker-wrap > button:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--panel-2);
+}
+
+.titlebar .style-picker-wrap > button.on,
 .style-picker-wrap > button.on {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--accent);
 }
 
 .titlebar .style-popover {
@@ -2035,10 +2167,19 @@ kbd {
 /* 在线更新 */
 .update-check-btn {
   flex-shrink: 0;
-  padding: 4px 9px;
+  height: 30px;
+  padding: 0 9px;
   font-size: 12px;
   white-space: nowrap;
-  color: var(--text-dim);
+  color: var(--text-faint);
+  background: transparent;
+  border-color: transparent;
+}
+
+.update-check-btn:hover:not(:disabled) {
+  background: var(--panel-2);
+  border-color: transparent;
+  color: var(--text);
 }
 
 .update-check-btn.has-update {
@@ -2046,6 +2187,12 @@ kbd {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
   color: var(--accent);
   font-weight: 600;
+}
+
+.update-check-btn.has-update:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--accent);
 }
 
 .update-modal {

@@ -8,7 +8,18 @@ $dstDir = '__DST_DIR__'
 $zip = '__ZIP__'
 $script = '__SCRIPT__'
 $workDir = '__WORK_DIR__'
-$bak = Join-Path $env:TEMP 'minmap-old-exe.bak'
+$tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
+$workFull = ''
+if ($workDir) {
+  $candidate = [System.IO.Path]::GetFullPath($workDir)
+  $leaf = Split-Path -Leaf $candidate
+  $parent = Split-Path -Parent $candidate
+  if ($leaf -like 'minmap-update-*' -and $parent -and ($parent.TrimEnd('\') + '\') -ieq $tempRoot) {
+    $workFull = $candidate
+  }
+}
+# 备份只放在本次更新的临时目录内，避免与其他文件同名
+$bak = if ($workFull) { Join-Path $workFull 'old-exe.bak' } else { Join-Path $tempRoot 'minmap-old-exe.bak' }
 
 try {
   $p = Get-Process -Id $pidToWait -ErrorAction SilentlyContinue
@@ -20,7 +31,7 @@ try {
   try {
     $dirItem = Get-Item -LiteralPath $dstDir -ErrorAction Stop
     if ($dirItem.Name -match '^Minmap-\d+\.\d+\.\d+-win-x64$' -and $dirItem.Parent) {
-      $targetName = 'Minmap'
+      $targetName = 'Minmap-win-x64'
       $parentPath = $dirItem.Parent.FullName
       $targetDir = Join-Path $parentPath $targetName
       if (-not (Test-Path -LiteralPath $targetDir)) {
@@ -59,20 +70,10 @@ try {
 
 Start-Sleep -Seconds 2
 try {
-  if (Test-Path -LiteralPath $srcExe) {
-    Remove-Item -LiteralPath (Split-Path -Parent $srcExe) -Recurse -Force -ErrorAction SilentlyContinue
-  }
-  Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue
-  # 安全限制：只允许清理系统临时目录下、名字符合 minmap-update-* 的目录
-  $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
-  if ($workDir) {
-    $fullWork = [System.IO.Path]::GetFullPath($workDir)
-    $leaf = Split-Path -Leaf $fullWork
-    $parent = [System.IO.Path]::GetDirectoryName($fullWork)
-    if ($leaf -like 'minmap-update-*' -and $parent -and ($parent.TrimEnd('\') + '\') -ieq $tempRoot -and (Test-Path -LiteralPath $fullWork)) {
-      Remove-Item -LiteralPath $fullWork -Recurse -Force -ErrorAction SilentlyContinue
-    }
+  # 安全限制：只清理系统临时目录下、名字符合 minmap-update-* 的本次更新临时目录（zip、脚本、备份都在其中）
+  if ($workFull -and (Test-Path -LiteralPath $workFull)) {
+    Remove-Item -LiteralPath $workFull -Recurse -Force -ErrorAction SilentlyContinue
+  } elseif (-not $workFull) {
+    Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue
   }
 } catch {}

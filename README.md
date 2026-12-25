@@ -143,7 +143,7 @@
 
 | 产物 | 说明 |
 | :--- | :--- |
-| `Minmap.zip` | 便携版，解压后进入 `Minmap` 文件夹直接运行 `Minmap.exe`，无需安装（版本号见 Release 标签） |
+| `Minmap-win-x64.zip` | Windows x64 便携版，解压后进入 `Minmap-win-x64` 文件夹直接运行 `Minmap.exe`，无需安装（版本号见 Release 标签） |
 
 系统要求：Windows 10 / 11（x64），系统自带或已安装 Microsoft Edge WebView2 Runtime。
 
@@ -210,8 +210,8 @@ npm run release  # 构建 Release 并打包便携版
 
 `npm run release` 调用 [scripts/build.ps1](scripts/build.ps1)，产物输出到 `release/`：
 
-- `Minmap/`（`Minmap.exe` + `WebView2Loader.dll`）
-- `Minmap.zip`（及同名 `.sha256` 校验文件，上传 Release 时两者都要带上）
+- `Minmap-win-x64/`（`Minmap.exe` + `WebView2Loader.dll`）
+- `Minmap-win-x64.zip`（及同名 `.sha256` 校验文件，上传 Release 时两者都要带上）
 
 > 脚本默认使用项目内 `.toolchain` 下的 MinGW 工具链；使用 MSVC 工具链时可直接运行 `npx tauri build`。
 >

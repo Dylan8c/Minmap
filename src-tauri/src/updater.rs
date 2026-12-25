@@ -13,7 +13,7 @@ use std::os::windows::process::CommandExt;
 
 const REPO: &str = "Dylan8c/Minmap";
 /// 便携包固定文件名（不含版本号，版本号由 Release tag 体现），便于在线更新与目录名保持稳定
-const PORTABLE_ASSET_NAME: &str = "Minmap.zip";
+const PORTABLE_ASSET_NAME: &str = "Minmap-win-x64.zip";
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -185,10 +185,10 @@ fn is_minmap_update_dir_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
 }
 
-/// 清理上次更新异常中断残留的临时目录/备份。
+/// 清理上次更新异常中断残留的临时目录。
 /// 安全限制：
 /// - 只扫描系统临时目录的直接子项，不递归任何用户目录；
-/// - 目录名必须严格匹配 `minmap-update-<版本>-<纯数字时间戳>`，文件仅限固定的 `minmap-old-exe.bak`；
+/// - 目录名必须严格匹配 `minmap-update-<版本>-<纯数字时间戳>`；
 /// - 跳过符号链接/重解析点，且 realpath 的父目录必须仍是系统临时目录；
 /// - 只清理最后修改时间超过 1 小时的项，避免影响正在进行的更新。
 fn cleanup_stale_update_files() {
@@ -201,9 +201,7 @@ fn cleanup_stale_update_files() {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        let is_update_dir = is_minmap_update_dir_name(&name);
-        let is_old_bak = name == "minmap-old-exe.bak";
-        if !is_update_dir && !is_old_bak {
+        if !is_minmap_update_dir_name(&name) {
             continue;
         }
         let path = temp.join(&name);
@@ -222,7 +220,7 @@ fn cleanup_stale_update_files() {
                 continue;
             }
         }
-        if is_update_dir != meta.is_dir() || is_old_bak != meta.is_file() {
+        if !meta.is_dir() {
             continue;
         }
         // 双重确认解析后的真实路径直接位于系统临时目录下
@@ -242,11 +240,7 @@ fn cleanup_stale_update_files() {
         if !stale {
             continue;
         }
-        if is_update_dir {
-            let _ = fs::remove_dir_all(&path);
-        } else {
-            let _ = fs::remove_file(&path);
-        }
+        let _ = fs::remove_dir_all(&path);
     }
 }
 
@@ -536,7 +530,7 @@ mod tests {
         )
         .unwrap();
         let text = fs::read_to_string(&script).unwrap();
-        assert!(text.contains("$targetName = 'Minmap'"));
+        assert!(text.contains("$targetName = 'Minmap-win-x64'"));
         assert!(text.contains("Rename-Item -LiteralPath $dstDir -NewName $targetName"));
         assert!(!text.contains("__NEW_VERSION__"));
         let _ = fs::remove_dir_all(&dir);
@@ -561,7 +555,7 @@ mod tests {
     fn parse_sha256_file() {
         // sha256("abc") 的标准测试向量
         let hash = parse_expected_sha256(
-            "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  Minmap.zip\n",
+            "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  Minmap-win-x64.zip\n",
         )
         .unwrap();
         assert_eq!(
@@ -587,10 +581,10 @@ mod tests {
         assert!(info.available);
         assert_eq!(info.version, "0.2.0");
         assert_eq!(info.name, "Minmap v0.2.0");
-        assert_eq!(info.asset_name.as_deref(), Some("Minmap.zip"));
+        assert_eq!(info.asset_name.as_deref(), Some("Minmap-win-x64.zip"));
         assert_eq!(
             info.download_url.as_deref(),
-            Some("https://github.com/Dylan8c/Minmap/releases/download/v0.2.0/Minmap.zip")
+            Some("https://github.com/Dylan8c/Minmap/releases/download/v0.2.0/Minmap-win-x64.zip")
         );
         assert!(info.notes.contains("更新说明"));
         assert!(info.notes.contains("支持备注预览"));

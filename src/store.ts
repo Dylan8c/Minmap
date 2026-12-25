@@ -81,7 +81,8 @@ function normalizeDoc(doc: MapDoc): MapDoc {
       const clean: Sheet = {
         id: s.id,
         title: s.title || '画布',
-        structure: s.structure || 'logical-right',
+        // 兼容 0.2.4 期间保存的 branch 结构，统一归并为思维导图
+        structure: ((s.structure as string | undefined) === 'branch' ? 'mindmap' : s.structure || 'logical-right') as LayoutMode,
         root: normalizeTopic(s.root),
       }
       if (s.edgeStyle === 'straight' || s.edgeStyle === 'elbow') clean.edgeStyle = s.edgeStyle

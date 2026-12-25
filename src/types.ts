@@ -1,4 +1,4 @@
-export type LayoutMode = 'logical-right' | 'logical-left' | 'mindmap' | 'org' | 'branch'
+export type LayoutMode = 'logical-right' | 'logical-left' | 'mindmap' | 'org'
 
 /** 连线样式：曲线 / 直线 / 折线 */
 export type EdgeStyle = 'curve' | 'straight' | 'elbow'

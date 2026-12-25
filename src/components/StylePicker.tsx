@@ -12,7 +12,6 @@ const STRUCT_OPTIONS: { value: LayoutMode; label: string }[] = [
   { value: 'logical-right', label: '逻辑图（向右）' },
   { value: 'logical-left', label: '逻辑图（向左）' },
   { value: 'mindmap', label: '思维导图' },
-  { value: 'branch', label: '树枝状' },
   { value: 'org', label: '组织结构图' },
 ]
 

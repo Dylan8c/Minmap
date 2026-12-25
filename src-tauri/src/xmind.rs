@@ -180,19 +180,18 @@ pub fn structure_from_class(cls: &str) -> &'static str {
 pub fn structure_to_class(mode: &str) -> &'static str {
     match mode {
         "logical-left" => "org.xmind.ui.logic.left",
-        "mindmap" | "branch" => "org.xmind.ui.map.unbalanced",
+        "mindmap" => "org.xmind.ui.map.unbalanced",
         "org" => "org.xmind.ui.org-chart.down",
         _ => "org.xmind.ui.logic.right",
     }
 }
 
-/// 解析本应用自定义的布局结构字段（树枝状在 XMind 中无对应结构，用自定义字段保留）
+/// 解析本应用自定义的布局结构字段；兼容旧版 branch 结构并归并为思维导图
 fn layout_from_custom(name: &str) -> Option<&'static str> {
     match name {
         "logical-right" => Some("logical-right"),
         "logical-left" => Some("logical-left"),
-        "mindmap" => Some("mindmap"),
-        "branch" => Some("branch"),
+        "mindmap" | "branch" => Some("mindmap"),
         "org" => Some("org"),
         _ => None,
     }
@@ -1083,10 +1082,6 @@ pub fn serialize_xmind(doc: &MapDoc) -> Result<HashMap<String, Vec<u8>>, String>
                 "rootTopic".to_string(),
                 topic_to_json(&s.root, Some(&s.structure)),
             );
-            if s.structure == "branch" {
-                // XMind 不识别树枝状，写回 map 结构，同时保留自定义字段让本应用重新打开仍是树枝状
-                obj.insert("minmapStructure".to_string(), json!("branch"));
-            }
             if let Some(es) = &s.edge_style {
                 if !es.is_empty() {
                     obj.insert("minmapEdgeStyle".to_string(), json!(es));
@@ -1224,7 +1219,8 @@ mod tests {
         let sheets = parse_content_json(legacy).unwrap();
         assert_eq!(sheets[0].edge_style.as_deref(), Some("elbow"));
         assert_eq!(sheets[0].edge_width, Some(3.2));
-        assert_eq!(sheets[0].structure, "branch");
+        // 旧版 branch 结构归并为思维导图
+        assert_eq!(sheets[0].structure, "mindmap");
         let child = &sheets[0].root.children[0];
         assert_eq!(child.task.as_ref().unwrap().done, Some(true));
         let legacy_style = child.style.as_ref().unwrap();
@@ -1236,6 +1232,7 @@ mod tests {
         let content = String::from_utf8(entries["content.json"].clone()).unwrap();
         // 生成的 content.json 里不能再出现带冒号的自定义字段，XMind 会把样式属性当 XML 属性导致命名空间报错
         assert!(!content.contains("minmap:"), "content.json 不应包含 minmap: 前缀字段：{content}");
+        assert!(!content.contains("minmapStructure"), "不再写入冗余的树枝状自定义字段");
         assert!(content.contains("minmapShape"));
         assert!(content.contains("minmapBranchColor"));
 
@@ -1247,7 +1244,7 @@ mod tests {
         assert_eq!(reparsed[0].root.children[0].task.as_ref().unwrap().done, Some(true));
         assert_eq!(reparsed[0].edge_style.as_deref(), Some("elbow"));
         assert_eq!(reparsed[0].edge_width, Some(3.2));
-        assert_eq!(reparsed[0].structure, "branch");
+        assert_eq!(reparsed[0].structure, "mindmap");
     }
 
     #[test]

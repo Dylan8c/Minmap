@@ -328,7 +328,7 @@ async function main() {
       return same && cross && restored ? 'ok' : JSON.stringify({ same, cross, restored });
     })()`)
 
-    // 5) 切换结构（在样式弹层内操作）：验证树枝状、连线粗细与思维导图
+    // 5) 切换结构（在样式弹层内操作）：不应再有重复的树枝状选项，验证思维导图与连线粗细
     results.structure = await js(`(async () => {
       const wait = (ms) => new Promise(r => setTimeout(r, ms));
       const styleBtn = document.querySelector('.titlebar .style-picker-wrap > button');
@@ -341,20 +341,17 @@ async function main() {
       const setVal = (el, v) => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('change', { bubbles: true })); };
       const sheetNow = () => { const s = window.__xmindStore.getState(); return s.doc.sheets.find(x => x.id === s.doc.activeSheetId); };
       const hasBranch = [...sel.options].some(o => o.value === 'branch');
-      setVal(sel, 'branch');
-      await wait(400);
-      const branchOk = sheetNow().structure === 'branch';
+      setVal(sel, 'mindmap');
+      await wait(300);
       const widthSel = [...pop.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === '3.2'));
       if (widthSel) setVal(widthSel, '3.2');
       await wait(220);
       const widthOk = sheetNow().edgeWidth === 3.2;
-      setVal(sel, 'mindmap');
-      await wait(400);
       styleBtn.click();
       await wait(150);
       const sh = sheetNow();
-      const allOk = hasBranch && branchOk && widthOk && sh.structure === 'mindmap' && sh.edgeWidth === 3.2;
-      return allOk ? 'ok:branch+width' : JSON.stringify({ hasBranch, branchOk, widthOk, structure: sh.structure, edgeWidth: sh.edgeWidth });
+      const allOk = !hasBranch && widthOk && sh.structure === 'mindmap' && sh.edgeWidth === 3.2;
+      return allOk ? 'ok:mindmap+width' : JSON.stringify({ hasBranch, widthOk, structure: sh.structure, edgeWidth: sh.edgeWidth });
     })()`)
     await sleep(500)
     await shot('3-mindmap-structure')
@@ -675,7 +672,7 @@ async function main() {
       const styledTopic = sh0.root.children.find(c => c.title === '功能设计');
       cur0.setTopicIcon(styledTopic.id, '✅');
       cur0.setEdgeWidth(3.2);
-      cur0.setStructure('branch');
+      cur0.setStructure('mindmap');
       await wait(180);
       const cur = window.__xmindStore.getState();
       const tabs = cur.tabs.map(t => t.id === cur.activeTabId ? { ...t, path: ${JSON.stringify(savedOut)}, fileLabel: 'saved-roundtrip' } : t);
@@ -696,10 +693,10 @@ async function main() {
       const metaReOk = !!(childRe && childRe.note === 'replaced note' && childRe.href === 'https://example.com' && Array.isArray(childRe.labels) && childRe.labels.length === 2);
       const styleReOk = !!(childRe && childRe.style && childRe.style.shape === 'pill' && childRe.offsetX === 8);
       const decorReOk = s0.edgeStyle === 'elbow' && (s0.relationships || []).length === 1 && (s0.boundaries || []).length === 1 && (s0.summaries || []).length === 1;
-      const branchReOk = s0.structure === 'branch' && s0.edgeWidth === 3.2;
+      const mindmapReOk = s0.structure === 'mindmap' && s0.edgeWidth === 3.2;
       const recent = await window.api.recentList();
-      const allOk = rootOk && orgOk && foldedOk && iconOk && metaReOk && styleReOk && decorReOk && branchReOk && recent.length > 0;
-      return (allOk ? 'ok' : 'bad') + ':' + JSON.stringify({ rootOk, orgOk, foldedOk, iconOk, metaReOk, styleReOk, decorReOk, branchReOk, recent: recent.length });
+      const allOk = rootOk && orgOk && foldedOk && iconOk && metaReOk && styleReOk && decorReOk && mindmapReOk && recent.length > 0;
+      return (allOk ? 'ok' : 'bad') + ':' + JSON.stringify({ rootOk, orgOk, foldedOk, iconOk, metaReOk, styleReOk, decorReOk, mindmapReOk, recent: recent.length });
     })()`)
 
     // 8.4) 最近文件顺序：重新打开已存在的最近文件不应改变其排序

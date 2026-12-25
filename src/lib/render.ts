@@ -422,8 +422,8 @@ export function edgeGeometry(
   const y1 = from.y + from.h / 2
   const x2 = left ? to.x + to.w : to.x
   const y2 = to.y + to.h / 2
-  if (mode === 'branch' && edgeStyle === 'curve') {
-    // 树枝状：沿贝塞尔中心线生成从粗到细的带状路径
+  if (mode === 'mindmap' && edgeStyle === 'curve') {
+    // 思维导图：沿贝塞尔中心线生成从粗到细的树枝状带宽路径
     const mx = (x1 + x2) / 2
     const wStart = from.depth === 0 ? base * 2 : from.depth === 1 ? base * 1.35 : base * 0.95
     const wEnd = from.depth === 0 ? base * 0.85 : from.depth === 1 ? base * 0.6 : base * 0.45
@@ -458,8 +458,7 @@ export function edgeGeometry(
     const mx = (x1 + x2) / 2
     d = `M${fmt(x1)} ${fmt(y1)} C${fmt(mx)} ${fmt(y1)} ${fmt(mx)} ${fmt(y2)} ${fmt(x2)} ${fmt(y2)}`
   }
-  const branch = mode === 'branch'
-  const width = from.depth === 0 ? base * (branch ? 1.6 : 1.25) : base * (branch ? 1.15 : 1)
+  const width = from.depth === 0 ? base * 1.25 : base
   return { d, fill: false, width }
 }
 
@@ -953,7 +952,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
         ctx.fillStyle = hexToRgba(color, 0.95)
         ctx.font = '600 11px "Segoe UI", "Microsoft YaHei", sans-serif'
         ctx.textBaseline = 'middle'
-        const rootSplit = (layout.mode === 'mindmap' || layout.mode === 'branch') && box.depth === 0
+        const rootSplit = layout.mode === 'mindmap' && box.depth === 0
         const side = layout.mode === 'org' || rootSplit ? 1 : box.dir < 0 ? -1 : 1
         const tx = layout.mode === 'org' || rootSplit ? p.x + 12 : side > 0 ? p.x + 12 : p.x - 12
         if (layout.mode === 'org' || rootSplit) {

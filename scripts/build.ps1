@@ -105,7 +105,9 @@ try {
 
   $releaseDir = Join-Path $projectRoot 'release'
   New-Item -ItemType Directory -Force $releaseDir | Out-Null
-  $dirName = "Minmap-$target-win-x64"
+  # 目录与压缩包使用固定文件名（版本号由 GitHub Release tag 与程序内部版本体现），
+  # 这样解压目录不会因版本升级而过期，在线更新也不需要重命名文件夹
+  $dirName = 'Minmap-win-x64'
   $outDir = Join-Path $releaseDir $dirName
   if (Test-Path -LiteralPath $outDir) {
     try {

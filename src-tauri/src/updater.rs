@@ -12,6 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use std::os::windows::process::CommandExt;
 
 const REPO: &str = "Dylan8c/Minmap";
+/// 便携包固定文件名（不含版本号，版本号由 Release tag 体现），便于在线更新与目录名保持稳定
+const PORTABLE_ASSET_NAME: &str = "Minmap-win-x64-portable.zip";
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -134,11 +136,9 @@ pub fn update_info_from_atom(current: &str, xml: &str) -> Result<UpdateInfo, Str
         .map(html_to_text)
         .unwrap_or_default();
 
-    // 便携包命名由打包脚本固定生成：Minmap-<version>-win-x64-portable.zip
-    let asset_name = format!("Minmap-{version}-win-x64-portable.zip");
-    let download_url = format!(
-        "https://github.com/{REPO}/releases/download/{tag}/{asset_name}"
-    );
+    // 便携包使用固定文件名，版本号通过 Release tag 区分
+    let asset_name = PORTABLE_ASSET_NAME.to_string();
+    let download_url = format!("https://github.com/{REPO}/releases/download/{tag}/{asset_name}");
     let available = is_newer(&version, current);
     Ok(UpdateInfo {
         available,
@@ -343,6 +343,15 @@ fn ps_quote(path: &Path) -> String {
     path.to_string_lossy().replace('\'', "''")
 }
 
+/// 更新目录名只允许安全的版本字符，避免被用来拼出意外路径
+fn is_safe_folder_version(version: &str) -> bool {
+    !version.is_empty()
+        && !version.contains("..")
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+}
+
 #[cfg(windows)]
 fn write_update_script(
     script_path: &Path,
@@ -378,6 +387,10 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
     if !url.starts_with(&prefix) {
         return Err("更新地址无效：仅允许从 Minmap 官方 GitHub Release 下载".to_string());
     }
+    let folder_version = version.trim().trim_start_matches(['v', 'V']);
+    if !is_safe_folder_version(folder_version) {
+        return Err(format!("更新版本号无效：{version}"));
+    }
     let current_exe = std::env::current_exe().map_err(|e| format!("获取程序路径失败：{e}"))?;
     let dst_dir = current_exe
         .parent()
@@ -390,7 +403,7 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
     let dst_exe = dst_dir.join(&dst_name);
 
     cleanup_stale_update_files();
-    let work_dir = std::env::temp_dir().join(format!("minmap-update-{}-{}", version, now_ms()));
+    let work_dir = std::env::temp_dir().join(format!("minmap-update-{}-{}", folder_version, now_ms()));
     fs::create_dir_all(&work_dir).map_err(|e| format!("创建更新临时目录失败：{e}"))?;
     let result = (|| -> Result<(), String> {
         let zip_path = work_dir.join("update.zip");
@@ -497,6 +510,39 @@ mod tests {
     }
 
     #[test]
+    fn folder_version_safety() {
+        assert!(is_safe_folder_version("0.2.1"));
+        assert!(is_safe_folder_version("0.2.1-beta.1"));
+        assert!(!is_safe_folder_version(""));
+        assert!(!is_safe_folder_version("../evil"));
+        assert!(!is_safe_folder_version("0.2.1/../../x"));
+        assert!(!is_safe_folder_version("0.2.1\\x"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn update_script_contains_folder_rename() {
+        let dir = std::env::temp_dir().join(format!("minmap-test-script-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let script = dir.join("apply-update.ps1");
+        write_update_script(
+            &script,
+            123,
+            Path::new("C:/tmp/new/Minmap.exe"),
+            None,
+            Path::new("C:/apps/Minmap-0.2.0-win-x64/Minmap.exe"),
+            Path::new("C:/apps/Minmap-0.2.0-win-x64"),
+            Path::new("C:/tmp/minmap-update/update.zip"),
+        )
+        .unwrap();
+        let text = fs::read_to_string(&script).unwrap();
+        assert!(text.contains("$targetName = 'Minmap-win-x64'"));
+        assert!(text.contains("Rename-Item -LiteralPath $dstDir -NewName $targetName"));
+        assert!(!text.contains("__NEW_VERSION__"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn update_dir_name_safety() {
         assert!(is_minmap_update_dir_name("minmap-update-0.2.0-1735000000000"));
         assert!(is_minmap_update_dir_name(
@@ -541,10 +587,10 @@ mod tests {
         assert!(info.available);
         assert_eq!(info.version, "0.2.0");
         assert_eq!(info.name, "Minmap v0.2.0");
-        assert_eq!(info.asset_name.as_deref(), Some("Minmap-0.2.0-win-x64-portable.zip"));
+        assert_eq!(info.asset_name.as_deref(), Some("Minmap-win-x64-portable.zip"));
         assert_eq!(
             info.download_url.as_deref(),
-            Some("https://github.com/Dylan8c/Minmap/releases/download/v0.2.0/Minmap-0.2.0-win-x64-portable.zip")
+            Some("https://github.com/Dylan8c/Minmap/releases/download/v0.2.0/Minmap-win-x64-portable.zip")
         );
         assert!(info.notes.contains("更新说明"));
         assert!(info.notes.contains("支持备注预览"));

@@ -1,6 +1,6 @@
 import type { GraphLayout, NodeBox } from './layout'
 import type { EdgeStyle, NodeShape, Sheet, ThemePalette } from '../types'
-import { branchColor, boxFill, boxTextColor, subtreeBounds } from './render'
+import { branchColor, boxFill, boxTextColor, contrastText, hexToRgba, subtreeBounds } from './render'
 
 const FONT_FAMILY = "'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif"
 const EMOJI_FAMILY = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif"
@@ -269,15 +269,26 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
       const top = box.y + box.padY + box.lines.length * box.lineHeight + box.labelHeight
       const cbox = { x: box.x + box.padX, y: top + (box.taskRowHeight - 14) / 2, w: 14, h: 14 }
       const cy = cbox.y + 7
+      // 与画布渲染保持一致：有填充底色的节点使用高对比前景色
+      const hasSurfaceFill = shape !== 'underline' && (box.depth <= 1 || !!box.topic.style?.fill)
+      const accent = hasSurfaceFill ? textColor : color
+      const trackColor = hasSurfaceFill
+        ? hexToRgba(accent, 0.32)
+        : hexToRgba(color, palette.dark ? 0.24 : 0.18)
+      const idleBoxBg = hasSurfaceFill
+        ? hexToRgba(accent, 0.24)
+        : palette.dark
+          ? 'rgba(255,255,255,0.06)'
+          : '#ffffff'
+      const muted = hasSurfaceFill ? hexToRgba(accent, 0.88) : palette.dark ? '#a8b3cf' : '#6b7488'
       out.push(
-        `<rect x="${cbox.x}" y="${cbox.y}" width="14" height="14" rx="4" fill="${task.done ? color : palette.dark ? 'rgba(255,255,255,0.06)' : '#ffffff'}" stroke="${color}" stroke-opacity="${task.done ? 1 : 0.7}" stroke-width="1.4"/>`,
+        `<rect x="${cbox.x}" y="${cbox.y}" width="14" height="14" rx="4" fill="${task.done ? accent : idleBoxBg}" stroke="${accent}" stroke-opacity="${task.done ? 1 : 0.85}" stroke-width="1.4"/>`,
       )
       if (task.done) {
         out.push(
-          `<path d="M${cbox.x + 3.2} ${cy} L${cbox.x + 6} ${cbox.y + 9.8} L${cbox.x + 10.8} ${cbox.y + 4.4}" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
+          `<path d="M${cbox.x + 3.2} ${cy} L${cbox.x + 6} ${cbox.y + 9.8} L${cbox.x + 10.8} ${cbox.y + 4.4}" fill="none" stroke="${hasSurfaceFill ? fill : contrastText(color)}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
         )
       }
-      const muted = palette.dark ? '#93a0bb' : '#8a94a8'
       const dueText = task.due ? shortDue(task.due) : ''
       const assigneeText = task.assignee ? `@${task.assignee}` : ''
       let chipsLeft = box.x + box.w - box.padX
@@ -288,24 +299,25 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
       }
       if (assigneeText) {
         chipsLeft -= textWidth(assigneeText, 10)
-        out.push(`<text x="${chipsLeft}" y="${cy + 3.4}" ${textAttrs(10, false, false, color)}>${esc(assigneeText)}</text>`)
+        const assigneeColor = hasSurfaceFill ? accent : hexToRgba(color, palette.dark ? 0.95 : 0.9)
+        out.push(`<text x="${chipsLeft}" y="${cy + 3.4}" ${textAttrs(10, false, false, assigneeColor)}>${esc(assigneeText)}</text>`)
         chipsLeft -= 7
       }
       const barX = cbox.x + 21
       if (!task.done && typeof task.progress === 'number' && task.progress > 0) {
         const pctText = `${task.progress}%`
-        const pctW = textWidth(pctText, 9)
+        const pctW = textWidth(pctText, 10)
         const pctX = chipsLeft - pctW
         const barRoom = pctX - 5 - barX
         if (barRoom >= 20) {
           const barW = Math.min(64, barRoom)
-          out.push(`<rect x="${barX}" y="${cy - 2.5}" width="${barW}" height="5" rx="2.5" fill="${color}" fill-opacity="0.2"/>`)
+          out.push(`<rect x="${barX}" y="${cy - 3}" width="${barW}" height="6" rx="3" fill="${trackColor}"/>`)
           out.push(
-            `<rect x="${barX}" y="${cy - 2.5}" width="${Math.max(2, (barW * task.progress) / 100)}" height="5" rx="2.5" fill="${color}"/>`,
+            `<rect x="${barX}" y="${cy - 3}" width="${Math.max(2, (barW * task.progress) / 100)}" height="6" rx="3" fill="${accent}"/>`,
           )
         }
         if (pctX > barX) {
-          out.push(`<text x="${pctX}" y="${cy + 3.4}" ${textAttrs(9, true, false, muted)}>${esc(pctText)}</text>`)
+          out.push(`<text x="${pctX}" y="${cy + 3.4}" ${textAttrs(10, true, false, accent)}>${esc(pctText)}</text>`)
         }
       }
     }

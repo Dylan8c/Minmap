@@ -140,18 +140,27 @@ function drawTaskRow(ctx: CanvasRenderingContext2D, box: NodeBox, color: string,
   if (!task || !rect) return
   const done = !!task.done
   const cy = rect.y + rect.h / 2
+  // 有填充底色的节点（根节点 / 一级支路 / 自定义填充）使用与标题一致的高对比前景色，
+  // 避免进度条、百分比和复选框颜色与节点底色相同而看不清
+  const fill = boxFill(box, palette)
+  const hasSurfaceFill = box.topic.style?.shape !== 'underline' && (box.depth <= 1 || !!box.topic.style?.fill)
+  const accent = hasSurfaceFill ? boxTextColor(box, palette) : color
+  const trackColor = hasSurfaceFill
+    ? hexToRgba(accent, 0.32)
+    : hexToRgba(color, palette.dark ? 0.24 : 0.18)
+  const idleBoxBg = hasSurfaceFill
+    ? hexToRgba(accent, 0.24)
+    : palette.dark
+      ? 'rgba(255,255,255,0.06)'
+      : 'rgba(255,255,255,0.9)'
+  const muted = hasSurfaceFill ? hexToRgba(accent, 0.88) : palette.dark ? '#a8b3cf' : '#6b7488'
   ctx.save()
   // 勾选框
   ctx.beginPath()
   ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 4)
-  if (done) {
-    ctx.fillStyle = color
-    ctx.fill()
-  } else {
-    ctx.fillStyle = palette.dark ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.9)'
-    ctx.fill()
-  }
-  ctx.strokeStyle = done ? color : hexToRgba(color, 0.7)
+  ctx.fillStyle = done ? accent : idleBoxBg
+  ctx.fill()
+  ctx.strokeStyle = done ? accent : hasSurfaceFill ? hexToRgba(accent, 0.85) : hexToRgba(color, 0.75)
   ctx.lineWidth = 1.4
   ctx.stroke()
   if (done) {
@@ -159,7 +168,7 @@ function drawTaskRow(ctx: CanvasRenderingContext2D, box: NodeBox, color: string,
     ctx.moveTo(rect.x + 3.2, cy)
     ctx.lineTo(rect.x + 6, rect.y + 9.8)
     ctx.lineTo(rect.x + 10.8, rect.y + 4.4)
-    ctx.strokeStyle = contrastText(color)
+    ctx.strokeStyle = hasSurfaceFill ? fill : contrastText(color)
     ctx.lineWidth = 1.8
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
@@ -168,7 +177,6 @@ function drawTaskRow(ctx: CanvasRenderingContext2D, box: NodeBox, color: string,
     ctx.lineJoin = 'miter'
   }
 
-  const muted = palette.dark ? '#93a0bb' : '#8a94a8'
   // 任务行裁剪在节点范围内，避免任何情况下越界
   ctx.beginPath()
   ctx.rect(box.x + 1, box.y + 1, box.w - 2, box.h - 2)
@@ -193,7 +201,7 @@ function drawTaskRow(ctx: CanvasRenderingContext2D, box: NodeBox, color: string,
   }
   if (assigneeText) {
     chipsLeft -= assigneeW
-    ctx.fillStyle = hexToRgba(color, palette.dark ? 0.95 : 0.9)
+    ctx.fillStyle = hasSurfaceFill ? accent : hexToRgba(color, palette.dark ? 0.95 : 0.9)
     ctx.fillText(assigneeText, chipsLeft, cy)
     chipsLeft -= chipGap
   }
@@ -201,26 +209,26 @@ function drawTaskRow(ctx: CanvasRenderingContext2D, box: NodeBox, color: string,
   // 进度：百分比紧贴右侧信息左侧，进度条再占用剩余空间（放不下就不画，绝不重叠）
   const barX = rect.x + rect.w + 7
   if (!done && typeof task.progress === 'number' && task.progress > 0) {
-    ctx.font = '600 9px "Segoe UI", "Microsoft YaHei", sans-serif'
+    ctx.font = '600 10px "Segoe UI", "Microsoft YaHei", sans-serif'
     const pctText = `${task.progress}%`
     const pctW = ctx.measureText(pctText).width
     const pctX = chipsLeft - pctW
     const barRoom = pctX - 5 - barX
     if (barRoom >= 20) {
       const barW = Math.min(64, barRoom)
-      const barH = 5
+      const barH = 6
       const barY = cy - barH / 2
       ctx.beginPath()
       ctx.roundRect(barX, barY, barW, barH, barH / 2)
-      ctx.fillStyle = hexToRgba(color, 0.2)
+      ctx.fillStyle = trackColor
       ctx.fill()
       ctx.beginPath()
       ctx.roundRect(barX, barY, Math.max(2, (barW * task.progress) / 100), barH, barH / 2)
-      ctx.fillStyle = color
+      ctx.fillStyle = accent
       ctx.fill()
     }
     if (pctX > barX) {
-      ctx.fillStyle = muted
+      ctx.fillStyle = accent
       ctx.fillText(pctText, pctX, cy)
     }
   }

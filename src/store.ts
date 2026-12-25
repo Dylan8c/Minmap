@@ -895,10 +895,18 @@ export const useStore = create<AppState>((set, get) => {
         return
       }
       const merged: TopicTask = { ...(topic.task || {}), ...patch }
-      // 进度打满视为完成；取消完成时进度回落到 90，避免勾选状态与进度矛盾
       if (typeof merged.progress === 'number') merged.progress = Math.max(0, Math.min(100, Math.round(merged.progress)))
-      if (merged.progress === 100) merged.done = true
-      if (merged.done === false && merged.progress === 100) merged.progress = 90
+      // 显式取消完成时，即便进度为 100 也允许改成未完成，并把进度回落到 90；
+      // 显式标记完成时进度同步为 100；只把进度拉到 100 则自动视为完成。
+      if (patch.done === true) {
+        merged.done = true
+        merged.progress = 100
+      } else if (patch.done === false) {
+        if (merged.progress === 100) merged.progress = 90
+        merged.done = false
+      } else if (merged.progress === 100) {
+        merged.done = true
+      }
       for (const key of Object.keys(merged) as (keyof TopicTask)[]) {
         const val = merged[key]
         if (val === undefined || val === '' || val === false || val === 0) delete (merged as Record<string, unknown>)[key]

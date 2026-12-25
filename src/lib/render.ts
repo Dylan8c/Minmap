@@ -207,10 +207,12 @@ function drawTaskRow(ctx: CanvasRenderingContext2D, box: NodeBox, color: string,
   }
 
   // 进度：百分比紧贴右侧信息左侧，进度条再占用剩余空间（放不下就不画，绝不重叠）
+  // 已完成的任务也显示进度条：旧数据没有 progress 字段时按 100% 显示
+  const progress = typeof task.progress === 'number' ? task.progress : done ? 100 : 0
   const barX = rect.x + rect.w + 7
-  if (!done && typeof task.progress === 'number' && task.progress > 0) {
+  if (progress > 0) {
     ctx.font = '600 10px "Segoe UI", "Microsoft YaHei", sans-serif'
-    const pctText = `${task.progress}%`
+    const pctText = `${progress}%`
     const pctW = ctx.measureText(pctText).width
     const pctX = chipsLeft - pctW
     const barRoom = pctX - 5 - barX
@@ -223,7 +225,7 @@ function drawTaskRow(ctx: CanvasRenderingContext2D, box: NodeBox, color: string,
       ctx.fillStyle = trackColor
       ctx.fill()
       ctx.beginPath()
-      ctx.roundRect(barX, barY, Math.max(2, (barW * task.progress) / 100), barH, barH / 2)
+      ctx.roundRect(barX, barY, Math.max(2, (barW * progress) / 100), barH, barH / 2)
       ctx.fillStyle = accent
       ctx.fill()
     }
@@ -743,9 +745,19 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
       }
     }
 
-    // 标签行
+    // 标签行：有填充底色的节点使用高对比前景色，避免标签文字与节点底色相同
     if (box.labels.length > 0) {
       const rowTop = box.y + box.padY + box.lines.length * box.lineHeight + (box.labelHeight - 14) / 2
+      const hasSurfaceFill =
+        box.topic.style?.shape !== 'underline' && (box.depth <= 1 || !!box.topic.style?.fill)
+      const labelTextColor = hasSurfaceFill
+        ? boxTextColor(box, palette)
+        : palette.dark
+          ? '#e7ebf5'
+          : color
+      const labelBg = hasSurfaceFill
+        ? hexToRgba(labelTextColor, 0.24)
+        : hexToRgba(color, palette.dark ? 0.24 : 0.12)
       let lx = box.x + box.padX
       ctx.font = `500 ${box.labelFontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`
       ctx.textBaseline = 'middle'
@@ -755,9 +767,9 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
         const cw = tw + 10
         ctx.beginPath()
         ctx.roundRect(lx, rowTop, cw, 14, 7)
-        ctx.fillStyle = hexToRgba(color, palette.dark ? 0.24 : 0.12)
+        ctx.fillStyle = labelBg
         ctx.fill()
-        ctx.fillStyle = palette.dark ? '#e7ebf5' : color
+        ctx.fillStyle = labelTextColor
         ctx.fillText(label, lx + 5, rowTop + 7.5)
         lx += cw + 4
       }

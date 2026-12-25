@@ -120,7 +120,13 @@ export default function Editor() {
     setMetaLabels((selected?.labels || []).join(', '))
     setMetaTaskOn(!!selected?.task)
     setMetaTaskDone(!!selected?.task?.done)
-    setMetaProgress(selected?.task?.progress || 0)
+    setMetaProgress(
+      typeof selected?.task?.progress === 'number'
+        ? selected.task.progress
+        : selected?.task?.done
+          ? 100
+          : 0,
+    )
     setMetaAssignee(selected?.task?.assignee || '')
     setMetaDue(selected?.task?.due || '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -739,8 +745,10 @@ export default function Editor() {
                     type="checkbox"
                     checked={metaTaskDone}
                     onChange={(e) => {
-                      setMetaTaskDone(e.target.checked)
-                      if (e.target.checked) setMetaProgress(100)
+                      const checked = e.target.checked
+                      setMetaTaskDone(checked)
+                      // 勾选完成时进度设为 100；取消完成时若进度仍为 100 则回落到 90，避免又被判定为完成
+                      setMetaProgress((p) => (checked ? 100 : p >= 100 ? 90 : p))
                     }}
                   />
                   <span>已完成（节点上勾选框可快速切换）</span>

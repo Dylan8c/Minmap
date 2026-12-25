@@ -249,15 +249,20 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
       }
     }
 
-    // 标签行
+    // 标签行：有填充底色的节点使用高对比前景色
     if (box.labels.length > 0) {
       const rowTop = box.y + box.padY + box.lines.length * box.lineHeight + (box.labelHeight - 14) / 2
+      const hasSurfaceFill = shape !== 'underline' && (box.depth <= 1 || !!box.topic.style?.fill)
+      const labelTextColor = hasSurfaceFill ? textColor : palette.dark ? '#e7ebf5' : color
+      const labelBg = hasSurfaceFill
+        ? hexToRgba(labelTextColor, 0.24)
+        : hexToRgba(color, palette.dark ? 0.24 : 0.12)
       let lx = box.x + box.padX
       for (const label of box.labels) {
-        const cw = label.length * box.labelFontSize * 0.95 + 10
-        out.push(`<rect x="${lx}" y="${rowTop}" width="${cw}" height="14" rx="7" fill="${color}" fill-opacity="${palette.dark ? 0.24 : 0.12}"/>`)
+        const cw = textWidth(label, box.labelFontSize) + 10
+        out.push(`<rect x="${lx}" y="${rowTop}" width="${cw}" height="14" rx="7" fill="${labelBg}"/>`)
         out.push(
-          `<text x="${lx + 5}" y="${rowTop + 10.5}" ${textAttrs(box.labelFontSize, false, false, palette.dark ? '#e7ebf5' : color)}>${esc(label)}</text>`,
+          `<text x="${lx + 5}" y="${rowTop + 10.5}" ${textAttrs(box.labelFontSize, false, false, labelTextColor)}>${esc(label)}</text>`,
         )
         lx += cw + 4
       }
@@ -304,8 +309,9 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
         chipsLeft -= 7
       }
       const barX = cbox.x + 21
-      if (!task.done && typeof task.progress === 'number' && task.progress > 0) {
-        const pctText = `${task.progress}%`
+      const progress = typeof task.progress === 'number' ? task.progress : task.done ? 100 : 0
+      if (progress > 0) {
+        const pctText = `${progress}%`
         const pctW = textWidth(pctText, 10)
         const pctX = chipsLeft - pctW
         const barRoom = pctX - 5 - barX
@@ -313,7 +319,7 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
           const barW = Math.min(64, barRoom)
           out.push(`<rect x="${barX}" y="${cy - 3}" width="${barW}" height="6" rx="3" fill="${trackColor}"/>`)
           out.push(
-            `<rect x="${barX}" y="${cy - 3}" width="${Math.max(2, (barW * task.progress) / 100)}" height="6" rx="3" fill="${accent}"/>`,
+            `<rect x="${barX}" y="${cy - 3}" width="${Math.max(2, (barW * progress) / 100)}" height="6" rx="3" fill="${accent}"/>`,
           )
         }
         if (pctX > barX) {

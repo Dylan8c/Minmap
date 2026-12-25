@@ -125,6 +125,29 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready])
 
+  // 启动后检测程序目录是否仍为旧版命名（带版本号/portable），提示重命名为 Minmap-win-x64 并重启
+  const folderMigrateChecked = useRef(false)
+  useEffect(() => {
+    if (!ready || folderMigrateChecked.current) return
+    folderMigrateChecked.current = true
+    const timer = setTimeout(async () => {
+      try {
+        const info = await window.api.legacyFolderInfo()
+        if (!info) return
+        const newName = info.newDir.split(/[\\/]/).pop() || 'Minmap-win-x64'
+        const ok = window.confirm(
+          `检测到程序所在文件夹仍为旧名称：\n${info.oldDir}\n\n是否重命名为 ${newName} 并自动重启应用？\n（重命名后，指向旧路径的快捷方式需要重新创建）`,
+        )
+        if (!ok) return
+        await window.api.migrateLegacyFolder()
+        await window.api.quitApp()
+      } catch (err) {
+        useStore.setState({ notice: `重命名程序文件夹失败：${String(err)}` })
+      }
+    }, 600)
+    return () => clearTimeout(timer)
+  }, [ready])
+
   const startUpdate = async () => {
     if (!updateInfo?.downloadUrl || updateInstalling) return
     setUpdateError('')

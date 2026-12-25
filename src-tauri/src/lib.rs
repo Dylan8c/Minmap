@@ -299,6 +299,16 @@ fn draft_save(state: State<'_, AppStore>, draft: Value) -> Result<(), String> {
 
 /// 检查 GitHub Latest Release 是否有新版本
 #[tauri::command]
+fn legacy_folder_info() -> Option<updater::LegacyFolderInfo> {
+    updater::legacy_folder_info()
+}
+
+#[tauri::command]
+fn migrate_legacy_folder() -> Result<(), String> {
+    updater::start_folder_migration()
+}
+
+#[tauri::command]
 async fn check_update(state: State<'_, AppStore>) -> Result<updater::UpdateInfo, String> {
     let result = tauri::async_runtime::spawn_blocking(updater::check_update_impl)
         .await
@@ -450,6 +460,8 @@ pub fn run() {
             draft_get,
             draft_save,
             open_url,
+            legacy_folder_info,
+            migrate_legacy_folder,
             check_update,
             install_update,
             quit_app,

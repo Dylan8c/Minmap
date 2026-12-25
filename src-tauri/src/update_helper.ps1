@@ -32,7 +32,7 @@ try {
   # 兼容旧版带版本号的解压目录（Minmap-x.y.z-win-x64）：旧进程退出后统一改为固定目录名，避免目录名版本过期
   try {
     $dirItem = Get-Item -LiteralPath $dstDir -ErrorAction Stop
-    if ($dirItem.Name -match '^Minmap-\d+\.\d+\.\d+-win-x64$' -and $dirItem.Parent) {
+    if ($dirItem.Name -ne 'Minmap-win-x64' -and $dirItem.Name -match '^Minmap-(?:\d+\.\d+\.\d+-)?win-x64(?:-portable)?$' -and $dirItem.Parent) {
       $targetName = 'Minmap-win-x64'
       $parentPath = $dirItem.Parent.FullName
       $targetDir = Join-Path $parentPath $targetName

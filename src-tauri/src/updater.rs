@@ -221,10 +221,145 @@ fn is_minmap_update_dir_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
 }
 
+fn is_minmap_migrate_dir_name(name: &str) -> bool {
+    let Some(ts) = name.strip_prefix("minmap-migrate-") else {
+        return false;
+    };
+    !ts.is_empty() && ts.chars().all(|c| c.is_ascii_digit())
+}
+
+/// 识别旧版解压目录名：兼容 `Minmap-x.y.z-win-x64`、`Minmap-x.y.z-win-x64-portable`、
+/// `Minmap-win-x64-portable` 等历史命名；已经是标准 `Minmap-win-x64` 时返回 false
+pub fn is_legacy_minmap_folder_name(name: &str) -> bool {
+    if name == "Minmap-win-x64" {
+        return false;
+    }
+    let Some(rest) = name.strip_prefix("Minmap-") else {
+        return false;
+    };
+    let rest = rest.strip_suffix("-portable").unwrap_or(rest);
+    if rest == "win-x64" {
+        return true;
+    }
+    let Some(version) = rest.strip_suffix("-win-x64") else {
+        return false;
+    };
+    if version.is_empty() || !is_safe_folder_version(version) {
+        return false;
+    }
+    version.chars().any(|c| c.is_ascii_digit()) && version.split('.').count() >= 2
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyFolderInfo {
+    pub old_dir: String,
+    pub new_dir: String,
+    pub exe_name: String,
+}
+
+/// 检测当前运行目录是否仍为旧版带版本号/带 portable 的命名，且同级的 Minmap-win-x64 尚不存在
+pub fn legacy_folder_info() -> Option<LegacyFolderInfo> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.to_path_buf();
+    let name = dir.file_name()?.to_string_lossy().to_string();
+    if !is_legacy_minmap_folder_name(&name) {
+        return None;
+    }
+    let parent = dir.parent()?;
+    let target = parent.join("Minmap-win-x64");
+    if target.exists() {
+        return None;
+    }
+    let exe_name = exe.file_name()?.to_string_lossy().to_string();
+    Some(LegacyFolderInfo {
+        old_dir: dir.to_string_lossy().to_string(),
+        new_dir: target.to_string_lossy().to_string(),
+        exe_name,
+    })
+}
+
+/// 启动一次性迁移脚本：等待当前进程退出后把旧目录重命名为 Minmap-win-x64 并重启应用
+pub fn start_folder_migration() -> Result<(), String> {
+    let info = legacy_folder_info()
+        .ok_or_else(|| "当前文件夹无需迁移，或目标文件夹 Minmap-win-x64 已存在".to_string())?;
+    #[cfg(windows)]
+    {
+        let old_dir = PathBuf::from(&info.old_dir);
+        let new_dir = PathBuf::from(&info.new_dir);
+        let old_exe = old_dir.join(&info.exe_name);
+        let new_exe = new_dir.join(&info.exe_name);
+        let work_dir = std::env::temp_dir().join(format!("minmap-migrate-{}", now_ms()));
+        fs::create_dir_all(&work_dir).map_err(|e| format!("创建迁移临时目录失败：{e}"))?;
+        let script_path = work_dir.join("migrate-folder.ps1");
+        let script = r#"$ErrorActionPreference = 'Stop'
+$pidToWait = __PID__
+$oldDir = '__OLD_DIR__'
+$newDir = '__NEW_DIR__'
+$newExe = '__NEW_EXE__'
+$oldExe = '__OLD_EXE__'
+$workDir = '__WORK_DIR__'
+try {
+  $p = Get-Process -Id $pidToWait -ErrorAction SilentlyContinue
+  if ($p) { $p.WaitForExit(20000) | Out-Null }
+  Start-Sleep -Milliseconds 500
+  $renamed = $false
+  for ($i = 0; $i -lt 20; $i++) {
+    try {
+      Rename-Item -LiteralPath $oldDir -NewName 'Minmap-win-x64' -ErrorAction Stop
+      $renamed = $true
+      break
+    } catch {
+      Start-Sleep -Milliseconds 300
+    }
+  }
+  if ($renamed -and (Test-Path -LiteralPath $newExe)) {
+    Start-Process -FilePath $newExe -WorkingDirectory $newDir
+  } elseif (Test-Path -LiteralPath $oldExe) {
+    Start-Process -FilePath $oldExe -WorkingDirectory $oldDir
+  }
+} catch {}
+Start-Sleep -Seconds 1
+try { Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+"#
+        .replace("__PID__", &std::process::id().to_string())
+        .replace("__OLD_DIR__", &ps_quote(&old_dir))
+        .replace("__NEW_DIR__", &ps_quote(&new_dir))
+        .replace("__NEW_EXE__", &ps_quote(&new_exe))
+        .replace("__OLD_EXE__", &ps_quote(&old_exe))
+        .replace("__WORK_DIR__", &ps_quote(&work_dir));
+        let mut bytes = vec![0xEFu8, 0xBB, 0xBF];
+        bytes.extend_from_slice(script.as_bytes());
+        fs::write(&script_path, bytes).map_err(|e| format!("写入迁移脚本失败：{e}"))?;
+        let mut cmd = Command::new("powershell");
+        cmd.current_dir(std::env::temp_dir());
+        cmd.args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+            &script_path.to_string_lossy(),
+        ]);
+        cmd.stdin(Stdio::null());
+        cmd.stdout(Stdio::null());
+        cmd.stderr(Stdio::null());
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.spawn().map_err(|e| format!("启动文件夹迁移脚本失败：{e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = info;
+        Err("当前仅支持 Windows 平台自动迁移文件夹".to_string())
+    }
+}
+
 /// 清理上次更新异常中断残留的临时目录。
 /// 安全限制：
 /// - 只扫描系统临时目录的直接子项，不递归任何用户目录；
-/// - 目录名必须严格匹配 `minmap-update-<版本>-<纯数字时间戳>`；
+/// - 目录名必须严格匹配 `minmap-update-<版本>-<纯数字时间戳>` 或 `minmap-migrate-<纯数字时间戳>`；
 /// - 跳过符号链接/重解析点，且 realpath 的父目录必须仍是系统临时目录；
 /// - 只清理最后修改时间超过 1 小时的项，避免影响正在进行的更新。
 fn cleanup_stale_update_files() {
@@ -237,7 +372,7 @@ fn cleanup_stale_update_files() {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if !is_minmap_update_dir_name(&name) {
+        if !is_minmap_update_dir_name(&name) && !is_minmap_migrate_dir_name(&name) {
             continue;
         }
         let path = temp.join(&name);
@@ -539,6 +674,19 @@ mod tests {
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("0.1.0-beta", "0.1.0"));
         assert!(is_newer("1.0.0", "0.9.9"));
+    }
+
+    #[test]
+    fn legacy_folder_name_detection() {
+        assert!(is_legacy_minmap_folder_name("Minmap-0.2.0-win-x64"));
+        assert!(is_legacy_minmap_folder_name("Minmap-0.2.2-win-x64-portable"));
+        assert!(is_legacy_minmap_folder_name("Minmap-win-x64-portable"));
+        assert!(!is_legacy_minmap_folder_name("Minmap-win-x64"));
+        assert!(!is_legacy_minmap_folder_name("Minmap-win-x64-new"));
+        assert!(!is_legacy_minmap_folder_name("Minmap-foo-win-x64"));
+        assert!(!is_legacy_minmap_folder_name("Other-0.2.2-win-x64"));
+        assert!(is_minmap_migrate_dir_name("minmap-migrate-1735000000000"));
+        assert!(!is_minmap_migrate_dir_name("minmap-migrate-abc"));
     }
 
     #[test]

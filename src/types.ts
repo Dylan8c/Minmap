@@ -163,6 +163,13 @@ export interface RecentItem {
   exists?: boolean
 }
 
+/** 旧版程序目录检测结果（用于启动后提示重命名为固定目录） */
+export interface LegacyFolderInfo {
+  oldDir: string
+  newDir: string
+  exeName: string
+}
+
 export interface UpdateInfo {
   available: boolean
   currentVersion: string
@@ -231,6 +238,8 @@ declare global {
       draftGet(): Promise<Draft | null>
       draftSave(draft: Draft): Promise<boolean>
       openUrl(url: string): Promise<boolean>
+      legacyFolderInfo(): Promise<LegacyFolderInfo | null>
+      migrateLegacyFolder(): Promise<void>
       checkUpdate(): Promise<UpdateInfo>
       installUpdate(url: string, version: string): Promise<void>
       quitApp(): Promise<void>

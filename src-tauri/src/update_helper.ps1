@@ -9,6 +9,8 @@ $zip = '__ZIP__'
 $script = '__SCRIPT__'
 $workDir = '__WORK_DIR__'
 $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
+# 把脚本自身的工作目录切到临时目录，避免占用待重命名的程序目录导致 Rename-Item 失败
+Set-Location -LiteralPath $tempRoot
 $workFull = ''
 if ($workDir) {
   $candidate = [System.IO.Path]::GetFullPath($workDir)

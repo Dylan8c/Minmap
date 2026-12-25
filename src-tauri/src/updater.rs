@@ -459,6 +459,8 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
                 &zip_path,
             )?;
             let mut cmd = Command::new("powershell");
+            // 关键：脚本进程不能以程序所在目录作为工作目录，否则 Windows 会因目录被占用而无法重命名旧版本目录
+            cmd.current_dir(std::env::temp_dir());
             cmd.args([
                 "-NoProfile",
                 "-ExecutionPolicy",
@@ -532,6 +534,7 @@ mod tests {
         let text = fs::read_to_string(&script).unwrap();
         assert!(text.contains("$targetName = 'Minmap-win-x64'"));
         assert!(text.contains("Rename-Item -LiteralPath $dstDir -NewName $targetName"));
+        assert!(text.contains("Set-Location -LiteralPath $tempRoot"));
         assert!(!text.contains("__NEW_VERSION__"));
         let _ = fs::remove_dir_all(&dir);
     }

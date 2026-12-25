@@ -254,8 +254,11 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
       const rowTop = box.y + box.padY + box.lines.length * box.lineHeight + (box.labelHeight - 14) / 2
       const hasSurfaceFill = shape !== 'underline' && (box.depth <= 1 || !!box.topic.style?.fill)
       const labelTextColor = hasSurfaceFill ? textColor : palette.dark ? '#e7ebf5' : color
+      const labelIsLight = contrastText(labelTextColor) === '#1f2937'
       const labelBg = hasSurfaceFill
-        ? hexToRgba(labelTextColor, 0.24)
+        ? labelIsLight
+          ? 'rgba(0,0,0,0.24)'
+          : 'rgba(255,255,255,0.5)'
         : hexToRgba(color, palette.dark ? 0.24 : 0.12)
       let lx = box.x + box.padX
       for (const label of box.labels) {

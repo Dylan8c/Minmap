@@ -169,6 +169,9 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
   const opts: LayoutOptions = { ...DEFAULT_LAYOUT, ...partial }
   const ctx = getCtx()
   const verticalMode = mode === 'org'
+  // 组织结构图中折叠按钮画在父节点底部（半径 7.5、圆心下移 13），
+  // 子节点必须留出足够垂直间距，避免按钮压住子节点文字或边框
+  const verticalGap = verticalMode ? Math.max(opts.vGap, 26) : opts.vGap
 
   const measure = (
     topic: Topic,
@@ -186,7 +189,16 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
     const padY = depth === 0 ? 10 : 7
     const lineHeight = Math.floor(fontSize * 1.5)
     const icon = topic.icon?.trim() || undefined
-    const iconWidth = icon ? Math.ceil(fontSize * 1.25) + 6 : 0
+    let iconWidth = 0
+    if (icon) {
+      // 按实际 emoji 字体测量图标宽度，避免多字符或宽图标盖住标题文字
+      ctx.font = `${fontSize + 1}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`
+      iconWidth = Math.ceil(ctx.measureText(icon).width) + 6
+    }
+    // 备注/链接徽标固定画在节点右上角，标题需要预留出徽标占用的右侧空间，避免文字被徽标盖住
+    const badgeCount = (topic.href ? 1 : 0) + (topic.note ? 1 : 0)
+    const badgeOuter = badgeCount ? 16 * badgeCount + 2 : 0
+    const badgeReserve = badgeCount ? Math.max(0, badgeOuter + 3 - padX) : 0
     // 手动宽度：拖动节点右侧手柄后固定换行宽度（拖动中走 widthOverride 预览）
     const overrideW = opts.widthOverride?.[topic.id]
     const manualW =
@@ -196,11 +208,13 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
           ? Math.round(topic.width)
           : 0
     const limit = manualW
-      ? Math.max(20, manualW - iconWidth - padX * 2)
-      : Math.max(60, (depth === 0 ? opts.maxWidth + 30 : opts.maxWidth) - iconWidth)
+      ? Math.max(20, manualW - iconWidth - padX * 2 - badgeReserve)
+      : Math.max(60, (depth === 0 ? opts.maxWidth + 30 : opts.maxWidth) - iconWidth - badgeReserve)
     const measured = measureWrapped(ctx, font, topic.title || ' ', limit)
     const lines = measured.lines
-    let w = manualW || Math.max(depth === 0 ? 78 : 44, Math.ceil(measured.maxW) + iconWidth + padX * 2)
+    let w =
+      manualW ||
+      Math.max(depth === 0 ? 78 : 44, Math.ceil(measured.maxW) + iconWidth + padX * 2 + badgeReserve)
 
     const branchColor = depth === 0 ? undefined : depth === 1 ? topic.style?.branchColor : inheritedColor
 
@@ -311,7 +325,7 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
       m.children.reduce((a, c) => a + c.span, 0) + opts.hGap * Math.max(0, m.children.length - 1)
     let cx = left + (m.span - total) / 2
     for (const child of m.children) {
-      placeVertical(child, cx, m.y + m.h + opts.vGap)
+      placeVertical(child, cx, m.y + m.h + verticalGap)
       cx += child.span + opts.hGap
     }
   }

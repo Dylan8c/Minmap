@@ -124,6 +124,52 @@ export function parseMarkdownOutline(markdown: string, fallbackTitle = '导入�
   return { root: virtualRoot, hints }
 }
 
+/** OPML 大纲 → 脑图树（保留嵌套结构，尽量还原 Minmap 导出的备注/任务/标签属性） */
+export function parseOpmlOutline(opml: string, fallbackTitle = '导入的大纲'): MarkdownParseResult {
+  const hints: string[] = []
+  try {
+    const doc = new DOMParser().parseFromString(opml, 'application/xml')
+    if (doc.getElementsByTagName('parsererror').length > 0) {
+      hints.push('OPML 内容解析失败，已生成空白中心主题')
+      return { root: createTopic(fallbackTitle), hints }
+    }
+    const convert = (el: Element): Topic => {
+      const title = (el.getAttribute('text') || el.getAttribute('title') || '').trim() || '未命名主题'
+      const extra: Partial<Topic> = {}
+      const note = el.getAttribute('_note') || el.getAttribute('note')
+      if (note && note.trim()) extra.note = note.trim()
+      const labels = el.getAttribute('_labels')
+      if (labels) {
+        const list = labels.split(',').map((s) => s.trim()).filter(Boolean)
+        if (list.length) extra.labels = list
+      }
+      const task = el.getAttribute('_task')
+      if (task) extra.task = task === 'done' ? { done: true } : {}
+      const topic = createTopic(title, extra)
+      for (const child of Array.from(el.children)) {
+        if (child.tagName.toLowerCase() === 'outline') topic.children.push(convert(child))
+      }
+      return topic
+    }
+    const bodies = Array.from(doc.documentElement ? doc.documentElement.getElementsByTagName('body') : [])
+    const body = bodies[0]
+    const topEls = body
+      ? Array.from(body.children).filter((c) => c.tagName.toLowerCase() === 'outline')
+      : []
+    if (topEls.length === 0) {
+      hints.push('未找到 OPML 大纲节点，已生成空白中心主题')
+      return { root: createTopic(fallbackTitle), hints }
+    }
+    if (topEls.length === 1) return { root: convert(topEls[0]), hints }
+    const root = createTopic(fallbackTitle)
+    topEls.forEach((el) => root.children.push(convert(el)))
+    return { root, hints }
+  } catch {
+    hints.push('OPML 内容解析失败，已生成空白中心主题')
+    return { root: createTopic(fallbackTitle), hints }
+  }
+}
+
 function inlineText(text: string): string {
   return text.replace(/\s*\n+\s*/g, ' ').trim()
 }

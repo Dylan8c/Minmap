@@ -755,8 +755,12 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
         : palette.dark
           ? '#e7ebf5'
           : color
+      // 浅色文字配深色半透明底、深色文字配浅色半透明底，避免标签和节点底色混在一起
+      const labelIsLight = contrastText(labelTextColor) === '#1f2937'
       const labelBg = hasSurfaceFill
-        ? hexToRgba(labelTextColor, 0.24)
+        ? labelIsLight
+          ? 'rgba(0,0,0,0.24)'
+          : 'rgba(255,255,255,0.5)'
         : hexToRgba(color, palette.dark ? 0.24 : 0.12)
       let lx = box.x + box.padX
       ctx.font = `500 ${box.labelFontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`

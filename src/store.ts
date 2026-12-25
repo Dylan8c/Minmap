@@ -33,7 +33,7 @@ import {
 } from './lib/tree'
 import { applyTheme, isThemeName } from './lib/themes'
 import { buildDocFromTemplate } from './lib/templates'
-import { parseMarkdownOutline } from './lib/markdown'
+import { parseMarkdownOutline, parseOpmlOutline } from './lib/markdown'
 
 const PREFS_KEY = 'minmap-prefs'
 const HISTORY_LIMIT = 80
@@ -627,7 +627,10 @@ export const useStore = create<AppState>((set, get) => {
     async importOutline() {
       const res = await window.api.importTextDialog()
       if (!res) return
-      const parsed = parseMarkdownOutline(res.content, res.name)
+      const isOpml = /^\s*(?:<\?xml|<opml[\s>])/i.test(res.content)
+      const parsed = isOpml
+        ? parseOpmlOutline(res.content, res.name)
+        : parseMarkdownOutline(res.content, res.name)
       const sheet: Sheet = {
         id: uid(),
         title: res.name || '导入的大纲',
@@ -904,6 +907,9 @@ export const useStore = create<AppState>((set, get) => {
       } else if (patch.done === false) {
         if (merged.progress === 100) merged.progress = 90
         merged.done = false
+      } else if (typeof patch.progress === 'number') {
+        // 只更新进度时：拉到 100 自动视为完成，低于 100 则不再保持已完成状态
+        merged.done = merged.progress === 100 ? true : false
       } else if (merged.progress === 100) {
         merged.done = true
       }

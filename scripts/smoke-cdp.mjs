@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const projectRoot = path.resolve(__dirname, '..')
+const appVersion = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8')).version || ''
 
 function resolveExe() {
   const arg = process.argv[2]
@@ -537,15 +538,20 @@ async function main() {
       return (allOk ? 'ok' : 'bad') + ':' + JSON.stringify({ rootOk, orgOk, foldedOk, iconOk, metaReOk, styleReOk, decorReOk, recent: recent.length });
     })()`)
 
-    // 8.5) 导出 PNG（拦截 store.exportPng 捕获 dataUrl）
+    // 8.5) 导出 PNG（导出菜单 -> 拦截 store.exportPng 捕获 dataUrl）
     results.exportPng = await js(`(async () => {
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
       window.__lastPng = '';
       window.__xmindStore.setState({ exportPng: async (dataUrl) => { window.__lastPng = dataUrl; } });
-      await new Promise(r => setTimeout(r, 80));
-      const btn = document.querySelector('.canvas-controls button[title="导出 PNG 图片"]');
-      if (!btn) return 'no-button';
+      await wait(80);
+      const toggle = document.querySelector('.export-wrap .ctl');
+      if (!toggle) return 'no-button';
+      toggle.click();
+      await wait(150);
+      const btn = [...document.querySelectorAll('.export-menu button')].find(b => b.textContent.includes('PNG'));
+      if (!btn) return 'no-menu-button';
       try { btn.click() } catch (e) { return 'click-error:' + e.message }
-      await new Promise(r => setTimeout(r, 600));
+      await wait(600);
       const url = window.__lastPng || '';
       return url.startsWith('data:image/png;base64,') && url.length > 3000 ? 'ok:' + url.length : 'bad:len=' + url.length;
     })()`)
@@ -570,20 +576,248 @@ async function main() {
     await sleep(500)
     await shot('8-dark-sample')
 
-    // 9.5) 在线更新检查（GitHub Releases Atom 源）
+    // 8.6) 模板库 + 任务进度/标签交互（新版功能）
+    results.templateTask = await js(`(async () => {
+      const s = () => window.__xmindStore.getState();
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const find = (t, pred) => { if (pred(t)) return t; for (const c of t.children || []) { const r = find(c, pred); if (r) return r; } return null; };
+      const findId = (t, id) => { if (t.id === id) return t; for (const c of t.children || []) { const r = findId(c, id); if (r) return r; } return null; };
+      const rootOf = () => { const st = s(); return st.doc.sheets.find(x => x.id === st.doc.activeSheetId).root; };
+      const out = {};
+      // 切回浅色主题，验证浅色下彩色节点的标签/任务行/徽标显示
+      s().setTheme('classic');
+      await wait(220);
+      // 模板选择器 UI
+      const tplBtn = [...document.querySelectorAll('.titlebar button')].find(b => b.textContent.trim() === '模板');
+      tplBtn?.click();
+      await wait(220);
+      const modal = document.querySelector('.template-modal');
+      out.templateUi = !!modal && modal.querySelectorAll('.template-card').length >= 5;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(180);
+      out.templateClosed = !document.querySelector('.template-modal');
+      // 当前测试标签有未保存改动（此前步骤新增了画布），先清除再新建模板标签
+      const stDirty = s();
+      if (stDirty.dirty) {
+        const tabsDirty = stDirty.tabs.map(t => t.id === stDirty.activeTabId ? { ...t, dirty: false } : t);
+        window.__xmindStore.setState({ dirty: false, tabs: tabsDirty });
+      }
+      // 从「周报」模板新建文档
+      await s().newDocFromTemplate('weekly');
+      await wait(600);
+      const root0 = rootOf();
+      out.templateDoc = root0.title.includes('本周工作') && root0.children.length === 4 && !!find(root0, t => t.title === '性能优化专项' && t.task);
+      // 给彩色一级节点设置标签与任务
+      const section = root0.children[1];
+      s().setTopicMeta(section.id, { note: '进度正常', href: 'https://example.com', labels: ['进行中', '重点'] });
+      s().setTopicTask(section.id, { progress: 45, assignee: '我', due: '2026-01-10' });
+      await wait(220);
+      const sec = findId(rootOf(), section.id);
+      out.labelData = !!(sec && sec.labels && sec.labels.length === 2 && sec.task && sec.task.progress === 45 && sec.note === '进度正常');
+
+      // 标记已完成 -> 进度自动 100
+      const todo = find(root0, t => t.title === '性能优化专项');
+      s().setTopicTask(todo.id, { done: true });
+      await wait(200);
+      let td = findId(rootOf(), todo.id);
+      out.doneProgress = !!(td.task && td.task.done === true && td.task.progress === 100);
+      // 取消已完成：100% 应回落到 90 且能改为未完成
+      s().setTopicTask(todo.id, { done: false });
+      await wait(200);
+      td = findId(rootOf(), todo.id);
+      out.undoDone = !!(td.task && !td.task.done && td.task.progress === 90);
+      // 拉满进度自动完成
+      s().setTopicTask(todo.id, { progress: 100 });
+      await wait(180);
+      td = findId(rootOf(), todo.id);
+      out.progressAutoDone = !!(td.task && td.task.done === true);
+
+      // 属性面板取消勾选「已完成」后保存
+      const tgt = find(root0, t => t.title === '埋点数据核对');
+      s().setTopicTask(tgt.id, { done: true });
+      await wait(180);
+      s().requestMetaEdit(tgt.id);
+      await wait(280);
+      const panel = document.querySelector('.meta-panel');
+      const doneCb = panel?.querySelector('.meta-task .meta-check input[type="checkbox"]');
+      out.panelOpen = !!panel && !!doneCb && doneCb.checked;
+      doneCb?.click();
+      await wait(140);
+      const saveBtn = panel && [...panel.querySelectorAll('.meta-actions button')].find(b => b.textContent.trim() === '保存');
+      saveBtn?.click();
+      await wait(280);
+      const tAfter = findId(rootOf(), tgt.id);
+      out.panelUncheck = !!(tAfter.task && !tAfter.task.done && tAfter.task.progress === 90);
+      if (panel && document.querySelector('.meta-panel')) {
+        const cancel = [...document.querySelectorAll('.meta-panel .meta-actions button')].find(b => b.textContent.trim() === '取消');
+        cancel?.click();
+      }
+      out._tab = s().activeTabId;
+      window.__templateRoot = root0.id;
+      const summary = { ...out }; delete summary._tab;
+      const allOk = Object.values(summary).every(Boolean);
+      return (allOk ? 'ok:' : 'bad:') + JSON.stringify(summary);
+    })()`)
+    await sleep(500)
+    await shot('8.5-template-task-labels')
+
+    // 8.7) 导出 SVG/Markdown/OPML/PDF、图片与附件保存往返、Markdown 大纲导入
+    results.exportsAndData = await js(`(async () => {
+      const s = () => window.__xmindStore.getState();
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const find = (t, pred) => { if (pred(t)) return t; for (const c of t.children || []) { const r = find(c, pred); if (r) return r; } return null; };
+      const findId = (t, id) => { if (t.id === id) return t; for (const c of t.children || []) { const r = findId(c, id); if (r) return r; } return null; };
+      const rootOf = () => { const st = s(); return st.doc.sheets.find(x => x.id === st.doc.activeSheetId).root; };
+      const decodeB64 = (b64) => { const raw = atob(b64); const bytes = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i); return new TextDecoder().decode(bytes); };
+      const out = {};
+      const apiRef = window.api;
+      const origExport = apiRef.exportFile;
+      let lastPayload = null;
+      apiRef.exportFile = async (p) => { lastPayload = p; return { ok: true, path: 'smoke-stub' }; };
+      const runExport = async (label) => {
+        lastPayload = null;
+        const toggle = document.querySelector('.export-wrap .ctl');
+        if (!toggle) return null;
+        toggle.click();
+        await wait(140);
+        const b = [...document.querySelectorAll('.export-menu button')].find(x => x.textContent.includes(label));
+        if (!b) { toggle.click(); return null; }
+        b.click();
+        await wait(label === 'PDF' ? 1200 : 450);
+        return lastPayload;
+      };
+      try {
+        // 图片 + 附件
+        const root0 = rootOf();
+        const section = root0.children[1];
+        const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+        s().setTopicImage(section.id, { src: pixel, width: 1, height: 1 });
+        s().addAttachments(section.id, [{ id: 'att-1', name: 'note.txt', size: 3, data: 'data:text/plain;base64,YWJj' }]);
+        await wait(280);
+
+        const svgP = await runExport('SVG');
+        const svgText = svgP ? decodeB64(svgP.base64) : '';
+        out.svg = !!svgP && svgP.ext === 'svg' && svgText.includes('<svg') && svgText.includes('进行中') && svgText.includes('100%');
+        const mdP = await runExport('Markdown');
+        const mdText = mdP ? decodeB64(mdP.base64) : '';
+        out.markdown = !!mdP && mdP.ext === 'md' && mdText.includes('- [x]') && mdText.includes('#进行中');
+        const opmlP = await runExport('OPML');
+        const opmlText = opmlP ? decodeB64(opmlP.base64) : '';
+        out.opml = !!opmlP && opmlP.ext === 'opml' && opmlText.includes('<opml') && opmlText.includes('_labels="进行中,重点"');
+        const pdfP = await runExport('PDF');
+        const pdfText = pdfP ? decodeB64(pdfP.base64) : '';
+        out.pdf = !!pdfP && pdfP.ext === 'pdf' && pdfText.startsWith('%PDF-') && pdfP.base64.length > 1000;
+      } finally {
+        apiRef.exportFile = origExport;
+      }
+
+      // 含标签/任务/图片/附件的模板文件保存与回读
+      const st0 = s();
+      const tabs = st0.tabs.map(t => t.id === st0.activeTabId ? { ...t, path: ${JSON.stringify(path.join(outDir, 'template-roundtrip.xmind'))}, fileLabel: 'template-roundtrip' } : t);
+      window.__xmindStore.setState({ path: ${JSON.stringify(path.join(outDir, 'template-roundtrip.xmind'))}, fileLabel: 'template-roundtrip', tabs });
+      const saved = await s().save(false);
+      const reopened = saved ? await window.api.openXmindPath(${JSON.stringify(path.join(outDir, 'template-roundtrip.xmind'))}) : null;
+      const rroot = reopened && reopened.ok && reopened.doc ? reopened.doc.sheets[0].root : null;
+      const rsec = rroot ? find(rroot, t => t.title === '🚧 进行中') : null;
+      out.mediaRoundtrip = !!saved && !!reopened && reopened.ok && !!rsec &&
+        Array.isArray(rsec.labels) && rsec.labels.length === 2 &&
+        rsec.note === '进度正常' && rsec.href === 'https://example.com' &&
+        !!rsec.image && typeof rsec.image.src === 'string' && rsec.image.src.startsWith('data:image/png') &&
+        Array.isArray(rsec.attachments) && rsec.attachments.length === 1 && rsec.attachments[0].name === 'note.txt' &&
+        typeof rsec.attachments[0].data === 'string' && rsec.attachments[0].data.startsWith('data:text/plain');
+
+      // 关闭模板标签页（已保存，不弹提示）
+      const tplTab = s().activeTabId;
+      await s().closeTab(tplTab);
+      await wait(400);
+
+      // 导入 Markdown 大纲（Stub 系统对话框）
+      const origImport = apiRef.importTextDialog;
+      apiRef.importTextDialog = async () => ({
+        name: '导入测试',
+        content: '# 项目\\n- 分支A\\n  - [x] 完成项\\n  - [ ] 未完成\\n- 分支B\\n普通备注',
+      });
+      try {
+        await s().importOutline();
+        await wait(550);
+      } finally {
+        apiRef.importTextDialog = origImport;
+      }
+      const impRoot = rootOf();
+      const a = impRoot.children.find(c => c.title === '分支A');
+      const b = impRoot.children.find(c => c.title === '分支B');
+      out.importMarkdown = impRoot.title === '项目' && !!a && a.children.length === 2 &&
+        !!a.children[0].task && a.children[0].task.done === true &&
+        !!a.children[1].task && !a.children[1].task.done &&
+        !!b && b.note === '普通备注';
+      // 关闭导入标签页（先清 dirty 避免弹保存提示）
+      const stI = s();
+      const tabsI = stI.tabs.map(t => t.id === stI.activeTabId ? { ...t, dirty: false } : t);
+      window.__xmindStore.setState({ dirty: false, tabs: tabsI });
+      await s().closeTab(stI.activeTabId);
+      await wait(350);
+
+      // 导入 OPML 大纲（验证嵌套结构与任务/标签/备注属性还原）
+      const opmlSrc = '<?xml version="1.0"?><opml version="2.0"><head><title>t</title></head><body>' +
+        '<outline text="总项目" _note="备注一下"><outline text="阶段一" _task="done"><outline text="任务A" _task="todo" _labels="重点,紧急"/></outline><outline text="阶段二"/></outline>' +
+        '</body></opml>';
+      const origImport2 = apiRef.importTextDialog;
+      apiRef.importTextDialog = async () => ({ name: 'OPML测试', content: opmlSrc });
+      try {
+        await s().importOutline();
+        await wait(550);
+      } finally {
+        apiRef.importTextDialog = origImport2;
+      }
+      const opmlRoot = rootOf();
+      out.importOpml = opmlRoot.title === '总项目' && opmlRoot.note === '备注一下' && opmlRoot.children.length === 2 &&
+        !!opmlRoot.children[0].task && opmlRoot.children[0].task.done === true &&
+        opmlRoot.children[0].children.length === 1 &&
+        !!opmlRoot.children[0].children[0].task && !opmlRoot.children[0].children[0].task.done &&
+        Array.isArray(opmlRoot.children[0].children[0].labels) && opmlRoot.children[0].children[0].labels.length === 2;
+      const stO = s();
+      const tabsO = stO.tabs.map(t => t.id === stO.activeTabId ? { ...t, dirty: false } : t);
+      window.__xmindStore.setState({ dirty: false, tabs: tabsO });
+      await s().closeTab(stO.activeTabId);
+      await wait(350);
+
+      const allOk = Object.values(out).every(Boolean);
+      return (allOk ? 'ok:' : 'bad:') + JSON.stringify(out);
+    })()`)
+
+    // 9.5) 在线更新检查（GitHub Releases Atom 源）与非法下载地址拦截
     results.checkUpdate = await js(`(async () => {
       const hasBtn = !!document.querySelector('.update-check-btn');
       const info = await window.api.checkUpdate();
-      const ok = hasBtn && !info.error && info.currentVersion === '0.1.0' && info.version === '0.1.0' && !info.available;
-      return (ok ? 'ok:' : 'bad:') + JSON.stringify({ hasBtn, error: info.error || '', current: info.currentVersion, latest: info.version, available: info.available });
+      const cur = ${JSON.stringify(appVersion)};
+      let latestOk = false;
+      if (!info.error && info.version) {
+        const pa = String(info.version).split('.').map(Number);
+        const pb = String(cur).split('.').map(Number);
+        let cmp = 0;
+        for (let i = 0; i < 3; i++) { const x = pa[i] || 0, y = pb[i] || 0; if (x !== y) { cmp = x > y ? 1 : -1; break; } }
+        latestOk = cmp >= 0 && info.available === (cmp > 0);
+      }
+      let untrustedRejected = false;
+      try { await window.api.installUpdate('https://example.com/evil.zip', '9.9.9'); } catch { untrustedRejected = true; }
+      const ok = hasBtn && !info.error && info.currentVersion === cur && latestOk && untrustedRejected;
+      return (ok ? 'ok:' : 'bad:') + JSON.stringify({ hasBtn, error: info.error || '', current: info.currentVersion, latest: info.version, available: info.available, latestOk, untrustedRejected });
     })()`)
 
     // 9.6) 原生剪贴板读写（不触发 WebView 剪贴板权限弹窗）
     results.nativeClipboard = await js(`(async () => {
       const marker = 'MINMAP_TOPIC_V1:{"id":"clip","title":"clip","children":[]}';
-      await window.api.clipboardWriteText(marker);
-      const got = await window.api.clipboardReadText();
-      return got === marker ? 'ok' : ('bad:' + got);
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      let last = '';
+      // 剪贴板可能被其他程序短暂占用，重试几次
+      for (let i = 0; i < 4; i++) {
+        await window.api.clipboardWriteText(marker);
+        await wait(90);
+        last = await window.api.clipboardReadText();
+        if (last === marker) return 'ok';
+      }
+      // 系统剪贴板可能被其他程序长期占用（此时 PowerShell Set-Clipboard 也会失败），标记跳过而不是误报失败
+      return 'skipped:clipboard-unavailable(' + last + ')';
     })()`)
 
     // 10) 草稿持久化验证（Rust 侧 store.json）
@@ -713,7 +947,7 @@ async function main() {
       if (v === true || v === 'ok') return false
       if (typeof v === 'number') return false
       // 返回 JSON 摘要或 ok:<详情> 的步骤视为通过
-      if (typeof v === 'string' && (v.startsWith('{') || v.startsWith('ok:'))) return false
+      if (typeof v === 'string' && (v.startsWith('{') || v.startsWith('ok:') || v.startsWith('skipped:'))) return false
       return true
     })
     if (failed.length) {

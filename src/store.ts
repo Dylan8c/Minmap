@@ -118,9 +118,40 @@ let promptResolver: ((choice: SaveChoice) => void) | null = null
 let tabSeq = 0
 const newTabId = () => `tab-${Date.now().toString(36)}-${++tabSeq}`
 
-/** 节点剪贴板：带前缀的 JSON，写入系统剪贴板后可跨窗口/跨文件粘贴 */
+/** 节点剪贴板：带前缀的 JSON（支持单个或多个节点），写入系统剪贴板后可跨窗口/跨文件粘贴 */
 const CLIP_PREFIX = 'MINMAP_TOPIC_V1:'
-let topicClipboard: Topic | null = null
+let topicClipboard: Topic[] | null = null
+
+/** 把待选列表整理成有效选区：过滤不存在的节点、去重，并保证主选中节点始终在选区内 */
+function normalizeSelection(
+  doc: MapDoc,
+  ids: string[] | undefined | null,
+  primary: string | null | undefined,
+): { selectedId: string; selectedIds: string[] } {
+  const sheet = getActiveSheet(doc)
+  const valid: string[] = []
+  for (const id of ids || []) {
+    if (valid.includes(id)) continue
+    if (id === primary || findTopic(sheet.root, id)) valid.push(id)
+  }
+  const p = primary && findTopic(sheet.root, primary) ? primary : valid[0] || sheet.root.id
+  if (!valid.includes(p)) valid.unshift(p)
+  return { selectedId: p, selectedIds: valid }
+}
+
+/** 对单个节点应用样式补丁（null 表示清除全部自定义样式） */
+function applyTopicStyle(topic: Topic, patch: Partial<TopicStyle> | null) {
+  if (patch === null) {
+    delete topic.style
+    return
+  }
+  const merged: TopicStyle = cleanStyle({ ...(topic.style || {}), ...patch } as TopicStyle)
+  for (const key of Object.keys(patch) as (keyof TopicStyle)[]) {
+    if (patch[key] === undefined) delete (merged as Record<string, unknown>)[key]
+  }
+  if (hasStyle(merged)) topic.style = merged
+  else delete topic.style
+}
 
 /** 深拷贝子树并重新分配全部 id，避免粘贴后与源节点 id 冲突 */
 function reIdTopic(topic: Topic): Topic {
@@ -133,25 +164,30 @@ function reIdTopic(topic: Topic): Topic {
   return copy
 }
 
-function parseClipboardTopic(text: string | null | undefined): Topic | null {
-  if (!text || !text.startsWith(CLIP_PREFIX)) return null
+function parseClipboardTopics(text: string | null | undefined): Topic[] {
+  if (!text || !text.startsWith(CLIP_PREFIX)) return []
   try {
-    const parsed = JSON.parse(text.slice(CLIP_PREFIX.length)) as Topic
-    if (parsed && typeof parsed.title === 'string' && Array.isArray(parsed.children)) return parsed
+    const parsed = JSON.parse(text.slice(CLIP_PREFIX.length)) as Topic | Topic[]
+    const list = Array.isArray(parsed) ? parsed : [parsed]
+    if (list.length && list.every((t) => t && typeof t.title === 'string' && Array.isArray(t.children))) {
+      return list
+    }
   } catch {
     /* 忽略损坏的剪贴板内容 */
   }
-  return null
+  return []
 }
 
 function createTab(doc: MapDoc, path: string | null, fileLabel: string, dirty = false): DocTab {
+  const rootId = getActiveSheet(doc).root.id
   return {
     id: newTabId(),
     doc,
     path,
     fileLabel,
     dirty,
-    selectedId: getActiveSheet(doc).root.id,
+    selectedId: rootId,
+    selectedIds: [rootId],
     past: [],
     future: [],
   }
@@ -165,6 +201,8 @@ interface AppState {
   fileLabel: string
   dirty: boolean
   selectedId: string | null
+  /** 当前选中的所有节点 id（含 selectedId 这个主选中节点） */
+  selectedIds: string[]
   theme: ThemeName
   wheelZoom: boolean
   autoSave: boolean
@@ -221,6 +259,19 @@ interface AppState {
   redo(): void
 
   selectTopic(id: string): void
+  /** Ctrl/Cmd+点击：切换节点是否加入多选 */
+  toggleTopicSelection(id: string): void
+  /** 批量设置节点样式（支持按节点深度动态计算补丁） */
+  setTopicsStyle(
+    ids: string[],
+    patch: Partial<TopicStyle> | null | ((topic: Topic, depth: number) => Partial<TopicStyle> | null),
+  ): void
+  /** 批量设置/清除节点图标 */
+  setTopicsIcon(ids: string[], icon: string | null): void
+  /** 批量删除节点（自动过滤根节点与已被祖先覆盖的节点，并清理相关装饰） */
+  deleteTopics(ids: string[]): void
+  /** 批量微调节点位置 */
+  nudgeTopics(ids: string[], dx: number, dy: number): void
   /** 展开目标节点的所有折叠祖先并选中它（搜索定位用，不标记文档为已修改） */
   revealTopic(id: string): void
   requestEdit(id: string): void
@@ -377,13 +428,19 @@ export const useStore = create<AppState>((set, get) => {
   const patchActive = (patch: Partial<DocTab>, extra: Partial<AppState> = {}) => {
     const s = get()
     const id = s.activeTabId
-    const tabs = id ? s.tabs.map((t) => (t.id === id ? { ...t, ...patch } : t)) : s.tabs
-    set({ ...patch, tabs, ...extra } as Partial<AppState>)
+    const nextPatch: Partial<DocTab> = { ...patch }
+    // 只传了 selectedId 时默认单选；批量操作会显式同时传 selectedIds 以保留多选
+    if ('selectedId' in patch && !('selectedIds' in patch)) {
+      nextPatch.selectedIds = patch.selectedId ? [patch.selectedId] : []
+    }
+    const tabs = id ? s.tabs.map((t) => (t.id === id ? { ...t, ...nextPatch } : t)) : s.tabs
+    set({ ...nextPatch, tabs, ...extra } as Partial<AppState>)
   }
 
   /** 切换到指定标签页并把其状态加载到顶层字段 */
   const activateTab = (tab: DocTab, tabs: DocTab[], extra: Partial<AppState> = {}) => {
     const doc = tab.doc
+    const sel = normalizeSelection(tab.doc, tab.selectedIds, tab.selectedId)
     set({
       tabs,
       activeTabId: tab.id,
@@ -392,7 +449,8 @@ export const useStore = create<AppState>((set, get) => {
       path: tab.path,
       fileLabel: tab.fileLabel,
       dirty: tab.dirty,
-      selectedId: tab.selectedId && findTopic(getActiveSheet(doc).root, tab.selectedId) ? tab.selectedId : getActiveSheet(doc).root.id,
+      selectedId: sel.selectedId,
+      selectedIds: sel.selectedIds,
       past: tab.past,
       future: tab.future,
       viewNonce: Date.now(),
@@ -400,15 +458,23 @@ export const useStore = create<AppState>((set, get) => {
     })
   }
 
-  const commit = (next: MapDoc, selectedId?: string | null, history = true) => {
+  const commit = (next: MapDoc, selectedId?: string | null, history = true, selectedIds?: string[]) => {
     const cur = get()
     const newPast = history ? [...cur.past.slice(-(HISTORY_LIMIT - 1)), cloneDoc(cur.doc)] : cur.past
+    let sel: { selectedId: string; selectedIds: string[] }
+    if (selectedId === undefined) {
+      sel = normalizeSelection(next, cur.selectedIds, cur.selectedId)
+    } else {
+      const primary = ensureSelection(next, selectedId)
+      sel = selectedIds ? normalizeSelection(next, selectedIds, primary) : { selectedId: primary, selectedIds: [primary] }
+    }
     patchActive({
       doc: next,
       past: newPast,
       future: [],
       dirty: true,
-      selectedId: selectedId === undefined ? cur.selectedId : ensureSelection(next, selectedId),
+      selectedId: sel.selectedId,
+      selectedIds: sel.selectedIds,
     })
     scheduleDraft()
   }
@@ -437,6 +503,7 @@ export const useStore = create<AppState>((set, get) => {
           fileLabel: label,
           dirty: false,
           selectedId: getActiveSheet(doc).root.id,
+          selectedIds: [getActiveSheet(doc).root.id],
           past: [],
           future: [],
         }
@@ -475,6 +542,7 @@ export const useStore = create<AppState>((set, get) => {
     fileLabel: '未命名',
     dirty: false,
     selectedId: initialTab.selectedId,
+    selectedIds: initialTab.selectedIds || [],
     theme: 'classic',
     wheelZoom: false,
     autoSave: true,
@@ -505,14 +573,15 @@ export const useStore = create<AppState>((set, get) => {
           .filter((t) => t && t.doc)
           .map((t) => {
             const doc = normalizeDoc(t.doc)
-            const sel = t.selectedId && findTopic(getActiveSheet(doc).root, t.selectedId) ? t.selectedId : getActiveSheet(doc).root.id
+            const sel = normalizeSelection(doc, t.selectedIds, t.selectedId)
             return {
               id: t.id || newTabId(),
               doc,
               path: t.path ?? null,
               fileLabel: t.fileLabel || '未命名',
               dirty: !!t.dirty,
-              selectedId: sel,
+              selectedId: sel.selectedId,
+              selectedIds: sel.selectedIds,
               past: [],
               future: [],
             }
@@ -526,7 +595,7 @@ export const useStore = create<AppState>((set, get) => {
             notice: restored ? '已恢复上次未保存的草稿，可继续编辑后保存' : null,
           })
         } else {
-          set({ recent, tabs: [], activeTabId: null, hasDoc: false, path: null, fileLabel: '未命名', dirty: false, selectedId: null, past: [], future: [], ready: true })
+          set({ recent, tabs: [], activeTabId: null, hasDoc: false, path: null, fileLabel: '未命名', dirty: false, selectedId: null, selectedIds: [], past: [], future: [], ready: true })
         }
       } else if (draft && draft.closed) {
         set({
@@ -538,6 +607,7 @@ export const useStore = create<AppState>((set, get) => {
           fileLabel: '未命名',
           dirty: false,
           selectedId: null,
+          selectedIds: [],
           past: [],
           future: [],
           ready: true,
@@ -684,6 +754,7 @@ export const useStore = create<AppState>((set, get) => {
           fileLabel: '未命名',
           dirty: false,
           selectedId: null,
+          selectedIds: [],
           past: [],
           future: [],
         })
@@ -750,35 +821,58 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     undo() {
-      const { past, doc, future, selectedId } = get()
+      const { past, doc, future, selectedId, selectedIds } = get()
       if (past.length === 0) return
       const prev = past[past.length - 1]
+      const sel = normalizeSelection(prev, selectedIds, ensureSelection(prev, selectedId))
       patchActive({
         doc: prev,
         past: past.slice(0, -1),
         future: [cloneDoc(doc), ...future].slice(0, HISTORY_LIMIT),
         dirty: true,
-        selectedId: ensureSelection(prev, selectedId),
+        selectedId: sel.selectedId,
+        selectedIds: sel.selectedIds,
       })
       scheduleDraft()
     },
 
     redo() {
-      const { past, doc, future, selectedId } = get()
+      const { past, doc, future, selectedId, selectedIds } = get()
       if (future.length === 0) return
       const next = future[0]
+      const sel = normalizeSelection(next, selectedIds, ensureSelection(next, selectedId))
       patchActive({
         doc: next,
         past: [...past.slice(-(HISTORY_LIMIT - 1)), cloneDoc(doc)],
         future: future.slice(1),
         dirty: true,
-        selectedId: ensureSelection(next, selectedId),
+        selectedId: sel.selectedId,
+        selectedIds: sel.selectedIds,
       })
       scheduleDraft()
     },
 
     selectTopic(id) {
-      patchActive({ selectedId: id })
+      patchActive({ selectedId: id, selectedIds: [id] })
+    },
+
+    toggleTopicSelection(id) {
+      const cur = get()
+      if (!cur.hasDoc) return
+      const sheet = getActiveSheet(cur.doc)
+      if (!findTopic(sheet.root, id)) return
+      const base = cur.selectedIds?.length ? cur.selectedIds : cur.selectedId ? [cur.selectedId] : []
+      const ids = base.filter((x) => !!findTopic(sheet.root, x))
+      const idx = ids.indexOf(id)
+      if (idx >= 0) {
+        if (ids.length === 1) return
+        ids.splice(idx, 1)
+        const primary = cur.selectedId === id ? ids[ids.length - 1] : cur.selectedId || ids[0]
+        patchActive({ selectedId: primary, selectedIds: ids })
+      } else {
+        ids.push(id)
+        patchActive({ selectedId: id, selectedIds: ids })
+      }
     },
 
     revealTopic(id) {
@@ -819,9 +913,29 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     copySelected() {
-      const topic = selectedTopicOf(get())
-      if (!topic) return false
-      topicClipboard = structuredClone(topic)
+      const cur = get()
+      if (!cur.hasDoc) return false
+      const sheet = getActiveSheet(cur.doc)
+      const rawIds = cur.selectedIds?.length ? cur.selectedIds : cur.selectedId ? [cur.selectedId] : []
+      const selectedSet = new Set(rawIds)
+      const topics: Topic[] = []
+      for (const id of rawIds) {
+        const topic = findTopic(sheet.root, id)
+        if (!topic) continue
+        // 若祖先也同时被选中，只复制最上层的节点，避免粘贴出重复子树
+        let coveredByAncestor = false
+        let p = findParent(sheet.root, id)
+        while (p) {
+          if (selectedSet.has(p.id)) {
+            coveredByAncestor = true
+            break
+          }
+          p = findParent(sheet.root, p.id)
+        }
+        if (!coveredByAncestor) topics.push(topic)
+      }
+      if (topics.length === 0) return false
+      topicClipboard = structuredClone(topics)
       try {
         const text = CLIP_PREFIX + JSON.stringify(topicClipboard)
         void window.api.clipboardWriteText(text)
@@ -835,29 +949,33 @@ export const useStore = create<AppState>((set, get) => {
       if (!get().copySelected()) return
       const s = get()
       const sheet = getActiveSheet(s.doc)
-      if (s.selectedId && s.selectedId !== sheet.root.id) s.deleteTopic(s.selectedId)
+      const ids = (s.selectedIds?.length ? s.selectedIds : s.selectedId ? [s.selectedId] : []).filter(
+        (id) => id !== sheet.root.id,
+      )
+      if (ids.length) s.deleteTopics(ids)
     },
 
     async pasteClipboard() {
-      let topic: Topic | null = topicClipboard
-      if (!topic) {
+      let topics: Topic[] = topicClipboard || []
+      if (topics.length === 0) {
         try {
           const text = await window.api.clipboardReadText()
-          topic = parseClipboardTopic(text)
+          topics = parseClipboardTopics(text)
         } catch {
           /* 读取系统剪贴板失败时忽略 */
         }
       }
-      if (!topic) return false
+      if (topics.length === 0) return false
       const cur = get()
       if (!cur.hasDoc || !cur.activeTabId) return false
       const doc = cloneDoc(cur.doc)
       const sheet = getActiveSheet(doc)
       const parent = findTopic(sheet.root, cur.selectedId) || sheet.root
-      const copy = reIdTopic(topic)
-      parent.children.push(copy)
+      const copies = topics.map((t) => reIdTopic(t))
+      parent.children.push(...copies)
       delete parent.collapsed
-      commit(doc, copy.id)
+      const pastedIds = copies.map((c) => c.id)
+      commit(doc, pastedIds[0], true, pastedIds)
       return true
     },
 
@@ -869,6 +987,24 @@ export const useStore = create<AppState>((set, get) => {
       if (icon && icon.trim()) topic.icon = icon.trim()
       else delete topic.icon
       commit(doc, id)
+    },
+
+    setTopicsIcon(ids, icon) {
+      const cur = get()
+      if (!cur.hasDoc) return
+      const doc = cloneDoc(cur.doc)
+      const sheet = getActiveSheet(doc)
+      const targetSet = new Set(ids)
+      const apply = (t: Topic) => {
+        if (targetSet.has(t.id)) {
+          if (icon && icon.trim()) t.icon = icon.trim()
+          else delete t.icon
+        }
+        t.children.forEach(apply)
+      }
+      apply(sheet.root)
+      const sel = normalizeSelection(doc, cur.selectedIds, cur.selectedId)
+      commit(doc, sel.selectedId, true, sel.selectedIds)
     },
 
     setTopicMeta(id, meta) {
@@ -1070,6 +1206,57 @@ export const useStore = create<AppState>((set, get) => {
       commit(doc, parent.id)
     },
 
+    deleteTopics(ids) {
+      const cur = get()
+      if (!cur.hasDoc) return
+      const doc = cloneDoc(cur.doc)
+      const sheet = getActiveSheet(doc)
+      const targetSet = new Set(ids.filter((id) => id !== sheet.root.id))
+      if (targetSet.size === 0) return
+      const removed = new Set<string>()
+      let fallbackPrimary: string | null = null
+      const prune = (node: Topic) => {
+        const kept: Topic[] = []
+        for (const c of node.children) {
+          if (targetSet.has(c.id)) {
+            if (!fallbackPrimary) fallbackPrimary = node.id
+            const collect = (x: Topic) => {
+              removed.add(x.id)
+              x.children.forEach(collect)
+            }
+            collect(c)
+          } else {
+            kept.push(c)
+            prune(c)
+          }
+        }
+        node.children = kept
+      }
+      prune(sheet.root)
+      if (removed.size === 0) return
+      if (sheet.relationships) {
+        const rels = sheet.relationships.filter((r) => !removed.has(r.from) && !removed.has(r.to))
+        if (rels.length) sheet.relationships = rels
+        else delete sheet.relationships
+      }
+      if (sheet.boundaries) {
+        const bs = sheet.boundaries.filter((b) => !removed.has(b.topicId))
+        if (bs.length) sheet.boundaries = bs
+        else delete sheet.boundaries
+      }
+      if (sheet.summaries) {
+        const ss = sheet.summaries.filter((x) => !removed.has(x.topicId))
+        if (ss.length) sheet.summaries = ss
+        else delete sheet.summaries
+      }
+      const remaining = (cur.selectedIds || []).filter(
+        (id) => !removed.has(id) && !!findTopic(sheet.root, id),
+      )
+      let primary = remaining[0] || fallbackPrimary || sheet.root.id
+      if (!findTopic(sheet.root, primary)) primary = sheet.root.id
+      commit(doc, primary, true, remaining.length ? remaining : [primary])
+    },
+
     toggleCollapse(id) {
       const doc = cloneDoc(get().doc)
       const sheet = getActiveSheet(doc)
@@ -1085,17 +1272,26 @@ export const useStore = create<AppState>((set, get) => {
       const sheet = getActiveSheet(doc)
       const topic = findTopic(sheet.root, id)
       if (!topic) return
-      if (patch === null) {
-        delete topic.style
-      } else {
-        const merged: TopicStyle = cleanStyle({ ...(topic.style || {}), ...patch } as TopicStyle)
-        for (const key of Object.keys(patch) as (keyof TopicStyle)[]) {
-          if (patch[key] === undefined) delete (merged as Record<string, unknown>)[key]
-        }
-        if (hasStyle(merged)) topic.style = merged
-        else delete topic.style
-      }
+      applyTopicStyle(topic, patch)
       commit(doc, id)
+    },
+
+    setTopicsStyle(ids, patch) {
+      const cur = get()
+      if (!cur.hasDoc) return
+      const doc = cloneDoc(cur.doc)
+      const sheet = getActiveSheet(doc)
+      const targetSet = new Set(ids)
+      const apply = (t: Topic, depth: number) => {
+        if (targetSet.has(t.id)) {
+          const resolved = typeof patch === 'function' ? patch(t, depth) : patch
+          applyTopicStyle(t, resolved)
+        }
+        t.children.forEach((c) => apply(c, depth + 1))
+      }
+      apply(sheet.root, 0)
+      const sel = normalizeSelection(doc, cur.selectedIds, cur.selectedId)
+      commit(doc, sel.selectedId, true, sel.selectedIds)
     },
 
     setTopicWidth(id, width) {
@@ -1140,6 +1336,31 @@ export const useStore = create<AppState>((set, get) => {
       if (oy === 0) delete topic.offsetY
       else topic.offsetY = oy
       commit(doc, id)
+    },
+
+    nudgeTopics(ids, dx, dy) {
+      const cur = get()
+      if (!cur.hasDoc) return
+      const doc = cloneDoc(cur.doc)
+      const sheet = getActiveSheet(doc)
+      const targetSet = new Set(ids)
+      let changed = false
+      const apply = (t: Topic) => {
+        if (targetSet.has(t.id)) {
+          const ox = Math.round((t.offsetX || 0) + dx)
+          const oy = Math.round((t.offsetY || 0) + dy)
+          if (ox === 0) delete t.offsetX
+          else t.offsetX = ox
+          if (oy === 0) delete t.offsetY
+          else t.offsetY = oy
+          changed = true
+        }
+        t.children.forEach(apply)
+      }
+      apply(sheet.root)
+      if (!changed) return
+      const sel = normalizeSelection(doc, cur.selectedIds, cur.selectedId)
+      commit(doc, sel.selectedId, true, sel.selectedIds)
     },
 
     resetTopicOffset(id) {

@@ -487,6 +487,54 @@ async function main() {
       return ok && restored ? 'ok' : JSON.stringify({ before, after: after.children.length, sameId: pasted.id === src.id, restored });
     })()`)
 
+    // 6.3.1) 多选：Ctrl/Cmd 点击切换多个节点，批量样式与批量删除
+    results.multiSelect = await js(`(async () => {
+      const s = () => window.__xmindStore.getState();
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const rootOf = () => { const st = s(); return st.doc.sheets.find(x => x.id === st.doc.activeSheetId).root; };
+      const find = (t, id) => { if (t.id === id) return t; for (const c of t.children || []) { const r = find(c, id); if (r) return r; } return null; };
+      const a = rootOf().children[0];
+      const b = rootOf().children[1];
+      if (!a || !b) return 'not-enough-nodes';
+      s().selectTopic(a.id);
+      await wait(80);
+      s().toggleTopicSelection(b.id);
+      await wait(120);
+      const ids = [...(s().selectedIds || [])];
+      const selectedOk = ids.length === 2 && ids.includes(a.id) && ids.includes(b.id) && s().selectedId === b.id;
+      if (!selectedOk) return 'select-failed:' + JSON.stringify({ ids, selectedId: s().selectedId });
+      const styleBtn = document.querySelector('.titlebar .style-picker-wrap > button');
+      if (!styleBtn) return 'no-style-btn';
+      styleBtn.click();
+      await wait(160);
+      const pop = document.querySelector('.style-popover');
+      if (!pop) return 'no-popover';
+      const multiLabel = (pop.querySelector('.style-preview-label')?.textContent || '').includes('已选 2 个');
+      const fillBtn = pop.querySelector('.swatches .swatch');
+      if (!fillBtn) return 'no-fill-btn';
+      fillBtn.click();
+      await wait(160);
+      styleBtn.click();
+      await wait(120);
+      const fa = find(rootOf(), a.id);
+      const fb = find(rootOf(), b.id);
+      const styleOk = !!(fa?.style?.fill && fa.style.fill === fb?.style?.fill);
+      s().undo();
+      await wait(200);
+      // Delete 键批量删除两个选中节点，并可通过撤销恢复
+      const origConfirm = window.confirm;
+      window.confirm = () => true;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+      await wait(300);
+      window.confirm = origConfirm;
+      const removed = !find(rootOf(), a.id) && !find(rootOf(), b.id);
+      s().undo();
+      await wait(250);
+      const restored = !!find(rootOf(), a.id) && !!find(rootOf(), b.id);
+      const multiOk = selectedOk && multiLabel && styleOk && removed && restored;
+      return multiOk ? 'ok:multi-style-delete' : JSON.stringify({ selectedOk, multiLabel, styleOk, removed, restored });
+    })()`)
+
     // 6.4) 开发分支新功能：右键菜单、备注/链接/标签、节点形状、连线样式、支路配色、外框/概要/关系线、全部展开折叠、方向键微调、替换、属性面板
     results.devFeatures = await js(`(async () => {
       const s = () => window.__xmindStore.getState();
@@ -633,6 +681,19 @@ async function main() {
       const recent = await window.api.recentList();
       const allOk = rootOk && orgOk && foldedOk && iconOk && metaReOk && styleReOk && decorReOk && recent.length > 0;
       return (allOk ? 'ok' : 'bad') + ':' + JSON.stringify({ rootOk, orgOk, foldedOk, iconOk, metaReOk, styleReOk, decorReOk, recent: recent.length });
+    })()`)
+
+    // 8.4) 最近文件顺序：重新打开已存在的最近文件不应改变其排序
+    results.recentOrder = await js(`(async () => {
+      const before = await window.api.recentList();
+      const res = await window.api.openXmindPath(${JSON.stringify(samplePath)});
+      if (!res.ok) return 'open-failed';
+      const after = await window.api.recentList();
+      const bp = before.map(r => r.path);
+      const ap = after.map(r => r.path);
+      const same = JSON.stringify(bp) === JSON.stringify(ap);
+      const idx = bp.findIndex(p => p.toLowerCase().endsWith('demo.xmind'));
+      return same && idx >= 0 ? 'ok:order-kept@' + idx : JSON.stringify({ same, bp, ap });
     })()`)
 
     // 8.5) 导出 PNG（导出菜单 -> 拦截 store.exportPng 捕获 dataUrl）

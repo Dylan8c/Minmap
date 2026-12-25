@@ -84,6 +84,7 @@ function collectMatches(root: Topic, raw: string): Topic[] {
 export default function MindMap() {
   const doc = useStore((s) => s.doc)
   const selectedId = useStore((s) => s.selectedId)
+  const selectedIds = useStore((s) => s.selectedIds)
   const theme = useStore((s) => s.theme)
   const viewNonce = useStore((s) => s.viewNonce)
   const focusNonce = useStore((s) => s.focusNonce)
@@ -339,6 +340,7 @@ export default function MindMap() {
     const viewport = { x: -x / k, y: -y / k, w: size.w / k, h: size.h / k }
     drawScene(ctx, layout, palette, {
       selectedId,
+      selectedIds,
       dragId,
       dropTargetId,
       dropPos,
@@ -348,7 +350,7 @@ export default function MindMap() {
       resizeHintId,
     })
     ctx.restore()
-  }, [layout, transform, selectedId, dragId, dropTargetId, dropPos, palette, size, matchIds, sheet, imgNonce, resizeHintId])
+  }, [layout, transform, selectedId, selectedIds, dragId, dropTargetId, dropPos, palette, size, matchIds, sheet, imgNonce, resizeHintId])
 
   const closeFind = useCallback(() => {
     setFindOpen(false)
@@ -669,6 +671,11 @@ export default function MindMap() {
       return
     }
     if (hit.box) {
+      // Ctrl/Cmd + 点击：切换该节点是否加入多选，不触发拖拽或清空已有选区
+      if (e.ctrlKey || e.metaKey) {
+        useStore.getState().toggleTopicSelection(hit.box.topic.id)
+        return
+      }
       selectTopic(hit.box.topic.id)
       dragRef.current = {
         kind: 'node',
@@ -876,7 +883,12 @@ export default function MindMap() {
     const rect = wrapRef.current?.getBoundingClientRect()
     if (!rect) return
     const hit = hitTest(e.clientX, e.clientY)
-    if (hit.box) selectTopic(hit.box.topic.id)
+    if (hit.box) {
+      const st = useStore.getState()
+      const inMulti = (st.selectedIds?.length || 0) > 1 && st.selectedIds.includes(hit.box.topic.id)
+      // 右键多选中的某个节点时保留多选，便于批量删除/复制
+      if (!inMulti) selectTopic(hit.box.topic.id)
+    }
     setCtxMenu({
       x: e.clientX - rect.left,
       y: e.clientY - rect.top,
@@ -1004,15 +1016,40 @@ export default function MindMap() {
   }
   const menuDelete = (id: string) => {
     closeMenu()
-    const curSheet = getActiveSheet(useStore.getState().doc)
+    const st = useStore.getState()
+    const curSheet = getActiveSheet(st.doc)
     if (id === curSheet.root.id) return
     const t = findTopic(curSheet.root, id)
     if (!t) return
-    const total = t.children.reduce((acc, c) => acc + 1 + countAll(c), 0)
-    if (total > 0 && !window.confirm(`删除「${t.title}」及其 ${total} 个子节点？可通过撤销恢复。`)) return
-    useStore.getState().deleteTopic(id)
+    const multi = (st.selectedIds?.length || 0) > 1 && st.selectedIds!.includes(id)
+    const ids = (multi ? st.selectedIds! : [id]).filter((x) => x !== curSheet.root.id)
+    if (!ids.length) return
+    const targetSet = new Set(ids)
+    let topCount = 0
+    let total = 0
+    const walk = (node: Topic) => {
+      for (const c of node.children) {
+        if (targetSet.has(c.id)) {
+          topCount++
+          const collect = (x: Topic) => {
+            total++
+            x.children.forEach(collect)
+          }
+          collect(c)
+        } else walk(c)
+      }
+    }
+    walk(curSheet.root)
+    const children = total - topCount
+    if (children > 0) {
+      const msg =
+        topCount > 1
+          ? `删除选中的 ${topCount} 个节点及其 ${children} 个子节点？可通过撤销恢复。`
+          : `删除「${t.title}」及其 ${children} 个子节点？可通过撤销恢复。`
+      if (!window.confirm(msg)) return
+    }
+    st.deleteTopics(ids)
   }
-  const countAll = (t: Topic): number => t.children.reduce((acc, c) => acc + 1 + countAll(c), 0)
 
   return (
     <div className="map-canvas-wrap" ref={wrapRef}>

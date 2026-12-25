@@ -13,7 +13,7 @@ use serde_json::Value;
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
-use store::{AppStore, RecentItem};
+use store::{upsert_recent, AppStore, RecentItem};
 use xmind::MapDoc;
 
 #[derive(Serialize)]
@@ -69,16 +69,14 @@ fn file_stem_name(path: &Path) -> String {
 fn remember_recent(state: &State<'_, AppStore>, path: &Path, name: &str) {
     let path_str = path.to_string_lossy().to_string();
     if let Ok(mut data) = state.data.lock() {
-        data.recent.retain(|r| r.path != path_str);
-        data.recent.insert(
-            0,
+        upsert_recent(
+            &mut data.recent,
             RecentItem {
                 path: path_str,
                 name: name.to_string(),
                 opened_at: now_ms(),
             },
         );
-        data.recent.truncate(20);
     }
     state.save();
 }

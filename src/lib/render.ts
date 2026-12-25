@@ -11,6 +11,8 @@ export interface Viewport {
 
 export interface DrawOptions {
   selectedId: string | null
+  /** 多选时被选中的所有节点 id（包含 selectedId）；未提供时按单选处理 */
+  selectedIds?: string[]
   dragId?: string | null
   dropTargetId?: string | null
   dropPos?: DropPosition
@@ -604,6 +606,7 @@ function drawRelationships(ctx: CanvasRenderingContext2D, layout: GraphLayout, p
 export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, palette: ThemePalette, opts: DrawOptions) {
   const {
     selectedId,
+    selectedIds,
     dragId = null,
     dropTargetId = null,
     dropPos = 'child',
@@ -614,6 +617,12 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
     resizeHintId,
   } = opts
   const edgeStyle: EdgeStyle = sheet?.edgeStyle || 'curve'
+  const selectedSet =
+    !exportMode && selectedIds && selectedIds.length > 0
+      ? new Set(selectedIds)
+      : !exportMode && selectedId
+        ? new Set([selectedId])
+        : null
 
   // 0. 外框（分组）在底层
   drawBoundaries(ctx, layout, palette, viewport, sheet)
@@ -678,13 +687,16 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
       ctx.stroke()
     }
 
-    // 选中态
-    if (!exportMode && selectedId === box.topic.id) {
+    // 选中态：支持多选，主选中节点描边稍粗以便区分
+    if (selectedSet?.has(box.topic.id)) {
+      const isPrimary = selectedId === box.topic.id
       ctx.beginPath()
       ctx.roundRect(box.x - 2, box.y - 2, box.w + 4, box.h + 4, radius + 2)
       ctx.strokeStyle = palette.selection
-      ctx.lineWidth = 2.4
+      ctx.globalAlpha = isPrimary ? 1 : 0.72
+      ctx.lineWidth = isPrimary ? 2.4 : 2
       ctx.stroke()
+      ctx.globalAlpha = 1
     }
 
     // 宽度手柄：仅在鼠标悬停到选中节点右边缘时出现，平时不干扰视觉

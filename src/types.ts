@@ -184,6 +184,8 @@ export interface DocTab {
   fileLabel: string
   dirty: boolean
   selectedId: string | null
+  /** 当前选中的多个节点（含主选中节点）；旧草稿可能没有该字段 */
+  selectedIds?: string[]
   past: MapDoc[]
   future: MapDoc[]
   viewNonce?: number

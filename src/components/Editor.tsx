@@ -36,10 +36,8 @@ export default function Editor() {
   const selectedId = useStore((s) => s.selectedId)
   const addChild = useStore((s) => s.addChild)
   const addSibling = useStore((s) => s.addSibling)
-  const deleteTopic = useStore((s) => s.deleteTopic)
   const expandAll = useStore((s) => s.expandAll)
   const collapseAll = useStore((s) => s.collapseAll)
-  const nudgeTopic = useStore((s) => s.nudgeTopic)
   const setTopicMeta = useStore((s) => s.setTopicMeta)
   const metaRequest = useStore((s) => s.metaRequest)
   const lastAutoSave = useStore((s) => s.lastAutoSave)
@@ -143,13 +141,38 @@ export default function Editor() {
 
   const handleDelete = () => {
     const s = useStore.getState()
-    const t = selectedTopicOf(s)
-    if (!t) return
     const curSheet = getActiveSheet(s.doc)
-    if (t.id === curSheet.root.id) return
-    const total = countTopics(t) - 1
-    if (total > 0 && !window.confirm(`删除「${t.title}」及其 ${total} 个子节点？可通过撤销恢复。`)) return
-    deleteTopic(t.id)
+    const ids = (s.selectedIds?.length ? s.selectedIds : s.selectedId ? [s.selectedId] : []).filter(
+      (id) => id !== curSheet.root.id,
+    )
+    if (ids.length === 0) return
+    const targetSet = new Set(ids)
+    let topCount = 0
+    let total = 0
+    const walk = (node: Topic) => {
+      for (const c of node.children) {
+        if (targetSet.has(c.id)) {
+          topCount++
+          const collect = (x: Topic) => {
+            total++
+            x.children.forEach(collect)
+          }
+          collect(c)
+        } else walk(c)
+      }
+    }
+    walk(curSheet.root)
+    if (total === 0) return
+    const children = total - topCount
+    if (children > 0) {
+      const first = findTopic(curSheet.root, ids[0])
+      const msg =
+        topCount > 1
+          ? `删除选中的 ${topCount} 个节点及其 ${children} 个子节点？可通过撤销恢复。`
+          : `删除「${first?.title || ''}」及其 ${children} 个子节点？可通过撤销恢复。`
+      if (!window.confirm(msg)) return
+    }
+    s.deleteTopics(ids)
   }
 
   const modalOpenRef = useRef(false)
@@ -256,7 +279,11 @@ export default function Editor() {
         const step = e.shiftKey ? 24 : e.altKey ? 1 : 8
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
         const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
-        if (dx || dy) s.nudgeTopic(t.id, dx, dy)
+        if (dx || dy) {
+          const sheet = getActiveSheet(s.doc)
+          const ids = (s.selectedIds?.length ? s.selectedIds : [t.id]).filter((id) => !!findTopic(sheet.root, id))
+          if (ids.length) s.nudgeTopics(ids, dx, dy)
+        }
       }
     }
     window.addEventListener('keydown', onKey)

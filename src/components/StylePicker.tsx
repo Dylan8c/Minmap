@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { EdgeStyle, LayoutMode, NodeShape, Topic } from '../types'
 import { useStore, selectedTopicOf } from '../store'
-import { getActiveSheet } from '../lib/tree'
+import { findTopic, getActiveSheet } from '../lib/tree'
 import { COLOR_SWATCHES, ICON_CHOICES, THEMES, THEME_ORDER } from '../lib/themes'
 import { contrastText } from '../lib/render'
 import Icon from './Icons'
@@ -19,11 +19,12 @@ export default function StylePicker() {
   const doc = useStore((s) => s.doc)
   const hasDoc = useStore((s) => s.hasDoc)
   const selectedId = useStore((s) => s.selectedId)
+  const selectedIds = useStore((s) => s.selectedIds)
   const theme = useStore((s) => s.theme)
   const setTheme = useStore((s) => s.setTheme)
   const setStructure = useStore((s) => s.setStructure)
-  const setTopicStyle = useStore((s) => s.setTopicStyle)
-  const setTopicIcon = useStore((s) => s.setTopicIcon)
+  const setTopicsStyle = useStore((s) => s.setTopicsStyle)
+  const setTopicsIcon = useStore((s) => s.setTopicsIcon)
   const setEdgeStyle = useStore((s) => s.setEdgeStyle)
   const toggleCollapse = useStore((s) => s.toggleCollapse)
   const expandToLevel = useStore((s) => s.expandToLevel)
@@ -44,6 +45,13 @@ export default function StylePicker() {
   const selected: Topic | null = selectedTopicOf({ doc, selectedId })
   const edgeStyle: EdgeStyle = sheet.edgeStyle || 'curve'
   const shapeValue: NodeShape | '' = selected?.style?.shape || ''
+  const rawIds = selectedIds && selectedIds.length ? selectedIds : selected ? [selected.id] : []
+  const targetIds = rawIds.filter((id, i) => rawIds.indexOf(id) === i && !!findTopic(sheet.root, id))
+  const targetTopics = targetIds
+    .map((id) => findTopic(sheet.root, id))
+    .filter((t): t is Topic => !!t)
+  const hasAnyIcon = targetTopics.some((t) => !!t.icon)
+  const hasAnyStyle = targetTopics.some((t) => !!t.style)
 
   // 样式弹层里的实时预览：复刻画布节点的配色/图标/字形，避免节点被弹层挡住时看不到调整效果
   const palette = THEMES[theme]
@@ -87,26 +95,19 @@ export default function StylePicker() {
   const previewShape = selected?.style?.shape || 'rounded'
 
   const toggleStyleFlag = (flag: 'bold' | 'italic') => {
-    if (!selected) return
-    const cur = !!selected.style?.[flag]
-    setTopicStyle(selected.id, { [flag]: cur ? undefined : true })
+    if (!targetIds.length) return
+    const allOn = targetTopics.length > 0 && targetTopics.every((t) => !!t.style?.[flag])
+    setTopicsStyle(targetIds, { [flag]: allOn ? undefined : true })
   }
 
   const changeFontSize = (delta: number) => {
-    if (!selected) return
-    const depth = (() => {
-      const stack: { t: Topic; d: number }[] = [{ t: sheet.root, d: 0 }]
-      while (stack.length) {
-        const { t, d } = stack.pop()!
-        if (t.id === selected.id) return d
-        for (const c of t.children) stack.push({ t: c, d: d + 1 })
-      }
-      return 0
-    })()
-    const box = depth === 0 ? 16 : depth === 1 ? 14 : 13
-    const current = selected.style?.fontSize ?? box
-    const next = Math.max(11, Math.min(28, current + delta))
-    setTopicStyle(selected.id, { fontSize: next === box ? undefined : next })
+    if (!targetIds.length) return
+    setTopicsStyle(targetIds, (topic, depth) => {
+      const box = depth === 0 ? 16 : depth === 1 ? 14 : 13
+      const current = topic.style?.fontSize ?? box
+      const next = Math.max(11, Math.min(28, current + delta))
+      return { fontSize: next === box ? undefined : next }
+    })
   }
 
   return (
@@ -124,7 +125,9 @@ export default function StylePicker() {
           {selected && (
             <>
           <div className="style-preview">
-            <span className="style-preview-label">实时预览</span>
+            <span className="style-preview-label">
+              {targetIds.length > 1 ? `实时预览（已选 ${targetIds.length} 个节点）` : '实时预览'}
+            </span>
             <div className="style-preview-stage">
               <span
                 className="style-preview-node"
@@ -152,13 +155,13 @@ export default function StylePicker() {
                   key={c}
                   className={`swatch${selected.style?.fill === c ? ' on' : ''}`}
                   style={{ background: c }}
-                  onClick={() => setTopicStyle(selected.id, { fill: c })}
+                  onClick={() => setTopicsStyle(targetIds, { fill: c })}
                   title="设置填充色"
                 />
               ))}
               <button
                 className={`swatch swatch-default${!selected.style?.fill ? ' on' : ''}`}
-                onClick={() => setTopicStyle(selected.id, { fill: undefined })}
+                onClick={() => setTopicsStyle(targetIds, { fill: undefined })}
                 title="恢复主题默认配色"
               />
             </div>
@@ -171,7 +174,7 @@ export default function StylePicker() {
                   key={c}
                   className={`swatch text-swatch${selected.style?.color === c ? ' on' : ''}`}
                   style={{ color: c }}
-                  onClick={() => setTopicStyle(selected.id, { color: c })}
+                  onClick={() => setTopicsStyle(targetIds, { color: c })}
                   title="设置字体颜色"
                 >
                   A
@@ -179,7 +182,7 @@ export default function StylePicker() {
               ))}
               <button
                 className={`swatch text-swatch text-swatch-default${!selected.style?.color ? ' on' : ''}`}
-                onClick={() => setTopicStyle(selected.id, { color: undefined })}
+                onClick={() => setTopicsStyle(targetIds, { color: undefined })}
                 title="恢复默认字体颜色"
               >
                 A
@@ -194,7 +197,7 @@ export default function StylePicker() {
                   <button
                     key={ic}
                     className={`icon-choice${selected.icon === ic ? ' on' : ''}`}
-                    onClick={() => setTopicIcon(selected.id, ic)}
+                    onClick={() => setTopicsIcon(targetIds, ic)}
                     title="设置图标"
                   >
                     {ic}
@@ -203,8 +206,8 @@ export default function StylePicker() {
               </div>
               <button
                 className="icon-clear"
-                disabled={!selected.icon}
-                onClick={() => setTopicIcon(selected.id, null)}
+                disabled={!hasAnyIcon}
+                onClick={() => setTopicsIcon(targetIds, null)}
               >
                 清除图标
               </button>
@@ -242,7 +245,7 @@ export default function StylePicker() {
               value={shapeValue}
               onChange={(e) => {
                 const v = e.target.value as NodeShape | ''
-                setTopicStyle(selected.id, { shape: v || undefined })
+                setTopicsStyle(targetIds, { shape: v || undefined })
               }}
               title="节点形状"
             >
@@ -334,11 +337,11 @@ export default function StylePicker() {
             <div className="style-popover-foot">
               <button
                 className="link-btn"
-                disabled={!selected.style}
-                onClick={() => setTopicStyle(selected.id, null)}
-                title="清除该节点的全部自定义样式"
+                disabled={!hasAnyStyle}
+                onClick={() => setTopicsStyle(targetIds, null)}
+                title="清除所选节点的全部自定义样式"
               >
-                清除该节点全部样式
+                {targetIds.length > 1 ? '清除所选节点全部样式' : '清除该节点全部样式'}
               </button>
             </div>
           )}

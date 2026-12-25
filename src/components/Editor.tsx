@@ -3,7 +3,8 @@ import type { ChangeEvent, MouseEvent as ReactMouseEvent } from 'react'
 import type { EdgeStyle, LayoutMode, NodeShape, Topic, TopicAttachment } from '../types'
 import { useStore, selectedTopicOf } from '../store'
 import { countTopics, findTopic, getActiveSheet } from '../lib/tree'
-import { COLOR_SWATCHES, ICON_CHOICES } from '../lib/themes'
+import { COLOR_SWATCHES, ICON_CHOICES, THEMES } from '../lib/themes'
+import { contrastText } from '../lib/render'
 import { renderNoteHtml } from '../lib/richtext'
 import MindMap from './MindMap'
 import Icon from './Icons'
@@ -37,6 +38,7 @@ const STRUCTURE_LABELS: Record<LayoutMode, string> = {
 export default function Editor() {
   const doc = useStore((s) => s.doc)
   const selectedId = useStore((s) => s.selectedId)
+  const theme = useStore((s) => s.theme)
   const addChild = useStore((s) => s.addChild)
   const addSibling = useStore((s) => s.addSibling)
   const deleteTopic = useStore((s) => s.deleteTopic)
@@ -110,6 +112,44 @@ export default function Editor() {
   const selected: Topic | null = selectedTopicOf({ doc, selectedId })
   const edgeStyle: EdgeStyle = sheet.edgeStyle || 'curve'
   const shapeValue: NodeShape | '' = selected?.style?.shape || ''
+
+  // 样式弹层里的实时预览：复刻画布节点的配色/图标/字形，避免节点被弹层挡住时看不到调整效果
+  const palette = THEMES[theme]
+  let previewDepth = 0
+  let previewBranch = 0
+  if (selected && selected.id !== sheet.root.id) {
+    const path: Topic[] = []
+    const walk = (t: Topic, trail: Topic[]): boolean => {
+      const next = [...trail, t]
+      if (t.id === selected.id) {
+        path.push(...next)
+        return true
+      }
+      return t.children.some((c) => walk(c, next))
+    }
+    if (walk(sheet.root, [])) {
+      previewDepth = path.length - 1
+      previewBranch = Math.max(0, sheet.root.children.findIndex((c) => c.id === path[1]?.id))
+    }
+  }
+  const previewFill =
+    selected?.style?.fill ||
+    (previewDepth === 0
+      ? palette.rootFill
+      : previewDepth === 1
+        ? palette.branchColors[previewBranch % palette.branchColors.length]
+        : palette.nodeBg)
+  const previewText =
+    selected?.style?.color ||
+    (previewDepth === 0
+      ? palette.rootText
+      : previewDepth === 1
+        ? contrastText(previewFill)
+        : selected?.style?.fill
+          ? contrastText(selected.style.fill)
+          : palette.nodeText)
+  const previewFontSize = selected?.style?.fontSize ?? (previewDepth === 0 ? 16 : previewDepth === 1 ? 14 : 13)
+  const previewShape = selected?.style?.shape || 'rounded'
 
   // 选中节点变化时同步属性面板字段（仅切换节点时同步，避免编辑中被覆盖）
   useEffect(() => {
@@ -504,6 +544,26 @@ export default function Editor() {
           </button>
           {styleOpen && selected && (
             <div className="style-popover">
+              <div className="style-preview">
+                <span className="style-preview-label">实时预览</span>
+                <div className="style-preview-stage">
+                  <span
+                    className="style-preview-node"
+                    style={{
+                      background: previewShape === 'underline' ? 'transparent' : previewFill,
+                      color: previewText,
+                      borderRadius: previewShape === 'pill' ? 999 : previewShape === 'rect' ? 3 : previewShape === 'underline' ? 0 : 10,
+                      borderBottom: previewShape === 'underline' ? `2px solid ${previewFill}` : undefined,
+                      fontWeight: selected.style?.bold ? 700 : 500,
+                      fontStyle: selected.style?.italic ? 'italic' : 'normal',
+                      fontSize: Math.min(19, Math.max(11, previewFontSize)),
+                    }}
+                  >
+                    {selected.icon && <span className="style-preview-icon">{selected.icon}</span>}
+                    {selected.title || '选中的节点'}
+                  </span>
+                </div>
+              </div>
               <div className="style-popover-row">
                 <span className="style-popover-label">填充色</span>
                 <div className="swatches">

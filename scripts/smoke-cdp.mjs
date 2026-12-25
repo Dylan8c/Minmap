@@ -211,9 +211,12 @@ async function main() {
       colorBtn.click();
       await wait(150);
       const after = find(s().doc.sheets.find(x => x.id === s().doc.activeSheetId).root, id);
+      const preview = pop.querySelector('.style-preview-node');
+      const previewColor = preview ? getComputedStyle(preview).color : '';
+      const previewOk = !!preview && previewColor === 'rgb(16, 185, 129)';
       styleBtn.click();
       await wait(100);
-      return ok && after && after.style && after.style.color === '#10b981' ? 'ok' : JSON.stringify({ ok, color: after && after.style && after.style.color, icon: after && after.icon });
+      return ok && after && after.style && after.style.color === '#10b981' && previewOk ? 'ok' : JSON.stringify({ ok, previewColor, color: after && after.style && after.style.color, icon: after && after.icon });
     })()`)
 
     // 2.6) 样式弹层截图（填充色/字体色/图标/字形合一）

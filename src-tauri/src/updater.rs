@@ -13,7 +13,7 @@ use std::os::windows::process::CommandExt;
 
 const REPO: &str = "Dylan8c/Minmap";
 /// 便携包固定文件名（不含版本号，版本号由 Release tag 体现），便于在线更新与目录名保持稳定
-const PORTABLE_ASSET_NAME: &str = "Minmap-win-x64-portable.zip";
+const PORTABLE_ASSET_NAME: &str = "Minmap.zip";
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -536,7 +536,7 @@ mod tests {
         )
         .unwrap();
         let text = fs::read_to_string(&script).unwrap();
-        assert!(text.contains("$targetName = 'Minmap-win-x64'"));
+        assert!(text.contains("$targetName = 'Minmap'"));
         assert!(text.contains("Rename-Item -LiteralPath $dstDir -NewName $targetName"));
         assert!(!text.contains("__NEW_VERSION__"));
         let _ = fs::remove_dir_all(&dir);
@@ -561,7 +561,7 @@ mod tests {
     fn parse_sha256_file() {
         // sha256("abc") 的标准测试向量
         let hash = parse_expected_sha256(
-            "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  Minmap-0.2.0-win-x64-portable.zip\n",
+            "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  Minmap.zip\n",
         )
         .unwrap();
         assert_eq!(
@@ -587,10 +587,10 @@ mod tests {
         assert!(info.available);
         assert_eq!(info.version, "0.2.0");
         assert_eq!(info.name, "Minmap v0.2.0");
-        assert_eq!(info.asset_name.as_deref(), Some("Minmap-win-x64-portable.zip"));
+        assert_eq!(info.asset_name.as_deref(), Some("Minmap.zip"));
         assert_eq!(
             info.download_url.as_deref(),
-            Some("https://github.com/Dylan8c/Minmap/releases/download/v0.2.0/Minmap-win-x64-portable.zip")
+            Some("https://github.com/Dylan8c/Minmap/releases/download/v0.2.0/Minmap.zip")
         );
         assert!(info.notes.contains("更新说明"));
         assert!(info.notes.contains("支持备注预览"));

@@ -107,7 +107,7 @@ try {
   New-Item -ItemType Directory -Force $releaseDir | Out-Null
   # 目录与压缩包使用固定文件名（版本号由 GitHub Release tag 与程序内部版本体现），
   # 这样解压目录不会因版本升级而过期，在线更新也不需要重命名文件夹
-  $dirName = 'Minmap-win-x64'
+  $dirName = 'Minmap'
   $outDir = Join-Path $releaseDir $dirName
   if (Test-Path -LiteralPath $outDir) {
     try {
@@ -123,7 +123,7 @@ try {
   Copy-Item -LiteralPath $exe -Destination (Join-Path $outDir 'Minmap.exe') -Force
   Copy-Item -LiteralPath $dll -Destination (Join-Path $outDir 'WebView2Loader.dll') -Force
 
-  $zipPath = Join-Path $releaseDir "$dirName-portable.zip"
+  $zipPath = Join-Path $releaseDir "$dirName.zip"
   if (Test-Path -LiteralPath $zipPath) {
     try {
       Remove-Item -LiteralPath $zipPath -Force -ErrorAction Stop

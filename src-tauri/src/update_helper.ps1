@@ -20,7 +20,7 @@ try {
   try {
     $dirItem = Get-Item -LiteralPath $dstDir -ErrorAction Stop
     if ($dirItem.Name -match '^Minmap-\d+\.\d+\.\d+-win-x64$' -and $dirItem.Parent) {
-      $targetName = 'Minmap-win-x64'
+      $targetName = 'Minmap'
       $parentPath = $dirItem.Parent.FullName
       $targetDir = Join-Path $parentPath $targetName
       if (-not (Test-Path -LiteralPath $targetDir)) {

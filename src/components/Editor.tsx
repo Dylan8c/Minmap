@@ -57,8 +57,8 @@ export default function Editor() {
   const [modal, setModal] = useState<ModalState | null>(null)
   const modalRef = useRef<ModalState | null>(null)
   modalRef.current = modal
-  const [iconPickerOpen, setIconPickerOpen] = useState(false)
-  const iconPickerRef = useRef<HTMLDivElement>(null)
+  const [styleOpen, setStyleOpen] = useState(false)
+  const stylePickerRef = useRef<HTMLDivElement>(null)
 
   // 节点属性面板（备注 / 超链接 / 标签 / 任务）
   const [metaOpen, setMetaOpen] = useState(false)
@@ -88,13 +88,13 @@ export default function Editor() {
   }
 
   useEffect(() => {
-    if (!iconPickerOpen) return
+    if (!styleOpen) return
     const onDown = (e: MouseEvent) => {
-      if (iconPickerRef.current && !iconPickerRef.current.contains(e.target as Node)) setIconPickerOpen(false)
+      if (stylePickerRef.current && !stylePickerRef.current.contains(e.target as Node)) setStyleOpen(false)
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
-  }, [iconPickerOpen])
+  }, [styleOpen])
 
   useEffect(() => {
     if (!metaOpen) return
@@ -492,112 +492,113 @@ export default function Editor() {
 
         <span className="toolbar-sep" />
 
-        <div className="swatches" title="节点填充色">
-          {COLOR_SWATCHES.map((c) => (
-            <button
-              key={c}
-              className={`swatch${selected?.style?.fill === c ? ' on' : ''}`}
-              style={{ background: c }}
-              onClick={() => selected && setTopicStyle(selected.id, { fill: c })}
-              title="设置填充色"
-            />
-          ))}
+        <div className="style-picker-wrap" ref={stylePickerRef}>
           <button
-            className={`swatch swatch-default${!selected?.style?.fill ? ' on' : ''}`}
-            onClick={() => selected && setTopicStyle(selected.id, { fill: undefined })}
-            title="恢复主题默认配色"
-          />
-        </div>
-
-        <span className="toolbar-sep" />
-
-        <div className="swatches text-swatches" title="字体颜色">
-          {COLOR_SWATCHES.map((c) => (
-            <button
-              key={c}
-              className={`swatch text-swatch${selected?.style?.color === c ? ' on' : ''}`}
-              style={{ color: c }}
-              onClick={() => selected && setTopicStyle(selected.id, { color: c })}
-              title="设置字体颜色"
-            >
-              A
-            </button>
-          ))}
-          <button
-            className={`swatch text-swatch text-swatch-default${!selected?.style?.color ? ' on' : ''}`}
-            onClick={() => selected && setTopicStyle(selected.id, { color: undefined })}
-            title="恢复默认字体颜色"
-          >
-            A
-          </button>
-        </div>
-
-        <span className="toolbar-sep" />
-
-        <div className="icon-picker-wrap" ref={iconPickerRef}>
-          <button
-            className={iconPickerOpen ? 'on' : ''}
-            onClick={() => setIconPickerOpen((v) => !v)}
+            className={styleOpen ? 'on' : ''}
             disabled={!selected}
-            title="为节点添加图标"
+            onClick={() => setStyleOpen((v) => !v)}
+            title="节点样式：填充色、字体颜色、图标、字形与字号"
           >
-            <span className="icon-glyph">{selected?.icon || '☺'}</span>
-            图标
+            <Icon name="edit" />
+            样式
           </button>
-          {iconPickerOpen && selected && (
-            <div className="icon-picker">
-              <div className="icon-grid">
-                {ICON_CHOICES.map((ic) => (
+          {styleOpen && selected && (
+            <div className="style-popover">
+              <div className="style-popover-row">
+                <span className="style-popover-label">填充色</span>
+                <div className="swatches">
+                  {COLOR_SWATCHES.map((c) => (
+                    <button
+                      key={c}
+                      className={`swatch${selected.style?.fill === c ? ' on' : ''}`}
+                      style={{ background: c }}
+                      onClick={() => setTopicStyle(selected.id, { fill: c })}
+                      title="设置填充色"
+                    />
+                  ))}
                   <button
-                    key={ic}
-                    className={`icon-choice${selected.icon === ic ? ' on' : ''}`}
-                    onClick={() => {
-                      setTopicIcon(selected.id, ic)
-                      setIconPickerOpen(false)
-                    }}
-                    title="设置图标"
-                  >
-                    {ic}
-                  </button>
-                ))}
+                    className={`swatch swatch-default${!selected.style?.fill ? ' on' : ''}`}
+                    onClick={() => setTopicStyle(selected.id, { fill: undefined })}
+                    title="恢复主题默认配色"
+                  />
+                </div>
               </div>
-              <button
-                className="icon-clear"
-                disabled={!selected.icon}
-                onClick={() => {
-                  setTopicIcon(selected.id, null)
-                  setIconPickerOpen(false)
-                }}
-              >
-                清除图标
-              </button>
+              <div className="style-popover-row">
+                <span className="style-popover-label">字体色</span>
+                <div className="swatches text-swatches">
+                  {COLOR_SWATCHES.map((c) => (
+                    <button
+                      key={c}
+                      className={`swatch text-swatch${selected.style?.color === c ? ' on' : ''}`}
+                      style={{ color: c }}
+                      onClick={() => setTopicStyle(selected.id, { color: c })}
+                      title="设置字体颜色"
+                    >
+                      A
+                    </button>
+                  ))}
+                  <button
+                    className={`swatch text-swatch text-swatch-default${!selected.style?.color ? ' on' : ''}`}
+                    onClick={() => setTopicStyle(selected.id, { color: undefined })}
+                    title="恢复默认字体颜色"
+                  >
+                    A
+                  </button>
+                </div>
+              </div>
+              <div className="style-popover-row">
+                <span className="style-popover-label">图标</span>
+                <div className="style-icons">
+                  <div className="icon-grid">
+                    {ICON_CHOICES.map((ic) => (
+                      <button
+                        key={ic}
+                        className={`icon-choice${selected.icon === ic ? ' on' : ''}`}
+                        onClick={() => setTopicIcon(selected.id, ic)}
+                        title="设置图标"
+                      >
+                        {ic}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    className="icon-clear"
+                    disabled={!selected.icon}
+                    onClick={() => setTopicIcon(selected.id, null)}
+                  >
+                    清除图标
+                  </button>
+                </div>
+              </div>
+              <div className="style-popover-row">
+                <span className="style-popover-label">字形</span>
+                <div className="style-group">
+                  <button className={`fmt-btn${selected.style?.bold ? ' on' : ''}`} onClick={() => toggleStyleFlag('bold')} title="加粗">
+                    <b>B</b>
+                  </button>
+                  <button className={`fmt-btn${selected.style?.italic ? ' on' : ''}`} onClick={() => toggleStyleFlag('italic')} title="斜体">
+                    <i>I</i>
+                  </button>
+                  <button className="fmt-btn" onClick={() => changeFontSize(-1)} title="缩小字号">
+                    A－
+                  </button>
+                  <button className="fmt-btn" onClick={() => changeFontSize(1)} title="增大字号">
+                    A＋
+                  </button>
+                </div>
+              </div>
+              <div className="style-popover-foot">
+                <button
+                  className="link-btn"
+                  disabled={!selected.style}
+                  onClick={() => setTopicStyle(selected.id, null)}
+                  title="清除该节点的全部自定义样式"
+                >
+                  清除该节点全部样式
+                </button>
+              </div>
             </div>
           )}
-        </div>
-
-        <span className="toolbar-sep" />
-
-        <div className="style-group">
-          <button className={`fmt-btn${selected?.style?.bold ? ' on' : ''}`} onClick={() => toggleStyleFlag('bold')} title="加粗">
-            <b>B</b>
-          </button>
-          <button className={`fmt-btn${selected?.style?.italic ? ' on' : ''}`} onClick={() => toggleStyleFlag('italic')} title="斜体">
-            <i>I</i>
-          </button>
-          <button className="fmt-btn" onClick={() => changeFontSize(-1)} title="缩小字号">
-            A－
-          </button>
-          <button className="fmt-btn" onClick={() => changeFontSize(1)} title="增大字号">
-            A＋
-          </button>
-          <button
-            className="link-btn"
-            disabled={!selected || !selected.style}
-            onClick={() => selected && setTopicStyle(selected.id, null)}
-            title="清除该节点的全部自定义样式"
-          >
-            清除样式
-          </button>
         </div>
       </div>
 

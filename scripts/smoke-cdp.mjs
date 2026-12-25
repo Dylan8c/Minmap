@@ -200,13 +200,28 @@ async function main() {
       const sh = s().doc.sheets.find(x => x.id === s().doc.activeSheetId);
       const t = find(sh.root, id);
       const ok = !!(t && t.style && t.style.color === '#ef4444' && t.icon === '⭐');
-      const colorBtn = document.querySelectorAll('.text-swatches .text-swatch')[1];
+      const styleBtn = [...document.querySelectorAll('.style-toolbar button')].find(b => b.textContent.trim() === '样式');
+      if (!styleBtn) return 'no-style-button';
+      styleBtn.click();
+      await wait(160);
+      const pop = document.querySelector('.style-popover');
+      if (!pop) return 'no-style-popover';
+      const colorBtn = pop.querySelectorAll('.text-swatches .text-swatch')[1];
       if (!colorBtn) return 'no-text-swatches';
       colorBtn.click();
       await wait(150);
       const after = find(s().doc.sheets.find(x => x.id === s().doc.activeSheetId).root, id);
+      styleBtn.click();
+      await wait(100);
       return ok && after && after.style && after.style.color === '#10b981' ? 'ok' : JSON.stringify({ ok, color: after && after.style && after.style.color, icon: after && after.icon });
     })()`)
+
+    // 2.6) 样式弹层截图（填充色/字体色/图标/字形合一）
+    await js(`(() => { const b = [...document.querySelectorAll('.style-toolbar button')].find(x => x.textContent.trim() === '样式'); if (b) b.click(); })()`)
+    await sleep(350)
+    await shot('2.5-style-popover')
+    await js(`(() => { if (document.querySelector('.style-popover')) { const b = [...document.querySelectorAll('.style-toolbar button')].find(x => x.textContent.trim() === '样式'); if (b) b.click(); } })()`)
+    await sleep(120)
 
     // 3) Enter 快捷键添加同级节点
     results.addSibling = await js(`(async () => {

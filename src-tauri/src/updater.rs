@@ -1,18 +1,21 @@
 //! 便携版在线更新：读取 GitHub Releases Atom 源（不走 API，避免 60 次/小时的限流），
-//! 下载便携 zip，解压后通过临时 PowerShell 脚本等待当前进程退出并替换 exe / WebView2Loader.dll，再重启应用。
+//! 下载便携 zip，解压后通过临时脚本等待当前进程退出并替换应用文件，再重启应用。
+//! Windows 使用 PowerShell 替换 exe / WebView2Loader.dll；macOS 解压出新的 Minmap.app，
+//! 由 /bin/sh 脚本原子替换当前 .app 并重新打开。
 use serde::Serialize;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use sha2::{Digest, Sha256};
 use std::fs;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::fs::File;
 #[cfg(windows)]
-use std::io::{copy, Read};
-#[cfg(windows)]
+use std::io::copy;
+#[cfg(any(windows, target_os = "macos"))]
+use std::io::Read;
+#[cfg(any(windows, target_os = "macos"))]
 use std::path::{Path, PathBuf};
-
 use std::process::{Command, Stdio};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(windows)]
@@ -20,9 +23,28 @@ use std::os::windows::process::CommandExt;
 
 const REPO: &str = "Dylan8c/Minmap";
 /// 便携包固定文件名（不含版本号，版本号由 Release tag 体现），便于在线更新与目录名保持稳定
+#[cfg(windows)]
+const PORTABLE_ASSET_NAME: &str = "Minmap-win-x64.zip";
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const PORTABLE_ASSET_NAME: &str = "Minmap-mac-arm64.zip";
+#[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+const PORTABLE_ASSET_NAME: &str = "Minmap-mac-x64.zip";
+#[cfg(not(any(windows, target_os = "macos")))]
 const PORTABLE_ASSET_NAME: &str = "Minmap-win-x64.zip";
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// 更新包下载地址前缀。仅 debug 构建允许用环境变量覆盖，供本地模拟更新包做端到端测试
+fn release_download_base() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(base) = std::env::var("MINMAP_TEST_UPDATE_BASE") {
+        let trimmed = base.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    format!("https://github.com/{REPO}/releases/download")
+}
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -437,10 +459,7 @@ pub fn update_info_from_atom(current: &str, xml: &str) -> Result<UpdateInfo, Str
         .ok_or_else(|| "Release 订阅源中没有发布记录".to_string())?;
     // 便携包使用固定文件名，版本号通过 Release tag 区分
     let asset_name = PORTABLE_ASSET_NAME.to_string();
-    let download_url = format!(
-        "https://github.com/{REPO}/releases/download/{}/{}",
-        latest.tag, asset_name
-    );
+    let download_url = format!("{}/{}/{}", release_download_base(), latest.tag, asset_name);
     Ok(UpdateInfo {
         available: is_newer(&latest.version, current),
         current_version: current.to_string(),
@@ -784,7 +803,7 @@ pub fn offline_version_list(cached_latest: &str) -> Option<VersionList> {
 }
 
 /// 按版本号尝试常见的 Release 资源命名，返回第一个可用更新包的下载地址
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn release_asset_candidates(version: &str) -> Vec<String> {
     vec![
         PORTABLE_ASSET_NAME.to_string(),
@@ -795,14 +814,29 @@ fn release_asset_candidates(version: &str) -> Vec<String> {
     ]
 }
 
+#[cfg(target_os = "macos")]
+fn release_asset_candidates(version: &str) -> Vec<String> {
+    vec![
+        PORTABLE_ASSET_NAME.to_string(),
+        format!("Minmap-{version}-mac-arm64.zip"),
+        format!("Minmap-{version}-mac-x64.zip"),
+        format!("Minmap-{version}.zip"),
+    ]
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn release_asset_candidates(version: &str) -> Vec<String> {
+    vec![PORTABLE_ASSET_NAME.to_string(), format!("Minmap-{version}.zip")]
+}
+
 /// 安装指定版本（可高于当前版本用于升级，也可低于当前版本用于回退）
 pub fn install_version_impl(version: &str) -> Result<(), String> {
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = version;
         return Err("当前平台暂不支持应用内更新，请前往 GitHub Releases 手动下载最新版本。".to_string());
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
     let raw = version.trim();
     if !is_safe_folder_version(raw) {
@@ -825,7 +859,7 @@ pub fn install_version_impl(version: &str) -> Result<(), String> {
     let mut last_err: Option<String> = None;
     for tag in &tags {
         for asset in release_asset_candidates(&ver) {
-            let url = format!("https://github.com/{REPO}/releases/download/{tag}/{asset}");
+            let url = format!("{}/{tag}/{asset}", release_download_base());
             match install_update_impl(&url, &ver) {
                 Ok(()) => return Ok(()),
                 Err(err) => {
@@ -850,7 +884,7 @@ pub fn install_version_impl(version: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file = File::open(path).map_err(|e| format!("读取更新包失败：{e}"))?;
     let mut hasher = Sha256::new();
@@ -871,7 +905,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 /// 解析 .sha256 文件中的哈希值（支持 "hash  filename" 或只写 hash）
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn parse_expected_sha256(text: &str) -> Result<String, String> {
     let hash = text
         .split_whitespace()
@@ -885,7 +919,7 @@ fn parse_expected_sha256(text: &str) -> Result<String, String> {
     Ok(hash)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn now_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -971,16 +1005,139 @@ fn write_update_script(
     fs::write(script_path, bytes).map_err(|e| format!("写入更新脚本失败：{e}"))
 }
 
+#[cfg(target_os = "macos")]
+fn sh_quote(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+}
+
+/// 从当前可执行文件路径反推所在的 .app 应用包
+#[cfg(target_os = "macos")]
+fn current_app_bundle() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("获取程序路径失败：{e}"))?;
+    exe.ancestors()
+        .find(|p| {
+            p.extension()
+                .map(|ext| ext.eq_ignore_ascii_case("app"))
+                .unwrap_or(false)
+        })
+        .map(Path::to_path_buf)
+        .ok_or_else(|| {
+            "当前未在 Minmap.app 应用包内运行，无法应用内更新，请从「应用程序」中的 Minmap 启动后重试"
+                .to_string()
+        })
+}
+
+#[cfg(target_os = "macos")]
+fn dir_is_writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".minmap-write-test-{}", std::process::id()));
+    match fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// macOS 更新安装：用 ditto 解压并校验新 .app，生成脚本等待当前进程退出后原子替换并重新打开
+#[cfg(target_os = "macos")]
+fn schedule_macos_replace(zip_path: &Path, work_dir: &Path) -> Result<(), String> {
+    let dst_app = current_app_bundle()?;
+    if dst_app.starts_with("/Volumes") {
+        return Err(
+            "当前正从磁盘映像（DMG）运行，无法直接更新；请先将 Minmap.app 拖入「应用程序」并重新打开后再更新"
+                .to_string(),
+        );
+    }
+    let dst_parent = dst_app
+        .parent()
+        .ok_or_else(|| "获取应用所在目录失败".to_string())?
+        .to_path_buf();
+    if !dir_is_writable(&dst_parent) {
+        return Err(format!(
+            "没有权限写入应用目录 {}，请将 Minmap.app 放到「应用程序」后重试",
+            dst_parent.to_string_lossy()
+        ));
+    }
+
+    let extract_dir = work_dir.join("new");
+    fs::create_dir_all(&extract_dir).map_err(|e| format!("创建更新临时目录失败：{e}"))?;
+    let status = Command::new("/usr/bin/ditto")
+        .args(["-x", "-k"])
+        .arg(zip_path)
+        .arg(&extract_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("解压更新包失败：{e}"))?;
+    if !status.success() {
+        return Err("解压更新包失败（ditto 退出异常）".to_string());
+    }
+    let src_app = extract_dir.join("Minmap.app");
+    if !src_app.is_dir() {
+        return Err("更新包中未找到 Minmap.app".to_string());
+    }
+    // 至少确认新 .app 具备有效签名，避免损坏或被替换的应用包直接覆盖安装
+    let verify = Command::new("/usr/bin/codesign")
+        .args(["--verify", "--deep", "--strict"])
+        .arg(&src_app)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("校验更新包签名失败：{e}"))?;
+    if !verify.success() {
+        return Err("更新包中的 Minmap.app 签名校验失败，已取消更新".to_string());
+    }
+
+    let script_path = work_dir.join("apply-update.sh");
+    let new_app = dst_parent.join(format!(
+        "{}.new",
+        dst_app
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Minmap.app")
+    ));
+    let script = format!(
+        r#"#!/bin/sh
+while kill -0 {pid} 2>/dev/null; do sleep 0.2; done
+sleep 0.3
+rm -rf {new_app}
+/usr/bin/ditto {src_app} {new_app} || exit 1
+/bin/rm -rf {dst_app}
+/bin/mv {new_app} {dst_app} || exit 1
+/usr/bin/xattr -dr com.apple.quarantine {dst_app} 2>/dev/null || true
+/usr/bin/open -n {dst_app}
+/bin/rm -rf {work_dir}
+"#,
+        pid = std::process::id(),
+        new_app = sh_quote(&new_app),
+        src_app = sh_quote(&src_app),
+        dst_app = sh_quote(&dst_app),
+        work_dir = sh_quote(work_dir),
+    );
+    fs::write(&script_path, script).map_err(|e| format!("写入更新脚本失败：{e}"))?;
+    Command::new("/bin/sh")
+        .arg(&script_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("启动更新脚本失败：{e}"))?;
+    Ok(())
+}
+
 pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (url, version);
         return Err("当前平台暂不支持应用内更新，请前往 GitHub Releases 手动下载最新版本。".to_string());
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
-    // 只允许从本仓库的 Release 下载，避免被任意链接利用
-    let prefix = format!("https://github.com/{REPO}/releases/download/");
+    // 只允许从本仓库的 Release 下载，避免被任意链接利用（debug 构建可由 MINMAP_TEST_UPDATE_BASE 指向本地模拟源）
+    let prefix = format!("{}/", release_download_base());
     if !url.starts_with(&prefix) {
         return Err("更新地址无效：仅允许从 Minmap 官方 GitHub Release 下载".to_string());
     }
@@ -988,16 +1145,21 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
     if !is_safe_folder_version(folder_version) {
         return Err(format!("更新版本号无效：{version}"));
     }
-    let current_exe = std::env::current_exe().map_err(|e| format!("获取程序路径失败：{e}"))?;
-    let dst_dir = current_exe
-        .parent()
-        .ok_or_else(|| "获取程序所在目录失败".to_string())?
-        .to_path_buf();
-    let dst_name = current_exe
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Minmap.exe".to_string());
-    let dst_exe = dst_dir.join(&dst_name);
+
+    #[cfg(windows)]
+    let (dst_exe, dst_dir) = {
+        let current_exe = std::env::current_exe().map_err(|e| format!("获取程序路径失败：{e}"))?;
+        let dst_dir = current_exe
+            .parent()
+            .ok_or_else(|| "获取程序所在目录失败".to_string())?
+            .to_path_buf();
+        let dst_name = current_exe
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Minmap.exe".to_string());
+        let dst_exe = dst_dir.join(&dst_name);
+        (dst_exe, dst_dir)
+    };
 
     cleanup_stale_update_files();
     let work_dir = std::env::temp_dir().join(format!("minmap-update-{}-{}", folder_version, now_ms()));
@@ -1047,10 +1209,9 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
             ));
         }
 
-        let (src_exe, src_dll) = extract_portable_zip(&zip_path, &work_dir.join("new"))?;
-
         #[cfg(windows)]
         {
+            let (src_exe, src_dll) = extract_portable_zip(&zip_path, &work_dir.join("new"))?;
             let script_path = work_dir.join("apply-update.ps1");
             write_update_script(
                 &script_path,
@@ -1080,10 +1241,9 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
             cmd.spawn().map_err(|e| format!("启动更新脚本失败：{e}"))?;
             Ok(())
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         {
-            let _ = (src_exe, src_dll, dst_exe, dst_dir, &zip_path);
-            Err("当前仅支持 Windows 在线更新".to_string())
+            schedule_macos_replace(&zip_path, &work_dir)
         }
     })();
     // 准备阶段失败（下载/校验/解压/启动脚本失败）时立即清理临时目录；
@@ -1099,6 +1259,19 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sh_quote_escapes_single_quotes() {
+        assert_eq!(
+            sh_quote(std::path::Path::new("/a b/Minmap.app")),
+            "'/a b/Minmap.app'"
+        );
+        assert_eq!(
+            sh_quote(std::path::Path::new("/tmp/it's.app")),
+            "'/tmp/it'\\''s.app'"
+        );
+    }
 
     #[test]
     fn version_compare() {
@@ -1222,8 +1395,11 @@ mod tests {
         assert_eq!(releases[1].version, "0.2.0");
         assert_eq!(releases[1].notes, "older");
         let assets = release_asset_candidates("0.2.0");
-        assert_eq!(assets[0], "Minmap-win-x64.zip");
+        assert_eq!(assets[0], PORTABLE_ASSET_NAME);
+        #[cfg(windows)]
         assert!(assets.contains(&"Minmap-0.2.0-win-x64-portable.zip".to_string()));
+        #[cfg(target_os = "macos")]
+        assert!(assets.contains(&"Minmap-0.2.0-mac-arm64.zip".to_string()));
         assert!(install_version_impl("../evil").is_err());
     }
 
@@ -1244,10 +1420,12 @@ mod tests {
         let info = update_info_from_atom("0.2.4", xml).unwrap();
         assert!(info.available);
         assert_eq!(info.version, "0.2.5");
-        assert_eq!(
-            info.download_url.as_deref(),
-            Some("https://github.com/Dylan8c/Minmap/releases/download/v.0.2.5/Minmap-win-x64.zip")
+        let expected_url = format!(
+            "{}/v.0.2.5/{}",
+            release_download_base(),
+            PORTABLE_ASSET_NAME
         );
+        assert_eq!(info.download_url.as_deref(), Some(expected_url.as_str()));
         assert!(version_from_tag("v0.2.5-beta.1") == "0.2.5-beta.1");
         assert!(install_version_impl("0.2.5/../../x").is_err());
     }
@@ -1268,11 +1446,13 @@ mod tests {
         assert!(info.available);
         assert_eq!(info.version, "0.2.0");
         assert_eq!(info.name, "Minmap v0.2.0");
-        assert_eq!(info.asset_name.as_deref(), Some("Minmap-win-x64.zip"));
-        assert_eq!(
-            info.download_url.as_deref(),
-            Some("https://github.com/Dylan8c/Minmap/releases/download/v0.2.0/Minmap-win-x64.zip")
+        assert_eq!(info.asset_name.as_deref(), Some(PORTABLE_ASSET_NAME));
+        let expected_url = format!(
+            "{}/v0.2.0/{}",
+            release_download_base(),
+            PORTABLE_ASSET_NAME
         );
+        assert_eq!(info.download_url.as_deref(), Some(expected_url.as_str()));
         assert!(info.notes.contains("更新说明"));
         assert!(info.notes.contains("支持备注预览"));
         assert!(!info.notes.contains('<'));

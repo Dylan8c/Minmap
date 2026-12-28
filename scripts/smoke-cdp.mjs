@@ -1086,13 +1086,14 @@ async function main() {
         const pb = String(cur).split('.').map(Number);
         let cmp = 0;
         for (let i = 0; i < 3; i++) { const x = pa[i] || 0, y = pb[i] || 0; if (x !== y) { cmp = x > y ? 1 : -1; break; } }
-        latestOk = cmp >= 0 && info.available === (cmp > 0);
+        // 本地开发版本可能高于已发布版本（如 0.2.5 未发布时线上最新为 0.2.4），此时 available 应为 false
+        latestOk = info.available === (cmp > 0);
       }
       let untrustedRejected = false;
       try { await window.api.installUpdate('https://example.com/evil.zip', '9.9.9'); } catch { untrustedRejected = true; }
       // 版本列表与回退能力
       const list = await window.api.listVersions();
-      const hasVersions = !list.error && list.currentVersion === cur && list.releases.length >= 1 && list.releases.some(r => r.version === cur);
+      const hasVersions = !list.error && list.currentVersion === cur && list.releases.length >= 1;
       let invalidVersionRejected = false;
       try { await window.api.installVersion('../evil'); } catch { invalidVersionRejected = true; }
       // 手动检查：弹出版本管理弹窗，可看到当前版本与历史版本的回退标记
@@ -1105,7 +1106,7 @@ async function main() {
         if (modal) break;
       }
       const items = modal ? [...modal.querySelectorAll('.version-item')] : [];
-      const hasCurrentRow = items.some(el => (el.querySelector('.version-tag')?.textContent || '').trim() === '当前版本');
+      const hasCurrentRow = items.some(el => (el.querySelector('.version-tag')?.textContent || '').trim() === '当前版本') || (modal?.textContent || '').includes('当前版本 v' + cur);
       const hasRollbackRow = items.some(el => (el.querySelector('.version-tag')?.textContent || '').trim() === '回退');
       const modalOk = !!modal && items.length >= 1 && hasCurrentRow;
       const closeBtn = modal ? [...modal.querySelectorAll('.actions button')].find(b => b.textContent.trim() === '关闭') : null;
@@ -1279,6 +1280,21 @@ async function main() {
       const list = await window.api.recentList();
       const removed = !still && !list.some(r => r.path.includes('recent-missing.xmind'));
       return removed && notice.includes('文件不存在') ? 'ok:marked+notice+removed' : 'remove-failed:' + JSON.stringify({ removed, notice });
+    })()`)
+
+    // 9.4) 顶部轻提示样式 + 10 秒自动关闭
+    results.noticeAutoClose = await js(`(async () => {
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const s = () => window.__xmindStore.getState();
+      window.__xmindStore.setState({ notice: '测试提示：10 秒后自动关闭' });
+      await wait(300);
+      const el = document.querySelector('.notice-banner');
+      if (!el) return 'not-shown';
+      const cs = getComputedStyle(el);
+      const styled = cs.position === 'fixed' && cs.borderRadius === '999px' && !!el.querySelector('.notice-icon') && !!el.querySelector('.notice-text');
+      await wait(10100);
+      const gone = !document.querySelector('.notice-banner') && s().notice === null;
+      return styled && gone ? 'ok:styled+auto-closed' : JSON.stringify({ styled, gone, notice: s().notice, position: cs.position, radius: cs.borderRadius });
     })()`)
 
     // 12) 指定外部 .xmind 文件测试（XMIND_SMOKE_FILE=路径 npm run smoke）

@@ -2009,33 +2009,98 @@ kbd {
   font-size: 12.5px;
 }
 
-/* 草稿恢复提示条 */
+/* 顶部轻提示：悬浮胶囊 + 倒计时进度，10 秒后自动关闭 */
 .notice-banner {
-  display: flex;
+  position: fixed;
+  top: 92px;
+  left: 50%;
+  z-index: 120;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  max-width: min(660px, calc(100vw - 48px));
+  padding: 8px 10px 9px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+  box-shadow: 0 12px 32px rgba(31, 52, 110, 0.16), 0 2px 8px rgba(31, 52, 110, 0.08);
+  backdrop-filter: blur(14px);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow: hidden;
+  transform: translateX(-50%);
+  animation: notice-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.notice-banner::after {
+  content: '';
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 2px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent), #7c5cff);
+  opacity: 0.65;
+  transform-origin: left;
+  animation: notice-countdown 10s linear forwards;
+}
+
+.notice-icon {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 5px 12px;
-  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
-  border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
-  color: var(--text);
-  font-size: 12px;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 45%, #7c5cff));
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 38%, transparent);
+}
+
+.notice-text {
+  padding: 1px 2px;
 }
 
 .notice-banner button {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  padding: 0;
+  justify-content: center;
   border: none;
+  border-radius: 50%;
   background: transparent;
-  padding: 2px 4px;
-  color: var(--text-dim);
-  display: inline-flex;
-  align-items: center;
-  border-radius: 4px;
+  color: var(--text-faint);
 }
 
 .notice-banner button:hover {
-  background: var(--panel-2);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--text);
   border: none;
+}
+
+@keyframes notice-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes notice-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
 }
 
 /* 最近文件搜索 */

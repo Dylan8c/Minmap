@@ -216,6 +216,13 @@ export default function App() {
     }
   }
 
+  // 顶部轻提示展示 10 秒后自动关闭
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => dismissNotice(), 10000)
+    return () => clearTimeout(timer)
+  }, [notice, dismissNotice])
+
   useEffect(() => {
     if (!shortcutsOpen) return
     const onKey = (e: KeyboardEvent) => {
@@ -521,10 +528,13 @@ export default function App() {
       </header>
 
       {notice && (
-        <div className="notice-banner" role="status">
-          <span>{notice}</span>
-          <button onClick={() => dismissNotice()} title="知道了">
-            <Icon name="close" size={12} />
+        <div className="notice-banner" role="status" aria-live="polite" key={notice}>
+          <span className="notice-icon">
+            <Icon name="info" size={13} />
+          </span>
+          <span className="notice-text">{notice}</span>
+          <button onClick={() => dismissNotice()} title="关闭提示（10 秒后自动关闭）" aria-label="关闭提示">
+            <Icon name="close" size={11} />
           </button>
         </div>
       )}

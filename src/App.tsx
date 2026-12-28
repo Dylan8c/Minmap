@@ -11,6 +11,7 @@ import StylePicker from './components/StylePicker'
 import TemplatePicker from './components/TemplatePicker'
 import McpModal from './components/McpModal'
 import { applyMcpWrite } from './lib/mcpActions'
+import { isMac, shortcutLabel } from './lib/platform'
 import Icon from './components/Icons'
 
 const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
@@ -469,7 +470,7 @@ export default function App() {
               >
                 <Icon name="filePlus" />
                 <span className="file-menu-label">新建</span>
-                <kbd>Ctrl+N</kbd>
+                <kbd>{shortcutLabel('Ctrl+N')}</kbd>
               </button>
               <button
                 className="file-menu-item"
@@ -493,7 +494,7 @@ export default function App() {
               >
                 <Icon name="folderOpen" />
                 <span className="file-menu-label">打开</span>
-                <kbd>Ctrl+O</kbd>
+                <kbd>{shortcutLabel('Ctrl+O')}</kbd>
               </button>
               <button
                 className="file-menu-item"
@@ -519,13 +520,18 @@ export default function App() {
               >
                 <Icon name="saveAs" />
                 <span className="file-menu-label">另存为</span>
-                <kbd>Ctrl+Shift+S</kbd>
+                <kbd>{shortcutLabel('Ctrl+Shift+S')}</kbd>
               </button>
             </div>
           )}
         </div>
 
-        <button className="primary topbar-save" onClick={() => save(false)} disabled={!hasDoc} title="保存（Ctrl+S）">
+        <button
+          className="primary topbar-save"
+          onClick={() => save(false)}
+          disabled={!hasDoc}
+          title={`保存（${shortcutLabel('Ctrl+S')}）`}
+        >
           <Icon name="save" />
           保存
         </button>
@@ -533,10 +539,10 @@ export default function App() {
         <span className="topbar-divider" />
 
         <div className="history-actions">
-          <button className="icon-btn" onClick={undo} disabled={past.length === 0} title="撤销（Ctrl+Z）">
+          <button className="icon-btn" onClick={undo} disabled={past.length === 0} title={`撤销（${shortcutLabel('Ctrl+Z')}）`}>
             <Icon name="undo" />
           </button>
-          <button className="icon-btn" onClick={redo} disabled={future.length === 0} title="重做（Ctrl+Y）">
+          <button className="icon-btn" onClick={redo} disabled={future.length === 0} title={`重做（${shortcutLabel('Ctrl+Y')}）`}>
             <Icon name="redo" />
           </button>
           <button className="icon-btn" onClick={() => setShortcutsOpen(true)} title="快捷键一览（?）">
@@ -621,7 +627,7 @@ export default function App() {
               </div>
             )
           })}
-          <button className="doc-tab-add" onClick={() => newDoc()} title="新建标签页（Ctrl+N）">
+          <button className="doc-tab-add" onClick={() => newDoc()} title={`新建标签页（${shortcutLabel('Ctrl+N')}）`}>
             <Icon name="plus" size={13} />
           </button>
         </div>
@@ -666,12 +672,16 @@ export default function App() {
                   {group.items.map(([keys, desc]) => (
                     <div key={desc} className="shortcut-row">
                       <span className="shortcut-keys">
-                        {keys.split(' + ').map((k, i) => (
-                          <span key={i}>
-                            {i > 0 && <span className="shortcut-plus">+</span>}
-                            <kbd>{k}</kbd>
-                          </span>
-                        ))}
+                        {isMac ? (
+                          <kbd>{shortcutLabel(keys)}</kbd>
+                        ) : (
+                          keys.split(' + ').map((k, i) => (
+                            <span key={i}>
+                              {i > 0 && <span className="shortcut-plus">+</span>}
+                              <kbd>{k}</kbd>
+                            </span>
+                          ))
+                        )}
                       </span>
                       <span className="shortcut-desc">{desc}</span>
                     </div>
@@ -820,7 +830,7 @@ function Welcome({
             从模板开始
           </button>
         </div>
-        <div className="welcome-tip">Ctrl + O 打开 · Ctrl + N 新建</div>
+        <div className="welcome-tip">{shortcutLabel('Ctrl + O')} 打开 · {shortcutLabel('Ctrl + N')} 新建</div>
       </div>
     </div>
   )

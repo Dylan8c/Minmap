@@ -1,5 +1,5 @@
-//! 系统剪贴板读写（Windows 原生 API），替代 WebView 的 navigator.clipboard，
-//! 避免应用内复制粘贴节点时弹出浏览器剪贴板权限询问。
+//! 系统剪贴板读写（Windows 原生 API，macOS 使用 pbcopy / pbpaste），替代 WebView 的
+//! navigator.clipboard，避免应用内复制粘贴节点时弹出浏览器剪贴板权限询问。
 
 #[cfg(windows)]
 mod imp {
@@ -111,7 +111,43 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod imp {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    pub fn read_text() -> Result<String, String> {
+        let output = Command::new("pbpaste")
+            .output()
+            .map_err(|e| format!("调用 pbpaste 失败：{e}"))?;
+        if !output.status.success() {
+            return Err("读取 macOS 剪贴板失败".to_string());
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    pub fn write_text(text: &str) -> Result<(), String> {
+        let mut child = Command::new("pbcopy")
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("调用 pbcopy 失败：{e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(text.as_bytes())
+                .map_err(|e| format!("写入 macOS 剪贴板失败：{e}"))?;
+        }
+        let status = child
+            .wait()
+            .map_err(|e| format!("等待 pbcopy 结束失败：{e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("写入 macOS 剪贴板失败".to_string())
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     pub fn read_text() -> Result<String, String> {
         Err("当前系统暂不支持原生剪贴板读写".to_string())

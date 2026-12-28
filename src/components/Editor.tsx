@@ -4,6 +4,7 @@ import type { LayoutMode, Topic, TopicAttachment } from '../types'
 import { useStore, selectedTopicOf } from '../store'
 import { countTopics, findTopic, getActiveSheet } from '../lib/tree'
 import { renderNoteHtml } from '../lib/richtext'
+import { shortcutLabel } from '../lib/platform'
 import MindMap from './MindMap'
 import Icon from './Icons'
 
@@ -690,7 +691,7 @@ export default function Editor() {
               />
             )}
             <div className="modal-hint">
-              {modal.kind === 'rename-sheet' ? 'Enter 确认 · Esc 取消' : 'Ctrl + Enter 确认 · Esc 取消'}
+              {modal.kind === 'rename-sheet' ? 'Enter 确认 · Esc 取消' : `${shortcutLabel('Ctrl + Enter')} 确认 · Esc 取消`}
             </div>
             <div className="actions">
               <button onClick={() => setModal(null)}>取消</button>

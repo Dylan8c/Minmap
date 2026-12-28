@@ -546,7 +546,13 @@ struct McpInfo {
 fn mcp_info(state: State<'_, AppStore>) -> McpInfo {
     let command = std::env::current_exe()
         .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| "minmap.exe".to_string());
+        .unwrap_or_else(|_| {
+            if cfg!(target_os = "windows") {
+                "minmap.exe".to_string()
+            } else {
+                "minmap".to_string()
+            }
+        });
     let config = serde_json::json!({
         "mcpServers": {
             "minmap": {
@@ -698,8 +704,38 @@ pub fn run() {
             mcp_set_settings,
             mcp_respond
         ])
-        .run(tauri::generate_context!())
-        .expect("启动 Minmap 失败");
+        .build(tauri::generate_context!())
+        .expect("启动 Minmap 失败")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            {
+                // macOS 通过 Finder 双击 / 打开方式传入文件时不会走命令行参数，而是触发 Opened 事件
+                if let tauri::RunEvent::Opened { urls } = event {
+                    for url in urls {
+                        if let Ok(path) = url.to_file_path() {
+                            let is_xmind = path
+                                .extension()
+                                .map(|ext| ext.eq_ignore_ascii_case("xmind"))
+                                .unwrap_or(false);
+                            if is_xmind {
+                                set_pending_launch_file(app, path.to_string_lossy().to_string());
+                                let _ = app.emit("open-file", ());
+                                break;
+                            }
+                        }
+                    }
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = win.unminimize();
+                        let _ = win.show();
+                        let _ = win.set_focus();
+                    }
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (app, event);
+            }
+        });
 }
 
 #[cfg(test)]

@@ -533,6 +533,13 @@ fn release_asset_candidates(version: &str) -> Vec<String> {
 
 /// 安装指定版本（可高于当前版本用于升级，也可低于当前版本用于回退）
 pub fn install_version_impl(version: &str) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = version;
+        return Err("当前平台暂不支持应用内更新，请前往 GitHub Releases 手动下载最新版本。".to_string());
+    }
+    #[cfg(windows)]
+    {
     let raw = version.trim();
     if !is_safe_folder_version(raw) {
         return Err(format!("版本号无效：{version}"));
@@ -576,6 +583,7 @@ pub fn install_version_impl(version: &str) -> Result<(), String> {
         }
     }
     Err(last_err.unwrap_or_else(|| format!("未找到 v{ver} 可用的便携更新包")))
+    }
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
@@ -695,6 +703,11 @@ fn write_update_script(
 }
 
 pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = (url, version);
+        return Err("当前平台暂不支持应用内更新，请前往 GitHub Releases 手动下载最新版本。".to_string());
+    }
     // 只允许从本仓库的 Release 下载，避免被任意链接利用
     let prefix = format!("https://github.com/{REPO}/releases/download/");
     if !url.starts_with(&prefix) {

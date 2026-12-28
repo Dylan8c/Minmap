@@ -4,6 +4,7 @@ import type { DropPosition, Topic } from '../types'
 import { useStore } from '../store'
 import { getActiveSheet, findTopic, isDescendant } from '../lib/tree'
 import { THEMES } from '../lib/themes'
+import { shortcutLabel } from '../lib/platform'
 import { computeLayout, type NodeBox } from '../lib/layout'
 import {
   drawScene,
@@ -1414,7 +1415,7 @@ export default function MindMap() {
                 }}
               >
                 <span>复制</span>
-                <kbd>Ctrl+C</kbd>
+                <kbd>{shortcutLabel('Ctrl+C')}</kbd>
               </button>
               <button
                 className="ctx-item"
@@ -1425,7 +1426,7 @@ export default function MindMap() {
                 }}
               >
                 <span>剪切</span>
-                <kbd>Ctrl+X</kbd>
+                <kbd>{shortcutLabel('Ctrl+X')}</kbd>
               </button>
               <button
                 className="ctx-item"
@@ -1435,7 +1436,7 @@ export default function MindMap() {
                 }}
               >
                 <span>粘贴为子节点</span>
-                <kbd>Ctrl+V</kbd>
+                <kbd>{shortcutLabel('Ctrl+V')}</kbd>
               </button>
               <button className="ctx-item danger" disabled={isRootTopic} onClick={() => menuDelete(ctxTopic.id)}>
                 <span>删除</span>
@@ -1550,7 +1551,7 @@ export default function MindMap() {
                 }}
               >
                 <span>粘贴</span>
-                <kbd>Ctrl+V</kbd>
+                <kbd>{shortcutLabel('Ctrl+V')}</kbd>
               </button>
               <div className="ctx-sep" />
               <button
@@ -1561,7 +1562,7 @@ export default function MindMap() {
                 }}
               >
                 <span>全部展开</span>
-                <kbd>Ctrl+Shift+E</kbd>
+                <kbd>{shortcutLabel('Ctrl+Shift+E')}</kbd>
               </button>
               <button
                 className="ctx-item"
@@ -1571,7 +1572,7 @@ export default function MindMap() {
                 }}
               >
                 <span>全部折叠</span>
-                <kbd>Ctrl+Shift+C</kbd>
+                <kbd>{shortcutLabel('Ctrl+Shift+C')}</kbd>
               </button>
               <button
                 className="ctx-item"
@@ -1639,14 +1640,14 @@ export default function MindMap() {
               findInputRef.current?.select()
             })
           }}
-          title="查找与替换（Ctrl+F）"
+          title={`查找与替换（${shortcutLabel('Ctrl+F')}）`}
         >
           <Icon name="search" />
           </button>
         </div>
 
         <div className="map-hint">
-          右键节点更多操作 · 悬停/点击 ≡ 查看备注 · 双击空白新建 · 方向键微调节点 · 双指滑动平移 · Ctrl+F 查找替换
+          右键节点更多操作 · 悬停/点击 ≡ 查看备注 · 双击空白新建 · 方向键微调节点 · 双指滑动平移 · {shortcutLabel('Ctrl+F')} 查找替换
         </div>
       </div>
 

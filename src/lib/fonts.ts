@@ -6,9 +6,10 @@ export interface FontOption {
   stack: string
 }
 
-/** 免费可用的系统字体列表（Windows 自带字体，无需额外安装或授权） */
+/** 免费可用的系统字体列表（Windows / macOS 自带字体，无需额外安装或授权；缺少时自动回退同风格系统字体） */
 export const FONT_OPTIONS: FontOption[] = [
   { id: 'default', label: '默认无衬线', hint: '跟随系统', stack: '"Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif' },
+  { id: 'pingfang', label: '苹方', hint: 'macOS 自带', stack: '"PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif' },
   { id: 'yahei', label: '微软雅黑', hint: 'Windows 自带', stack: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif' },
   { id: 'dengxian', label: '等线', hint: 'Windows 自带', stack: '"DengXian", "Microsoft YaHei", sans-serif' },
   { id: 'simhei', label: '黑体', hint: 'Windows 自带', stack: '"SimHei", "Heiti SC", sans-serif' },

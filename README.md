@@ -217,6 +217,21 @@ npm run release  # 构建 Release 并打包便携版
 >
 > GNU 工具链构建的 `Minmap.exe` 依赖同目录的 `WebView2Loader.dll`，分发时请一并携带。
 
+### macOS（Apple Silicon）
+
+需要在 macOS 上构建（Windows 无法交叉编译 macOS 应用），需先安装 Xcode Command Line Tools、Node.js 与 Rust：
+
+```bash
+bash scripts/build-macos.sh
+```
+
+脚本会自动合并 [src-tauri/tauri.macos.conf.json](src-tauri/tauri.macos.conf.json)，产物输出到 `release/`：
+
+- `Minmap-mac-arm64.zip`（`.app` 压缩包，及同名 `.sha256`）
+- `Minmap-mac-arm64.dmg`（及同名 `.sha256`）
+
+> 默认使用 ad-hoc 临时签名（未公证），首次打开需到「系统设置 → 隐私与安全性」点击「仍要打开」；需要 Intel 版可执行 `MINMAP_MAC_TARGET=x86_64-apple-darwin bash scripts/build-macos.sh`。
+
 <details>
 <summary><b>项目结构</b></summary>
 

@@ -5,7 +5,7 @@
 <br/>
 
 [![License](https://img.shields.io/badge/license-AGPL--3.0-3f4657?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-3f4657?style=flat-square)](#下载)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64%20%C2%B7%20macOS%2010.15%2B%20arm64-3f4657?style=flat-square)](#下载)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-3f4657?style=flat-square)](https://tauri.app)
 [![Rust](https://img.shields.io/badge/Rust-stable-3f4657?style=flat-square)](src-tauri)
 [![React](https://img.shields.io/badge/React-19-3f4657?style=flat-square)](https://react.dev)
@@ -144,8 +144,16 @@
 | 产物 | 说明 |
 | :--- | :--- |
 | `Minmap-win-x64.zip` | Windows x64 便携版，解压后进入 `Minmap-win-x64` 文件夹直接运行 `Minmap.exe`，无需安装（版本号见 Release 标签） |
+| `Minmap-mac-arm64.dmg` | macOS Apple Silicon 安装包，双击挂载后将 `Minmap` 拖入 `Applications` 即可 |
+| `Minmap-mac-arm64.zip` | macOS `.app` 压缩包及同名 `.sha256`，供应用内自动更新与手动分发使用 |
 
-系统要求：Windows 10 / 11（x64），系统自带或已安装 Microsoft Edge WebView2 Runtime。
+系统要求：Windows 10 / 11（x64），系统自带或已安装 Microsoft Edge WebView2 Runtime；macOS 10.15+（Apple Silicon / arm64）。
+
+> macOS 版本当前使用 ad-hoc 临时签名（未公证），首次打开如被系统拦截，请右键点击 `Minmap` 选择「打开」，或到「系统设置 → 隐私与安全性」点击「仍要打开」。
+
+### 应用内更新
+
+Windows 与 macOS 均可在应用内「检查更新」中下载、校验 SHA256 并自动替换重启，无需手动下载新包（需要 macOS 10.15+ 且应用放在可写位置，例如「应用程序」目录；从 DMG 卷直接运行时需先拖入「应用程序」）。
 
 ## 快捷键
 
@@ -159,6 +167,8 @@
 | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> | 切换标签页 | <kbd>Esc</kbd> | 关闭弹层 |
 
 拖拽空白处平移画布，<kbd>Ctrl</kbd> + 滚轮或触控板捏合缩放，双击节点直接编辑。
+
+> macOS 下快捷键中的 <kbd>Ctrl</kbd> 对应 <kbd>⌘</kbd>，菜单、右键菜单与快捷键说明会自动显示为 `⌘ / ⇧ / ⌥`。
 
 ## 技术架构
 
@@ -199,7 +209,7 @@ flowchart LR
 
 ## 从源码构建
 
-环境要求：Node.js 18+ 与 npm、Rust（stable）与 Cargo、Windows 构建依赖（Visual Studio Build Tools 或 MinGW-w64）。
+环境要求：Node.js 18+ 与 npm、Rust（stable）与 Cargo；Windows 需要 Visual Studio Build Tools 或 MinGW-w64，macOS 需要 Xcode Command Line Tools。
 
 ```powershell
 npm install      # 安装依赖
@@ -225,12 +235,12 @@ npm run release  # 构建 Release 并打包便携版
 bash scripts/build-macos.sh
 ```
 
-脚本会自动合并 [src-tauri/tauri.macos.conf.json](src-tauri/tauri.macos.conf.json)，产物输出到 `release/`：
+脚本会自动合并 [src-tauri/tauri.macos.conf.json](src-tauri/tauri.macos.conf.json)，构建时通过 `--remap-path-prefix` 移除可执行文件中的本机用户名路径，产物输出到 `release/`：
 
-- `Minmap-mac-arm64.zip`（`.app` 压缩包，及同名 `.sha256`）
-- `Minmap-mac-arm64.dmg`（及同名 `.sha256`）
+- `Minmap-mac-arm64.zip`（`.app` 压缩包，及同名 `.sha256`；应用内自动更新使用）
+- `Minmap-mac-arm64.dmg`（含 `Applications` 快捷方式，及同名 `.sha256`；首次安装使用）
 
-> 默认使用 ad-hoc 临时签名（未公证），首次打开需到「系统设置 → 隐私与安全性」点击「仍要打开」；需要 Intel 版可执行 `MINMAP_MAC_TARGET=x86_64-apple-darwin bash scripts/build-macos.sh`。
+> 默认使用 ad-hoc 临时签名（未公证），首次打开需到「系统设置 → 隐私与安全性」点击「仍要打开」；需要 Intel 版可执行 `MINMAP_MAC_TARGET=x86_64-apple-darwin bash scripts/build-macos.sh`（对应资产名 `Minmap-mac-x64.zip`）。
 
 <details>
 <summary><b>项目结构</b></summary>

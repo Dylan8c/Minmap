@@ -205,7 +205,7 @@ export default function App() {
     }
     setUpdateProgress(isRollback ? `正在下载 v${target} 并准备回退…` : `正在下载 v${target} 并准备更新…`)
     try {
-      await window.api.installVersion(target)
+      await window.api.installVersion(selectedRelease.tag || `v${target}`)
       setUpdateProgress('更新已就绪，正在重启应用…')
       await new Promise((r) => setTimeout(r, 600))
       await window.api.quitApp()

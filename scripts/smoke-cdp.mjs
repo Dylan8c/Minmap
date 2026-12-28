@@ -95,6 +95,7 @@ async function main() {
   const env = {
     ...process.env,
     MIND_XMIND_USER_DATA: userData,
+    MINMAP_TEST_DISABLE_SINGLE_INSTANCE: '1',
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   }
   const child = spawn(exePath, [], { env, stdio: 'ignore', detached: false })
@@ -1115,6 +1116,38 @@ async function main() {
       const modalClosed = !document.querySelector('.update-modal');
       const ok = hasBtn && hasGithub && !info.error && info.currentVersion === cur && latestOk && untrustedRejected && hasVersions && invalidVersionRejected && modalOk && modalClosed;
       return (ok ? 'ok:' : 'bad:') + JSON.stringify({ hasBtn, hasGithub, error: info.error || '', current: info.currentVersion, latest: info.version, available: info.available, latestOk, untrustedRejected, hasVersions, invalidVersionRejected, modalOk, hasCurrentRow, hasRollbackRow, modalClosed });
+    })()`)
+
+    // 9.5.1) 版本标签回归：旧版本 0.2.4 看到 v0.2.5 必须显示「升级」而不是「回退」
+    results.versionUpgradeLabel = await js(`(async () => {
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const realList = window.api.listVersions;
+      window.api.listVersions = async () => ({
+        currentVersion: '0.2.4',
+        offlineCheck: false,
+        releases: [
+          { tag: 'v.0.2.5', version: '0.2.5', name: 'Minmap v0.2.5', notes: '新版本', publishedAt: '2026-12-28T00:00:00Z' },
+          { tag: 'v0.2.4', version: '0.2.4', name: 'Minmap v0.2.4', notes: '', publishedAt: '2026-12-25T00:00:00Z' }
+        ]
+      });
+      try {
+        document.querySelector('.update-check-btn')?.click();
+        let modal = null;
+        for (let i = 0; i < 40; i++) {
+          await wait(150);
+          modal = document.querySelector('.update-modal');
+          if (modal) break;
+        }
+        if (!modal) return 'no-modal';
+        const first = modal.querySelector('.version-item');
+        const tag = first?.querySelector('.version-tag')?.textContent?.trim();
+        const primary = modal.querySelector('.actions .primary')?.textContent?.trim();
+        modal.querySelector('.actions button')?.click();
+        await wait(150);
+        return tag === '升级' && primary === '升级到 v0.2.5' ? 'ok:upgrade-label' : JSON.stringify({ tag, primary });
+      } finally {
+        window.api.listVersions = realList;
+      }
     })()`)
 
     // 9.6) 原生剪贴板读写（不触发 WebView 剪贴板权限弹窗）

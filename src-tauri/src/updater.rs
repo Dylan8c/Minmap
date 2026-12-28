@@ -121,6 +121,19 @@ pub struct VersionList {
     pub offline_check: bool,
 }
 
+/// 从 Release tag 中提取规范版本号，兼容 `v0.2.5` 与误写为 `v.0.2.5` 等带前缀符号的 tag
+fn version_from_tag(tag: &str) -> String {
+    let rest = tag.trim().trim_start_matches(['v', 'V']);
+    let Some(start) = rest.find(|c: char| c.is_ascii_digit()) else {
+        return String::new();
+    };
+    let ver: String = rest[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+        .collect();
+    ver.trim_matches('.').to_string()
+}
+
 fn parse_release_entry(entry: &str) -> Option<ReleaseInfo> {
     // <link rel="alternate" type="text/html" href="https://github.com/.../releases/tag/v0.2.0"/>
     let href = entry
@@ -131,8 +144,8 @@ fn parse_release_entry(entry: &str) -> Option<ReleaseInfo> {
         .next()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && s != href)?;
-    let version = tag.trim_start_matches(['v', 'V']).to_string();
-    if version.is_empty() {
+    let version = version_from_tag(&tag);
+    if version.is_empty() || !is_safe_folder_version(&version) {
         return None;
     }
     let title = extract_between(entry, "<title>", "</title>")
@@ -520,29 +533,45 @@ fn release_asset_candidates(version: &str) -> Vec<String> {
 
 /// 安装指定版本（可高于当前版本用于升级，也可低于当前版本用于回退）
 pub fn install_version_impl(version: &str) -> Result<(), String> {
-    let ver = version.trim().trim_start_matches(['v', 'V']);
-    if !is_safe_folder_version(ver) {
+    let raw = version.trim();
+    if !is_safe_folder_version(raw) {
         return Err(format!("版本号无效：{version}"));
     }
+    let ver = version_from_tag(raw);
+    if ver.is_empty() || !is_safe_folder_version(&ver) {
+        return Err(format!("版本号无效：{version}"));
+    }
+    // 优先沿用 Release 原始 tag（可能形如 v.0.2.5），再尝试规范 tag
+    let mut tags: Vec<String> = Vec::new();
+    if raw.starts_with(['v', 'V']) {
+        tags.push(raw.to_string());
+    }
+    for candidate in [format!("v{ver}"), format!("V{ver}")] {
+        if !tags.contains(&candidate) {
+            tags.push(candidate);
+        }
+    }
     let mut last_err: Option<String> = None;
-    for asset in release_asset_candidates(ver) {
-        let url = format!("https://github.com/{REPO}/releases/download/v{ver}/{asset}");
-        match install_update_impl(&url, ver) {
-            Ok(()) => return Ok(()),
-            Err(err) => {
-                if err.contains("获取 SHA256 校验文件失败") || err.contains("SHA256 校验失败") {
+    for tag in &tags {
+        for asset in release_asset_candidates(&ver) {
+            let url = format!("https://github.com/{REPO}/releases/download/{tag}/{asset}");
+            match install_update_impl(&url, &ver) {
+                Ok(()) => return Ok(()),
+                Err(err) => {
+                    if err.contains("获取 SHA256 校验文件失败") || err.contains("SHA256 校验失败") {
+                        if err.contains("404") {
+                            return Err(format!(
+                                "v{ver} 未提供 SHA256 校验文件，无法通过应用内安全校验，请手动下载安装"
+                            ));
+                        }
+                        return Err(err);
+                    }
                     if err.contains("404") {
-                        return Err(format!(
-                            "v{ver} 未提供 SHA256 校验文件，无法通过应用内安全校验，请手动下载安装"
-                        ));
+                        last_err = Some(err);
+                        continue;
                     }
                     return Err(err);
                 }
-                if err.contains("404") {
-                    last_err = Some(err);
-                    continue;
-                }
-                return Err(err);
             }
         }
     }
@@ -911,6 +940,31 @@ mod tests {
         assert_eq!(assets[0], "Minmap-win-x64.zip");
         assert!(assets.contains(&"Minmap-0.2.0-win-x64-portable.zip".to_string()));
         assert!(install_version_impl("../evil").is_err());
+    }
+
+    #[test]
+    fn malformed_release_tag_is_normalized() {
+        let xml = r#"<feed>
+  <entry>
+    <updated>2026-12-28T03:45:36Z</updated>
+    <link rel="alternate" href="https://github.com/Dylan8c/Minmap/releases/tag/v.0.2.5"/>
+    <title>Minmap v0.2.5</title>
+    <content type="html">&lt;p&gt;new&lt;/p&gt;</content>
+  </entry>
+</feed>"#;
+        let releases = releases_from_atom(xml);
+        assert_eq!(releases.len(), 1);
+        assert_eq!(releases[0].version, "0.2.5");
+        assert_eq!(releases[0].tag, "v.0.2.5");
+        let info = update_info_from_atom("0.2.4", xml).unwrap();
+        assert!(info.available);
+        assert_eq!(info.version, "0.2.5");
+        assert_eq!(
+            info.download_url.as_deref(),
+            Some("https://github.com/Dylan8c/Minmap/releases/download/v.0.2.5/Minmap-win-x64.zip")
+        );
+        assert!(version_from_tag("v0.2.5-beta.1") == "0.2.5-beta.1");
+        assert!(install_version_impl("0.2.5/../../x").is_err());
     }
 
     #[test]

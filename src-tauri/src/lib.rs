@@ -532,8 +532,10 @@ fn open_url(url: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+    let mut builder = tauri::Builder::default();
+    // 冒烟测试需要与其他已运行的 Minmap 实例并存，可通过环境变量跳过单实例占用
+    if std::env::var_os("MINMAP_TEST_DISABLE_SINGLE_INSTANCE").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(path) = xmind_from_args(&argv) {
                 set_pending_launch_file(app, path);
                 let _ = app.emit("open-file", ());
@@ -543,7 +545,9 @@ pub fn run() {
                 let _ = win.show();
                 let _ = win.set_focus();
             }
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_env = std::env::var_os("MIND_XMIND_USER_DATA");

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useStore } from './store'
@@ -282,7 +283,7 @@ export default function App() {
         const win = getCurrentWindow()
         const off = await win.onCloseRequested(async (event) => {
           const s = useStore.getState()
-          if (!s.hasDoc || !s.dirty) return
+          if (!s.hasDoc || !s.tabs.some((t) => t.dirty)) return
           event.preventDefault()
           const ok = await s.ensureAllSaved()
           if (ok) {
@@ -309,6 +310,37 @@ export default function App() {
   useEffect(() => {
     document.title = `${dirty ? '● ' : ''}${fileLabel} - Minmap`
   }, [dirty, fileLabel])
+
+  // 打开命令行/文件关联传入的 .xmind；已有实例时由单实例插件转发后也会触发
+  useEffect(() => {
+    if (!ready) return
+    let disposed = false
+    let unlisten: (() => void) | undefined
+    const consumePending = async () => {
+      const file = await window.api.takeLaunchFile()
+      if (file && !disposed) await openPath(file)
+    }
+    const setup = async () => {
+      try {
+        const off = await listen('open-file', () => {
+          void consumePending()
+        })
+        if (disposed) {
+          off()
+          return
+        }
+        unlisten = off
+      } catch (err) {
+        console.error('监听打开文件事件失败', err)
+      }
+      await consumePending()
+    }
+    void setup()
+    return () => {
+      disposed = true
+      unlisten?.()
+    }
+  }, [ready, openPath])
 
   // 原生文件拖放（Tauri webview 事件）：拖入 .xmind 直接打开
   useEffect(() => {

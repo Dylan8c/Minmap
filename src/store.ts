@@ -115,9 +115,25 @@ function normalizeDoc(doc: MapDoc): MapDoc {
   return { sheets: safeSheets, activeSheetId: active }
 }
 
+const AUTOSAVE_DEBOUNCE = 1500
 let draftTimer: ReturnType<typeof setTimeout> | null = null
 let autoSaveTimer: ReturnType<typeof setInterval> | null = null
+let autoSaveDebounceTimer: ReturnType<typeof setTimeout> | null = null
 let autoSaving = false
+let autoSaveRequested = false
+let lastAutoSaveError: string | null = null
+let saveQueue: Promise<void> = Promise.resolve()
+
+/** 所有写回 .xmind 的操作串行执行，避免自动保存与手动保存同时覆盖同一文件 */
+function enqueueSave<T>(task: () => Promise<T>): Promise<T> {
+  const run = saveQueue.then(task, task)
+  saveQueue = run.then(
+    () => {},
+    () => {},
+  )
+  return run
+}
+
 type SaveChoice = 'save' | 'discard' | 'cancel'
 let promptResolver: ((choice: SaveChoice) => void) | null = null
 let tabSeq = 0
@@ -212,6 +228,8 @@ interface AppState {
   wheelZoom: boolean
   autoSave: boolean
   lastAutoSave: number | null
+  /** 最近一次自动保存失败原因（成功后清空） */
+  autoSaveError: string | null
   /** 顶部横幅提示（例如已恢复草稿） */
   notice: string | null
   sidebarOpen: boolean
@@ -338,6 +356,109 @@ const initialDoc = createBlankDoc(true)
 const initialTab = createTab(initialDoc, null, '未命名')
 
 export const useStore = create<AppState>((set, get) => {
+  const savePrefs = () => {
+    const s = get()
+    persistPrefs({ theme: s.theme, wheelZoom: s.wheelZoom, autoSave: s.autoSave })
+  }
+
+  const scheduleAutoSaveSoon = () => {
+    if (autoSaveDebounceTimer) clearTimeout(autoSaveDebounceTimer)
+    autoSaveDebounceTimer = setTimeout(() => {
+      autoSaveDebounceTimer = null
+      void runAutoSave()
+    }, AUTOSAVE_DEBOUNCE)
+  }
+
+  /** 自动保存：仅保存已有磁盘路径且存在修改的标签页；失败时保留 dirty 并提示，不丢修改 */
+  const runAutoSave = async () => {
+    const s0 = get()
+    if (!s0.autoSave || promptResolver) return
+    if (autoSaving) {
+      autoSaveRequested = true
+      return
+    }
+    const targetIds = s0.tabs.filter((t) => t.dirty && t.path).map((t) => t.id)
+    if (targetIds.length === 0) return
+    autoSaving = true
+    let savedAny = false
+    let firstError: string | null = null
+    try {
+      for (const tabId of targetIds) {
+        await enqueueSave(async () => {
+          const cur = get()
+          const tab = cur.tabs.find((t) => t.id === tabId)
+          if (!tab || !tab.dirty || !tab.path) return
+          const snapshot = tab.doc
+          const res = await window.api.saveXmind({
+            path: tab.path,
+            name: tab.fileLabel,
+            doc: normalizeDoc(snapshot),
+            saveAs: false,
+          })
+          if (!res.ok) {
+            firstError = firstError || res.error || '写入文件失败'
+            return
+          }
+          const after = get()
+          let found = false
+          const tabs = after.tabs.map((t) => {
+            if (t.id !== tabId) return t
+            found = true
+            // 保存期间若又有新修改，保留 dirty，稍后继续写盘
+            return {
+              ...t,
+              path: res.path || t.path,
+              fileLabel: res.name || t.fileLabel,
+              dirty: t.doc !== snapshot,
+            }
+          })
+          if (!found) return
+          const active = tabs.find((t) => t.id === after.activeTabId)
+          set(active ? { tabs, path: active.path, fileLabel: active.fileLabel, dirty: active.dirty } : { tabs })
+          savedAny = true
+        })
+      }
+      if (savedAny) {
+        set({ lastAutoSave: Date.now(), autoSaveError: null })
+        scheduleDraft()
+      }
+      if (firstError) {
+        set({ autoSaveError: firstError })
+        if (lastAutoSaveError !== firstError) {
+          lastAutoSaveError = firstError
+          set({ notice: `自动保存失败：${firstError}。修改仍保留在文档中，请检查磁盘空间或权限后手动保存。` })
+        }
+      } else {
+        lastAutoSaveError = null
+      }
+    } finally {
+      autoSaving = false
+      if (autoSaveRequested) {
+        autoSaveRequested = false
+        scheduleAutoSaveSoon()
+      } else if (savedAny && get().tabs.some((t) => t.dirty && t.path)) {
+        // 保存过程中又产生了新修改，继续下一轮
+        scheduleAutoSaveSoon()
+      }
+    }
+  }
+
+  const configureAutoSave = (enabled: boolean) => {
+    if (autoSaveTimer) {
+      clearInterval(autoSaveTimer)
+      autoSaveTimer = null
+    }
+    if (autoSaveDebounceTimer) {
+      clearTimeout(autoSaveDebounceTimer)
+      autoSaveDebounceTimer = null
+    }
+    if (enabled) {
+      autoSaveTimer = setInterval(() => {
+        void runAutoSave()
+      }, AUTOSAVE_INTERVAL)
+    }
+  }
+
   const scheduleDraft = () => {
     if (draftTimer) clearTimeout(draftTimer)
     draftTimer = setTimeout(() => {
@@ -356,72 +477,8 @@ export const useStore = create<AppState>((set, get) => {
       }
       window.api.draftSave(draft)
     }, 300)
-  }
-
-  const savePrefs = () => {
     const s = get()
-    persistPrefs({ theme: s.theme, wheelZoom: s.wheelZoom, autoSave: s.autoSave })
-  }
-
-  /** 自动保存：仅保存已有磁盘路径且存在修改的标签页，不弹窗打扰 */
-  const runAutoSave = async () => {
-    const s0 = get()
-    if (autoSaving || !s0.autoSave || promptResolver) return
-    const targets = s0.tabs.filter((t) => t.dirty && t.path)
-    if (targets.length === 0) return
-    autoSaving = true
-    let savedAny = false
-    try {
-      for (const tab of targets) {
-        const snapshot = tab.doc
-        const res = await window.api.saveXmind({
-          path: tab.path,
-          name: tab.fileLabel,
-          doc: normalizeDoc(snapshot),
-          saveAs: false,
-        })
-        if (!res.ok) continue
-        const cur = get()
-        let stillSame = false
-        const tabs = cur.tabs.map((t) => {
-          if (t.id !== tab.id) return t
-          if (t.doc !== snapshot) return t
-          stillSame = true
-          return { ...t, path: res.path || t.path, fileLabel: res.name || t.fileLabel, dirty: false }
-        })
-        if (!stillSame && !tabs.some((t) => t.id === tab.id && t.doc === snapshot)) continue
-        const active = tabs.find((t) => t.id === cur.activeTabId)
-        if (active) {
-          set({
-            tabs,
-            path: active.path,
-            fileLabel: active.fileLabel,
-            dirty: active.dirty,
-          })
-        } else {
-          set({ tabs })
-        }
-        savedAny = true
-      }
-      if (savedAny) {
-        set({ lastAutoSave: Date.now() })
-        scheduleDraft()
-      }
-    } finally {
-      autoSaving = false
-    }
-  }
-
-  const configureAutoSave = (enabled: boolean) => {
-    if (autoSaveTimer) {
-      clearInterval(autoSaveTimer)
-      autoSaveTimer = null
-    }
-    if (enabled) {
-      autoSaveTimer = setInterval(() => {
-        void runAutoSave()
-      }, AUTOSAVE_INTERVAL)
-    }
+    if (s.autoSave && s.tabs.some((t) => t.dirty && t.path)) scheduleAutoSaveSoon()
   }
 
   const ensureSelection = (doc: MapDoc, id: string | null): string => {
@@ -530,6 +587,10 @@ export const useStore = create<AppState>((set, get) => {
   const ensureSaved = async (): Promise<boolean> => {
     const cur = get()
     if (!cur.hasDoc || !cur.dirty) return true
+    // 已保存过且有磁盘路径：开启自动保存时直接写回原文件，不再拦人确认；失败则中止后续操作
+    if (cur.autoSave && cur.path) {
+      return await get().save(false)
+    }
     const name = cur.fileLabel || '当前脑图'
     const choice = await new Promise<SaveChoice>((resolve) => {
       promptResolver = resolve
@@ -553,6 +614,7 @@ export const useStore = create<AppState>((set, get) => {
     wheelZoom: false,
     autoSave: true,
     lastAutoSave: null,
+    autoSaveError: null,
     notice: null,
     sidebarOpen: true,
     recent: [],
@@ -598,7 +660,7 @@ export const useStore = create<AppState>((set, get) => {
           activateTab(active, tabs, {
             recent,
             ready: true,
-            notice: restored ? '已恢复上次未保存的草稿，可继续编辑后保存' : null,
+            notice: restored ? '已恢复上次未保存的草稿，保存过的文件会自动写回原文件' : null,
           })
         } else {
           set({ recent, tabs: [], activeTabId: null, hasDoc: false, path: null, fileLabel: '未命名', dirty: false, selectedId: null, selectedIds: [], past: [], future: [], ready: true })
@@ -625,7 +687,7 @@ export const useStore = create<AppState>((set, get) => {
         activateTab(tab, [tab], {
           recent,
           ready: true,
-          notice: draft.dirty ? '已恢复上次未保存的草稿，可继续编辑后保存' : null,
+          notice: draft.dirty ? '已恢复上次未保存的草稿，保存过的文件会自动写回原文件' : null,
         })
       } else {
         const tab = createTab(createBlankDoc(true), null, '未命名')
@@ -633,6 +695,7 @@ export const useStore = create<AppState>((set, get) => {
       }
       if (!draft) scheduleDraft()
       configureAutoSave(get().autoSave)
+      if (get().autoSave && get().tabs.some((t) => t.dirty && t.path)) scheduleAutoSaveSoon()
     },
 
     async refreshRecent() {
@@ -655,6 +718,7 @@ export const useStore = create<AppState>((set, get) => {
       set({ autoSave: on })
       configureAutoSave(on)
       savePrefs()
+      if (on && get().tabs.some((t) => t.dirty && t.path)) scheduleAutoSaveSoon()
     },
 
     dismissNotice() {
@@ -794,19 +858,52 @@ export const useStore = create<AppState>((set, get) => {
 
     async save(saveAs = false) {
       if (!get().hasDoc || !get().activeTabId) return false
+      const tabId = get().activeTabId
       const { doc, path, fileLabel } = get()
       try {
-        const res = await window.api.saveXmind({
-          path: saveAs ? null : path,
-          name: fileLabel,
-          doc: normalizeDoc(doc),
-          saveAs,
-        })
+        const res = await enqueueSave(() =>
+          window.api.saveXmind({
+            path: saveAs ? null : path,
+            name: fileLabel,
+            doc: normalizeDoc(doc),
+            saveAs,
+          }),
+        )
         if (!res.ok) {
           if (!res.canceled) window.alert(res.error || '保存失败')
           return false
         }
-        patchActive({ path: res.path || path, fileLabel: res.name || fileLabel, dirty: false })
+        const cur = get()
+        let found = false
+        const tabs = cur.tabs.map((t) => {
+          if (t.id !== tabId) return t
+          found = true
+          // 保存期间若又有编辑，保留 dirty，避免把新修改误标成已保存
+          return {
+            ...t,
+            path: res.path || t.path,
+            fileLabel: res.name || t.fileLabel,
+            dirty: t.doc !== doc,
+          }
+        })
+        if (!found) return true
+        lastAutoSaveError = null
+        if (cur.activeTabId === tabId) {
+          const active = tabs.find((t) => t.id === tabId)
+          if (active) {
+            set({
+              tabs,
+              path: active.path,
+              fileLabel: active.fileLabel,
+              dirty: active.dirty,
+              autoSaveError: null,
+            })
+          } else {
+            set({ tabs, autoSaveError: null })
+          }
+        } else {
+          set({ tabs, autoSaveError: null })
+        }
         get().refreshRecent()
         scheduleDraft()
         return true

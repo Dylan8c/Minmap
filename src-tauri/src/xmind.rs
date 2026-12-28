@@ -1133,6 +1133,43 @@ pub fn serialize_xmind(doc: &MapDoc) -> Result<HashMap<String, Vec<u8>>, String>
     Ok(entries)
 }
 
+#[cfg(target_os = "windows")]
+fn replace_file_atomic(tmp: &Path, target: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(
+            lp_existing_file_name: *const u16,
+            lp_new_file_name: *const u16,
+            dw_flags: u32,
+        ) -> i32;
+    }
+
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+
+    let from: Vec<u16> = tmp.as_os_str().encode_wide().chain(Some(0)).collect();
+    let to: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
+    let ok = unsafe {
+        MoveFileExW(
+            from.as_ptr(),
+            to.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if ok == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn replace_file_atomic(tmp: &Path, target: &Path) -> std::io::Result<()> {
+    std::fs::rename(tmp, target)
+}
+
 pub fn write_xmind(path: &Path, doc: &MapDoc) -> Result<(), String> {
     let entries = serialize_xmind(doc)?;
     let mut buf = Cursor::new(Vec::<u8>::new());
@@ -1154,9 +1191,34 @@ pub fn write_xmind(path: &Path, doc: &MapDoc) -> Result<(), String> {
         writer.finish().map_err(|e| format!("写入 ZIP 失败：{e}"))?;
     }
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
     }
-    std::fs::write(path, buf.into_inner()).map_err(|e| format!("保存文件失败：{e}"))
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "minmap.xmind".to_string());
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = path.with_file_name(format!(".{file_name}.tmp-{}-{stamp}", std::process::id()));
+
+    // 先把完整 ZIP 写入同目录临时文件并落盘，再原子替换目标文件，避免中途失败损坏原文件
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = File::create(&tmp)?;
+        file.write_all(&buf.into_inner())?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("保存文件失败：{err}"));
+    }
+    if let Err(err) = replace_file_atomic(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("替换文件失败：{err}"));
+    }
+    Ok(())
 }
 
 // ---------------- 单元测试 ----------------
@@ -1290,6 +1352,35 @@ mod tests {
         assert_eq!(back.sheets[0].structure, "mindmap");
         assert_eq!(back.sheets[0].root.children[0].title, "C");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn zip_write_overwrites_existing_file_without_leftovers() {
+        let dir = std::env::temp_dir().join(format!("minmap-overwrite-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("overwrite.xmind");
+        let make_doc = |title: &str| {
+            let sheets = parse_content_json(&format!(
+                r#"[{{"id":"s1","title":"T","rootTopic":{{"id":"r","title":"{title}"}}}}]"#
+            ))
+            .unwrap();
+            MapDoc {
+                sheets,
+                active_sheet_id: "s1".into(),
+            }
+        };
+        write_xmind(&path, &make_doc("第一版")).unwrap();
+        write_xmind(&path, &make_doc("第二版")).unwrap();
+        let back = read_xmind(&path).unwrap();
+        assert_eq!(back.sheets[0].root.title, "第二版");
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "不应残留临时文件：{leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

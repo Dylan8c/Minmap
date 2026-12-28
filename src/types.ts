@@ -255,6 +255,7 @@ declare global {
       draftGet(): Promise<Draft | null>
       draftSave(draft: Draft): Promise<boolean>
       openUrl(url: string): Promise<boolean>
+      takeLaunchFile(): Promise<string | null>
       legacyFolderInfo(): Promise<LegacyFolderInfo | null>
       migrateLegacyFolder(): Promise<void>
       checkUpdate(): Promise<UpdateInfo>

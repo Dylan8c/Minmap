@@ -4,17 +4,54 @@ mod updater;
 mod xmind;
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
 use store::{upsert_recent, AppStore, RecentItem};
 use xmind::MapDoc;
+
+/// 待前端消费的启动文件（命令行 / 文件关联 / 第二个实例转发）
+#[derive(Default)]
+struct LaunchState {
+    pending_open: Mutex<Option<String>>,
+}
+
+/// 从命令行参数中提取要打开的 .xmind 文件路径
+fn xmind_from_args(args: &[String]) -> Option<String> {
+    args.iter()
+        .skip(1)
+        .find(|arg| {
+            Path::new(arg.as_str())
+                .extension()
+                .map(|ext| ext.eq_ignore_ascii_case("xmind"))
+                .unwrap_or(false)
+        })
+        .cloned()
+}
+
+fn set_pending_launch_file(app: &tauri::AppHandle, path: String) {
+    if let Some(state) = app.try_state::<LaunchState>() {
+        if let Ok(mut pending) = state.pending_open.lock() {
+            *pending = Some(path);
+        }
+    }
+}
+
+/// 取走待打开的启动文件（一次性消费，避免重复打开）
+#[tauri::command]
+fn take_launch_file(state: State<'_, LaunchState>) -> Option<String> {
+    state
+        .pending_open
+        .lock()
+        .ok()
+        .and_then(|mut pending| pending.take())
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -141,6 +178,18 @@ async fn open_xmind_path(app: tauri::AppHandle, path: String) -> Result<OpenedFi
     open_file_impl(&state, Path::new(&path))
 }
 
+/// 覆盖已有文件前先备份为 *.xmind.bak；备份失败则中止保存，避免原数据失去保护
+fn backup_before_save(target: &Path) -> Result<(), String> {
+    if target.exists() {
+        if let Some(file_name) = target.file_name() {
+            let backup = target.with_file_name(format!("{}.bak", file_name.to_string_lossy()));
+            std::fs::copy(target, &backup)
+                .map_err(|e| format!("备份原文件失败，已取消保存：{e}"))?;
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn save_xmind(
     app: tauri::AppHandle,
@@ -159,13 +208,7 @@ async fn save_xmind(
             }
         }
     };
-    // 覆盖已有文件前先备份为 *.xmind.bak，避免写入异常导致原文件损坏
-    if target.exists() {
-        if let Some(file_name) = target.file_name() {
-            let backup = target.with_file_name(format!("{}.bak", file_name.to_string_lossy()));
-            let _ = std::fs::copy(&target, &backup);
-        }
-    }
+    backup_before_save(&target)?;
     xmind::write_xmind(&target, &doc)?;
     let saved_name = file_stem_name(&target);
     let state = app.state::<AppStore>();
@@ -490,6 +533,17 @@ fn open_url(url: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(path) = xmind_from_args(&argv) {
+                set_pending_launch_file(app, path);
+                let _ = app.emit("open-file", ());
+            }
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_env = std::env::var_os("MIND_XMIND_USER_DATA");
@@ -499,6 +553,13 @@ pub fn run() {
             };
             std::fs::create_dir_all(&dir).ok();
             app.manage(AppStore::load(&dir));
+            app.manage(LaunchState::default());
+            let args: Vec<String> = std::env::args().collect();
+            if let Some(path) = xmind_from_args(&args) {
+                if let Ok(mut pending) = app.state::<LaunchState>().pending_open.lock() {
+                    *pending = Some(path);
+                }
+            }
 
             // 手动创建主窗口：指定 MIND_XMIND_USER_DATA 时让 WebView2 使用独立数据目录，
             // 避免测试/隔离运行与已打开的应用实例争用同一个 EBWebView 目录
@@ -525,6 +586,7 @@ pub fn run() {
             draft_get,
             draft_save,
             open_url,
+            take_launch_file,
             legacy_folder_info,
             migrate_legacy_folder,
             check_update,
@@ -537,4 +599,42 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("启动 Minmap 失败");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_xmind_launch_argument() {
+        let args = vec![
+            "minmap.exe".to_string(),
+            "--flag".to_string(),
+            r"C:\docs\测试用例.xmind".to_string(),
+        ];
+        assert_eq!(
+            xmind_from_args(&args).as_deref(),
+            Some(r"C:\docs\测试用例.xmind")
+        );
+
+        let upper = vec!["minmap.exe".to_string(), r"C:\docs\A.XMIND".to_string()];
+        assert_eq!(xmind_from_args(&upper).as_deref(), Some(r"C:\docs\A.XMIND"));
+
+        let none = vec!["minmap.exe".to_string(), "a.txt".to_string()];
+        assert!(xmind_from_args(&none).is_none());
+    }
+
+    #[test]
+    fn backup_before_save_keeps_previous_content() {
+        let dir = std::env::temp_dir().join(format!("minmap-backup-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("demo.xmind");
+        std::fs::write(&target, b"old").unwrap();
+        backup_before_save(&target).unwrap();
+        std::fs::write(&target, b"new").unwrap();
+        let backup = dir.join("demo.xmind.bak");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"old");
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

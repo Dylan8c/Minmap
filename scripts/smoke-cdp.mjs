@@ -32,6 +32,7 @@ const outDir = path.join(os.tmpdir(), 'minmap-smoke-shots')
 fs.rmSync(outDir, { recursive: true, force: true })
 fs.mkdirSync(outDir, { recursive: true })
 const savedOut = path.join(outDir, 'saved-roundtrip.xmind')
+const autoSaveOut = path.join(outDir, 'autosave-roundtrip.xmind')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -374,8 +375,11 @@ async function main() {
     await sleep(500)
     await shot('4-org-structure')
 
-    // 6) 打开示例 XMind 文件（Rust 解析 + IPC，新标签页打开）
-    const samplePath = path.join(projectRoot, 'samples', 'demo.xmind')
+    // 6) 打开示例 XMind 文件（使用临时副本，避免自动保存把仓库里的示例文件改掉）
+    const sampleDir = path.join(outDir, 'sample-src')
+    fs.mkdirSync(sampleDir, { recursive: true })
+    const samplePath = path.join(sampleDir, 'demo.xmind')
+    fs.copyFileSync(path.join(projectRoot, 'samples', 'demo.xmind'), samplePath)
     results.openSample = await js(`(async () => {
       const cur = window.__xmindStore.getState();
       const tabs = cur.tabs.map(t => t.id === cur.activeTabId ? { ...t, dirty: false } : t);
@@ -1139,6 +1143,10 @@ async function main() {
       const btn = (label) => [...document.querySelectorAll('.save-prompt .actions button')].find(b => b.textContent.trim() === label);
       if (s().tabs.length < 2) return 'need-2-tabs:' + s().tabs.length;
       if (document.querySelectorAll('.doc-tab').length !== s().tabs.length) return 'tab-ui-mismatch';
+      // 当前标签可能是已保存文件（关闭会静默自动保存）；改为模拟未命名新文件并关闭自动保存来验证保存提示
+      const st0 = s();
+      const tabs0 = st0.tabs.map(t => t.id === st0.activeTabId ? { ...t, path: null } : t);
+      window.__xmindStore.setState({ autoSave: false, path: null, tabs: tabs0 });
       const before = s().tabs.length;
       const activeId = s().activeTabId;
       s().addChild(s().selectedId, '未保存主题');
@@ -1174,6 +1182,7 @@ async function main() {
       if (s().hasDoc) return 'last-tab-close-failed';
       if (!document.querySelector('.welcome')) return 'no-welcome';
       if (document.querySelector('.doc-tab') || document.querySelector('.map-canvas-wrap canvas')) return 'closed-ui-still-visible';
+      s().setAutoSave(true);
       return 'ok';
     })()`)
     await sleep(300)
@@ -1198,6 +1207,49 @@ async function main() {
       const ctrlNOk = st.hasDoc && !!document.querySelector('.map-canvas-wrap canvas');
       return noSub && tipOk && ctrlOOk && ctrlNOk ? 'ok' : JSON.stringify({ noSub, tipOk, ctrlOOk, ctrlNOk });
     })()`)
+
+    // 9.2.1) 自动保存：停手约 1.5 秒写回原文件；关闭前静默落盘；失败保留 dirty 并提示且自动生成备份
+    fs.copyFileSync(path.join(projectRoot, 'samples', 'demo.xmind'), autoSaveOut)
+    results.autoSave = await js(`(async () => {
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const s = () => window.__xmindStore.getState();
+      const setPath = (p) => {
+        const st = s();
+        const tabs = st.tabs.map(t => t.id === st.activeTabId ? { ...t, path: p } : t);
+        window.__xmindStore.setState({ tabs, path: p });
+      };
+      await s().openPath(${JSON.stringify(autoSaveOut)});
+      await wait(500);
+      if (!s().hasDoc || s().path !== ${JSON.stringify(autoSaveOut)}) return 'open-failed';
+      // 1) 停止编辑约 1.5 秒后自动写回，无需手动保存
+      s().setEdgeWidth(4.2);
+      await wait(2200);
+      const autoOk = s().dirty === false && !!s().lastAutoSave && !s().autoSaveError && !s().savePrompt;
+      const re1 = await window.api.openXmindPath(${JSON.stringify(autoSaveOut)});
+      const saved1 = re1.ok && re1.doc && re1.doc.sheets[0].edgeWidth === 4.2;
+      // 2) 有未保存修改时直接触发关闭前保存流程，应静默落盘且保留 .bak 备份
+      s().setEdgeWidth(5.4);
+      const flushed = await s().ensureAllSaved();
+      const flushOk = flushed && s().dirty === false && !s().savePrompt;
+      const re2 = await window.api.openXmindPath(${JSON.stringify(autoSaveOut)});
+      const saved2 = re2.ok && re2.doc && re2.doc.sheets[0].edgeWidth === 5.4;
+      const reBak = await window.api.openXmindPath(${JSON.stringify(autoSaveOut + '.bak')});
+      const bakOk = reBak.ok && reBak.doc && reBak.doc.sheets[0].edgeWidth === 4.2;
+      // 3) 写入失败（指向目录）：必须保留 dirty 并给出错误，不能假装已保存
+      setPath(${JSON.stringify(outDir)});
+      s().setEdgeWidth(6.5);
+      await wait(2200);
+      const failOk = s().dirty === true && !!s().autoSaveError && (s().notice || '').includes('自动保存失败');
+      // 恢复有效路径后应能正常保存并清除错误
+      setPath(${JSON.stringify(autoSaveOut)});
+      const recovered = await s().ensureAllSaved();
+      const recOk = recovered && s().dirty === false && !s().autoSaveError;
+      const re3 = await window.api.openXmindPath(${JSON.stringify(autoSaveOut)});
+      const saved3 = re3.ok && re3.doc && re3.doc.sheets[0].edgeWidth === 6.5;
+      const ok = autoOk && saved1 && flushOk && saved2 && bakOk && failOk && recOk && saved3;
+      return (ok ? 'ok' : 'bad') + ':' + JSON.stringify({ autoOk, saved1, flushOk, saved2, bakOk, failOk, recOk, saved3 });
+    })()`)
+    await sleep(350)
 
     // 9.3) 最近文件失效标记与一键移除
     const missingRecent = path.join(outDir, 'recent-missing.xmind')

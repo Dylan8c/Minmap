@@ -42,6 +42,7 @@ export default function Editor() {
   const metaRequest = useStore((s) => s.metaRequest)
   const lastAutoSave = useStore((s) => s.lastAutoSave)
   const autoSave = useStore((s) => s.autoSave)
+  const autoSaveError = useStore((s) => s.autoSaveError)
   const setAutoSave = useStore((s) => s.setAutoSave)
 
   const [modal, setModal] = useState<ModalState | null>(null)
@@ -640,12 +641,17 @@ export default function Editor() {
           <span>
             {countTopics(sheet.root)} 个主题 · {STRUCTURE_LABELS[sheet.structure]}
           </span>
-          <span className="autosave-info" title="已保存过的文件会定时自动保存，覆盖前自动生成 .xmind.bak 备份">
-            {autoSave
-              ? lastAutoSave
-                ? `已自动保存 ${new Date(lastAutoSave).toLocaleTimeString('zh-CN', { hour12: false })}`
-                : '自动保存已开启'
-              : '自动保存已关闭'}
+          <span
+            className="autosave-info"
+            title="已保存过的文件在停止编辑约 1.5 秒后自动写回原文件，另有 45 秒兜底；覆盖前自动生成 .xmind.bak 备份"
+          >
+            {autoSaveError
+              ? '自动保存失败，请手动保存'
+              : autoSave
+                ? lastAutoSave
+                  ? `已自动保存 ${new Date(lastAutoSave).toLocaleTimeString('zh-CN', { hour12: false })}`
+                  : '自动保存已开启'
+                : '自动保存已关闭'}
           </span>
           <button className="link-btn autosave-toggle" onClick={() => setAutoSave(!autoSave)}>
             {autoSave ? '关闭自动保存' : '开启自动保存'}

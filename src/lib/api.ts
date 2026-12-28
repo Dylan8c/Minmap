@@ -118,6 +118,14 @@ export const api: Window['api'] = {
     }
   },
 
+  async takeLaunchFile(): Promise<string | null> {
+    try {
+      return await invoke<string | null>('take_launch_file')
+    } catch {
+      return null
+    }
+  },
+
   async openUrl(url: string): Promise<boolean> {
     try {
       await invoke('open_url', { url })

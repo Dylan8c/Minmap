@@ -770,12 +770,17 @@ pub fn limit_rollback_versions(current: &str, releases: Vec<ReleaseInfo>) -> Vec
     out
 }
 
-/// 解析所有可切换版本（支持升级到最新版与最多回退 5 个历史版本）
+/// 解析所有可切换版本（支持升级到最新版与最多回退 5 个历史版本）。
+/// 仅保留当前平台确实存在可安装更新包（zip + .sha256）的版本；当前版本始终保留用于展示。
 pub fn list_versions_impl() -> Result<VersionList, String> {
     cleanup_stale_update_files();
     let text = fetch_releases_atom()?;
     let current = env!("CARGO_PKG_VERSION");
-    let releases = limit_rollback_versions(current, releases_from_atom(&text));
+    let all = releases_from_atom(&text);
+    let available = filter_releases_with_asset(current, all, |release| {
+        release_has_platform_asset(&release.tag, &release.version)
+    });
+    let releases = limit_rollback_versions(current, available);
     if releases.is_empty() {
         return Err("Release 订阅源中没有发布记录".to_string());
     }
@@ -784,6 +789,67 @@ pub fn list_versions_impl() -> Result<VersionList, String> {
         releases,
         offline_check: false,
     })
+}
+
+/// 过滤出当前平台存在可用安装包的版本；当前版本始终保留（仅用于展示“当前版本”）
+fn filter_releases_with_asset<F>(
+    current: &str,
+    releases: Vec<ReleaseInfo>,
+    probe: F,
+) -> Vec<ReleaseInfo>
+where
+    F: Fn(&ReleaseInfo) -> bool + Sync,
+{
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = releases
+            .into_iter()
+            .map(|release| {
+                let probe = &probe;
+                scope.spawn(move || {
+                    let keep = release.version == current || probe(&release);
+                    (release, keep)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.join().ok())
+            .filter_map(|(release, keep)| keep.then_some(release))
+            .collect()
+    })
+}
+
+/// 确认指定 Release 存在当前平台可用的更新包（zip 及其 .sha256 校验文件）
+fn release_has_platform_asset(tag: &str, version: &str) -> bool {
+    for asset in release_asset_candidates(version) {
+        let url = format!("{}/{tag}/{asset}", release_download_base());
+        if url_exists(&url) && url_exists(&format!("{url}.sha256")) {
+            return true;
+        }
+    }
+    false
+}
+
+fn url_exists(url: &str) -> bool {
+    let mut cmd = Command::new("curl");
+    cmd.args([
+        "-fsS",
+        "-I",
+        "-L",
+        "--max-time",
+        "12",
+        "-H",
+        "User-Agent: Minmap-Updater",
+        url,
+    ]);
+    cmd.stdin(Stdio::null());
+    cmd.stdout(Stdio::null());
+    cmd.stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.status().map(|status| status.success()).unwrap_or(false)
 }
 
 /// 断网兜底：仅当上次记录的最新版本不高于当前版本时，返回离线的单版本列表
@@ -1468,6 +1534,36 @@ mod tests {
         let notes = html_to_markdown(html);
         let expected = "# Minmap v0.2.6\n\n本地优先的思维导图工具\n\n## 新增\n\n- MCP 读写服务\n  - 读取导图\n  - 写入导图\n    - 可写权限开关\n- 免费字体\n\n## 优化\n\n1. 样式面板重构\n1. 图标库升级\n\n支持 **粗体** 与 [仓库链接](https://github.com/Dylan8c/Minmap)";
         assert_eq!(notes, expected);
+    }
+
+    #[test]
+    fn version_list_only_keeps_versions_with_platform_asset() {
+        let make = |versions: &[&str]| -> Vec<ReleaseInfo> {
+            versions
+                .iter()
+                .map(|v| ReleaseInfo {
+                    tag: format!("v{v}"),
+                    version: (*v).to_string(),
+                    name: format!("Minmap v{v}"),
+                    notes: String::new(),
+                    published_at: String::new(),
+                })
+                .collect()
+        };
+        // 仅 0.2.6 有当前平台安装包（模拟 macOS 只发布了最新版）：旧版本应被过滤
+        let filtered = filter_releases_with_asset("0.2.6", make(&["0.2.6", "0.2.5", "0.2.4"]), |r| {
+            r.version == "0.2.6"
+        });
+        let versions: Vec<&str> = filtered.iter().map(|r| r.version.as_str()).collect();
+        assert_eq!(versions, vec!["0.2.6"]);
+
+        // 当前版本自身缺少安装包时也保留用于展示，其余无安装包版本仍过滤
+        let filtered2 =
+            filter_releases_with_asset("0.2.5", make(&["0.2.6", "0.2.5", "0.2.4"]), |r| {
+                r.version == "0.2.6"
+            });
+        let versions2: Vec<&str> = filtered2.iter().map(|r| r.version.as_str()).collect();
+        assert_eq!(versions2, vec!["0.2.6", "0.2.5"]);
     }
 
     #[test]

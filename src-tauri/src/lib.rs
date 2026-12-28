@@ -17,11 +17,10 @@ use tauri_plugin_dialog::DialogExt;
 use store::{upsert_recent, AppStore, RecentItem};
 use xmind::MapDoc;
 
-/// 待前端消费的启动文件（命令行 / 文件关联 / 第二个实例转发）
-#[derive(Default)]
-struct LaunchState {
-    pending_open: Mutex<Option<String>>,
-}
+/// 待前端消费的启动文件（命令行 / 文件关联 / 第二个实例转发）。
+/// 使用全局静态量而非常规 State：macOS 首次通过双击文件启动时 `RunEvent::Opened`
+/// 可能早于 `setup` 触发，此时应用 State 尚未注册，存入静态量才不会丢失。
+static PENDING_OPEN_FILE: Mutex<Option<String>> = Mutex::new(None);
 
 /// 从命令行参数中提取要打开的 .xmind 文件路径
 fn xmind_from_args(args: &[String]) -> Option<String> {
@@ -36,19 +35,16 @@ fn xmind_from_args(args: &[String]) -> Option<String> {
         .cloned()
 }
 
-fn set_pending_launch_file(app: &tauri::AppHandle, path: String) {
-    if let Some(state) = app.try_state::<LaunchState>() {
-        if let Ok(mut pending) = state.pending_open.lock() {
-            *pending = Some(path);
-        }
+fn set_pending_launch_file(path: String) {
+    if let Ok(mut pending) = PENDING_OPEN_FILE.lock() {
+        *pending = Some(path);
     }
 }
 
 /// 取走待打开的启动文件（一次性消费，避免重复打开）
 #[tauri::command]
-fn take_launch_file(state: State<'_, LaunchState>) -> Option<String> {
-    state
-        .pending_open
+fn take_launch_file() -> Option<String> {
+    PENDING_OPEN_FILE
         .lock()
         .ok()
         .and_then(|mut pending| pending.take())
@@ -624,7 +620,7 @@ pub fn run() {
     if !cfg!(debug_assertions) && std::env::var_os("MINMAP_TEST_DISABLE_SINGLE_INSTANCE").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(path) = xmind_from_args(&argv) {
-                set_pending_launch_file(app, path);
+                set_pending_launch_file(path);
                 let _ = app.emit("open-file", ());
             }
             if let Some(win) = app.get_webview_window("main") {
@@ -656,12 +652,9 @@ pub fn run() {
             let mcp_state = mcp::start_bridge(app.handle().clone(), &dir)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             app.manage(mcp_state);
-            app.manage(LaunchState::default());
             let args: Vec<String> = std::env::args().collect();
             if let Some(path) = xmind_from_args(&args) {
-                if let Ok(mut pending) = app.state::<LaunchState>().pending_open.lock() {
-                    *pending = Some(path);
-                }
+                set_pending_launch_file(path);
             }
 
             // 手动创建主窗口：指定 MIND_XMIND_USER_DATA 时让 WebView2 使用独立数据目录，
@@ -718,7 +711,7 @@ pub fn run() {
                                 .map(|ext| ext.eq_ignore_ascii_case("xmind"))
                                 .unwrap_or(false);
                             if is_xmind {
-                                set_pending_launch_file(app, path.to_string_lossy().to_string());
+                                set_pending_launch_file(path.to_string_lossy().to_string());
                                 let _ = app.emit("open-file", ());
                                 break;
                             }

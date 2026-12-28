@@ -1,11 +1,18 @@
 //! 便携版在线更新：读取 GitHub Releases Atom 源（不走 API，避免 60 次/小时的限流），
 //! 下载便携 zip，解压后通过临时 PowerShell 脚本等待当前进程退出并替换 exe / WebView2Loader.dll，再重启应用。
 use serde::Serialize;
+#[cfg(windows)]
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
+use std::fs;
+#[cfg(windows)]
+use std::fs::File;
+#[cfg(windows)]
 use std::io::{copy, Read};
+#[cfg(windows)]
 use std::path::{Path, PathBuf};
+
 use std::process::{Command, Stdio};
+#[cfg(windows)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(windows)]
@@ -777,6 +784,7 @@ pub fn offline_version_list(cached_latest: &str) -> Option<VersionList> {
 }
 
 /// 按版本号尝试常见的 Release 资源命名，返回第一个可用更新包的下载地址
+#[cfg(any(windows, test))]
 fn release_asset_candidates(version: &str) -> Vec<String> {
     vec![
         PORTABLE_ASSET_NAME.to_string(),
@@ -842,6 +850,7 @@ pub fn install_version_impl(version: &str) -> Result<(), String> {
     }
 }
 
+#[cfg(windows)]
 fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file = File::open(path).map_err(|e| format!("读取更新包失败：{e}"))?;
     let mut hasher = Sha256::new();
@@ -862,6 +871,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 /// 解析 .sha256 文件中的哈希值（支持 "hash  filename" 或只写 hash）
+#[cfg(any(windows, test))]
 fn parse_expected_sha256(text: &str) -> Result<String, String> {
     let hash = text
         .split_whitespace()
@@ -875,6 +885,7 @@ fn parse_expected_sha256(text: &str) -> Result<String, String> {
     Ok(hash)
 }
 
+#[cfg(windows)]
 fn now_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -883,6 +894,7 @@ fn now_ms() -> u128 {
 }
 
 /// 提取便携 zip 中的 Minmap.exe 与可选的 WebView2Loader.dll
+#[cfg(windows)]
 fn extract_portable_zip(zip_path: &Path, out_dir: &Path) -> Result<(PathBuf, Option<PathBuf>), String> {
     fs::create_dir_all(out_dir).map_err(|e| format!("创建临时目录失败：{e}"))?;
     let file = File::open(zip_path).map_err(|e| format!("打开更新包失败：{e}"))?;
@@ -916,6 +928,7 @@ fn extract_portable_zip(zip_path: &Path, out_dir: &Path) -> Result<(PathBuf, Opt
     Ok((exe, dll_out))
 }
 
+#[cfg(windows)]
 fn ps_quote(path: &Path) -> String {
     path.to_string_lossy().replace('\'', "''")
 }
@@ -964,6 +977,8 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
         let _ = (url, version);
         return Err("当前平台暂不支持应用内更新，请前往 GitHub Releases 手动下载最新版本。".to_string());
     }
+    #[cfg(windows)]
+    {
     // 只允许从本仓库的 Release 下载，避免被任意链接利用
     let prefix = format!("https://github.com/{REPO}/releases/download/");
     if !url.starts_with(&prefix) {
@@ -1078,6 +1093,7 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
         let _ = fs::remove_dir_all(&work_dir);
     }
     result
+    }
 }
 
 #[cfg(test)]

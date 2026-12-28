@@ -17,7 +17,7 @@ cd "$project_root"
 
 for cmd in node npm cargo rustup; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
-    echo "未找到命令：$cmd，请先安装 Node.js 与 Rust 工具链。" >&2
+    echo "未找到命令：${cmd}，请先安装 Node.js 与 Rust 工具链。" >&2
     exit 1
   fi
 done
@@ -40,12 +40,18 @@ if ! rustup target list --installed | grep -Fx "$target" >/dev/null; then
 fi
 
 version="$(node -p "require('./package.json').version")"
-echo "开始构建 Minmap v$version（$target）..."
+echo "开始构建 Minmap v${version}（${target}）..."
 
 if [[ ! -d node_modules ]]; then
   npm ci
 fi
 npm run build
+
+# 重映射编译期路径，避免发布包的可执行文件中嵌入本机用户名与 Cargo 缓存路径
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$HOME=/build"
+# 终端环境若带 CI=true，Tauri 会跳过 Finder 布局脚本，导致 DMG 图标位置与窗口尺寸不生效
+unset CI
+export TAURI_BUNDLER_DMG_IGNORE_CI=1
 
 # 合并 macOS 专属打包配置（app + dmg + ad-hoc 临时签名），不影响 Windows 的 nsis 配置
 npx tauri build --target "$target" --config "$project_root/src-tauri/tauri.macos.conf.json"
@@ -63,7 +69,11 @@ if ! codesign --verify --deep --strict "$app_path" >/dev/null 2>&1; then
   codesign --force --deep --sign - "$app_path"
 fi
 
-dmg_path="$(find "$bundle_dir" -maxdepth 4 -type f -name '*.dmg' -print -quit)"
+# 排除 bundle_dmg.sh 的 rw.* 临时镜像（失败中断时可能残留），按修改时间取最新一份最终 DMG
+dmg_path="$(
+  find "$bundle_dir" -maxdepth 4 -type f -name '*.dmg' ! -name 'rw.*' -exec stat -f '%m %N' {} + \
+    | sort -nr | head -n1 | cut -d' ' -f2-
+)"
 release_dir="$project_root/release"
 mkdir -p "$release_dir"
 
@@ -87,7 +97,7 @@ fi
 )
 
 echo ""
-echo "打包完成（版本 $version，$target）"
+echo "打包完成（版本 ${version}，${target}）"
 echo "  应用包：$app_path"
 echo "  压缩包：$zip_path"
 echo "  SHA256：$zip_path.sha256"

@@ -3266,17 +3266,118 @@ kbd {
 .update-notes {
   margin: 0;
   padding: 10px 12px;
-  max-height: 190px;
+  max-height: 240px;
   overflow-y: auto;
   border-radius: 8px;
   background: var(--panel-2);
   border: 1px solid var(--border);
-  font-family: inherit;
   font-size: 12px;
-  line-height: 1.55;
+  line-height: 1.6;
   color: var(--text);
-  white-space: pre-wrap;
   word-break: break-word;
+}
+
+.update-notes > :first-child {
+  margin-top: 0;
+}
+
+.update-notes > :last-child {
+  margin-bottom: 0;
+}
+
+.update-notes p {
+  margin: 0 0 8px;
+}
+
+.update-notes .release-h {
+  margin: 12px 0 6px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.update-notes .release-h1 {
+  margin-top: 0;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.update-notes .release-h2 {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.update-notes .release-h3 {
+  font-size: 12.5px;
+}
+
+.update-notes .release-h4,
+.update-notes .release-h5,
+.update-notes .release-h6 {
+  font-size: 12px;
+}
+
+.update-notes ul,
+.update-notes ol {
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+
+.update-notes li {
+  margin: 3px 0;
+}
+
+.update-notes li > ul,
+.update-notes li > ol {
+  margin: 3px 0 2px;
+  padding-left: 16px;
+}
+
+.update-notes ul ul {
+  list-style-type: circle;
+}
+
+.update-notes ul ul ul {
+  list-style-type: square;
+}
+
+.update-notes strong {
+  font-weight: 600;
+}
+
+.update-notes code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+}
+
+.update-notes pre {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--panel);
+  overflow-x: auto;
+}
+
+.update-notes pre code {
+  padding: 0;
+  background: none;
+}
+
+.update-notes blockquote {
+  margin: 6px 0;
+  padding: 4px 8px;
+  border-left: 2px solid var(--border);
+  color: var(--text-faint);
+}
+
+.update-notes hr {
+  margin: 8px 0;
+  border: none;
+  border-top: 1px solid var(--border);
 }
 
 .update-meta {

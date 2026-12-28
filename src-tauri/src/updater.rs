@@ -76,28 +76,264 @@ fn decode_xml_entities(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// 把 Release 说明的 HTML 粗略转为纯文本（保留段落换行，去掉标签）
-fn html_to_text(html: &str) -> String {
+fn extract_attr(attrs: &str, key: &str) -> Option<String> {
+    let lower = attrs.to_ascii_lowercase();
+    let mut from = 0usize;
+    while let Some(pos) = lower[from..].find(key) {
+        let idx = from + pos;
+        let before_ok = idx == 0 || attrs.as_bytes()[idx - 1].is_ascii_whitespace();
+        let after_key = idx + key.len();
+        let rest = attrs[after_key..].trim_start();
+        if before_ok && rest.starts_with('=') {
+            let val = rest[1..].trim_start();
+            if let Some(stripped) = val.strip_prefix('"') {
+                if let Some(end) = stripped.find('"') {
+                    return Some(decode_xml_entities(&stripped[..end]));
+                }
+            } else if let Some(stripped) = val.strip_prefix('\'') {
+                if let Some(end) = stripped.find('\'') {
+                    return Some(decode_xml_entities(&stripped[..end]));
+                }
+            }
+        }
+        from = after_key;
+    }
+    None
+}
+
+fn trim_line_end(out: &mut String) {
+    while out.ends_with(' ') || out.ends_with('\t') {
+        out.pop();
+    }
+}
+
+fn end_md_line(out: &mut String) {
+    trim_line_end(out);
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+}
+
+fn ensure_md_blank_line(out: &mut String) {
+    if out.is_empty() {
+        return;
+    }
+    while out.ends_with("\n\n\n") {
+        out.pop();
+    }
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if !out.ends_with("\n\n") {
+        out.push('\n');
+    }
+}
+
+fn push_md_text(out: &mut String, raw: &str) {
+    if raw.is_empty() {
+        return;
+    }
+    let leading = raw.chars().next().map(|c| c.is_whitespace()).unwrap_or(false);
+    let trailing = raw.chars().last().map(|c| c.is_whitespace()).unwrap_or(false);
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        if (leading || trailing)
+            && !out.is_empty()
+            && !out.ends_with('\n')
+            && !out.ends_with(' ')
+            && !out.ends_with('[')
+        {
+            out.push(' ');
+        }
+        return;
+    }
+    if leading
+        && !out.is_empty()
+        && !out.ends_with('\n')
+        && !out.ends_with(' ')
+        && !out.ends_with('[')
+    {
+        out.push(' ');
+    }
+    out.push_str(&collapsed);
+    if trailing && !out.ends_with(' ') && !out.ends_with('\n') {
+        out.push(' ');
+    }
+}
+
+/// 把 Release 说明的 HTML 转为带层级结构的 Markdown（标题、嵌套列表、段落、链接等），
+/// 让更新弹窗能像 GitHub Release 页面一样展示层级关系。
+fn html_to_markdown(html: &str) -> String {
     let decoded = decode_xml_entities(html);
-    let normalized = decoded
-        .replace("</p>", "\n")
-        .replace("</li>", "\n")
-        .replace("<br/>", "\n")
-        .replace("<br />", "\n")
-        .replace("<br>", "\n");
     let mut out = String::new();
-    let mut in_tag = false;
-    for ch in normalized.chars() {
-        if ch == '<' {
-            in_tag = true;
-        } else if ch == '>' {
-            in_tag = false;
-        } else if !in_tag {
-            out.push(ch);
+    let mut lists: Vec<char> = Vec::new();
+    let mut links: Vec<Option<String>> = Vec::new();
+    let mut in_pre = false;
+    let mut pre_buf = String::new();
+    let mut i = 0usize;
+
+    while i < decoded.len() {
+        let Some(rel) = decoded[i..].find('<') else {
+            let text = &decoded[i..];
+            if in_pre {
+                pre_buf.push_str(&decode_xml_entities(text));
+            } else {
+                push_md_text(&mut out, text);
+            }
+            break;
+        };
+        if rel > 0 {
+            let text = &decoded[i..i + rel];
+            if in_pre {
+                pre_buf.push_str(&decode_xml_entities(text));
+            } else {
+                push_md_text(&mut out, text);
+            }
+        }
+        let tag_start = i + rel + 1;
+        let Some(gt_rel) = decoded[tag_start..].find('>') else {
+            break;
+        };
+        let inner = decoded[tag_start..tag_start + gt_rel].trim();
+        i = tag_start + gt_rel + 1;
+        if inner.is_empty() || inner.starts_with('!') || inner.starts_with('?') {
+            continue;
+        }
+        let closing = inner.starts_with('/');
+        let mut body = if closing { inner[1..].trim_start() } else { inner };
+        let self_closing = body.ends_with('/');
+        if self_closing {
+            body = body[..body.len() - 1].trim_end();
+        }
+        let mut parts = body.splitn(2, char::is_whitespace);
+        let name = parts.next().unwrap_or("").to_ascii_lowercase();
+        let attrs = parts.next().unwrap_or("");
+        match (name.as_str(), closing) {
+            ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", false) => {
+                let level: usize = name[1..].parse().unwrap_or(2).clamp(1, 6);
+                end_md_line(&mut out);
+                ensure_md_blank_line(&mut out);
+                out.push_str(&"#".repeat(level));
+                out.push(' ');
+            }
+            ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", true) => {
+                end_md_line(&mut out);
+                ensure_md_blank_line(&mut out);
+            }
+            ("p", false) => {
+                if lists.is_empty() {
+                    end_md_line(&mut out);
+                    ensure_md_blank_line(&mut out);
+                }
+            }
+            ("p", true) => {
+                end_md_line(&mut out);
+                if lists.is_empty() {
+                    ensure_md_blank_line(&mut out);
+                }
+            }
+            ("ul", false) => {
+                if !lists.is_empty() {
+                    end_md_line(&mut out);
+                }
+                lists.push('u');
+            }
+            ("ol", false) => {
+                if !lists.is_empty() {
+                    end_md_line(&mut out);
+                }
+                lists.push('o');
+            }
+            ("ul", true) | ("ol", true) => {
+                end_md_line(&mut out);
+                lists.pop();
+                if lists.is_empty() {
+                    ensure_md_blank_line(&mut out);
+                }
+            }
+            ("li", false) => {
+                end_md_line(&mut out);
+                let depth = lists.len().saturating_sub(1);
+                for _ in 0..depth {
+                    out.push_str("  ");
+                }
+                if lists.last() == Some(&'o') {
+                    out.push_str("1. ");
+                } else {
+                    out.push_str("- ");
+                }
+            }
+            ("li", true) => end_md_line(&mut out),
+            ("br", _) => end_md_line(&mut out),
+            ("hr", _) => {
+                end_md_line(&mut out);
+                ensure_md_blank_line(&mut out);
+                out.push_str("---\n");
+                ensure_md_blank_line(&mut out);
+            }
+            ("strong" | "b", false) => out.push_str("**"),
+            ("strong" | "b", true) => out.push_str("**"),
+            ("em" | "i", false) => out.push('*'),
+            ("em" | "i", true) => out.push('*'),
+            ("code", false) if !in_pre => out.push('`'),
+            ("code", true) if !in_pre => out.push('`'),
+            ("pre", false) => {
+                in_pre = true;
+                pre_buf.clear();
+            }
+            ("pre", true) => {
+                in_pre = false;
+                end_md_line(&mut out);
+                ensure_md_blank_line(&mut out);
+                let content = pre_buf.trim_matches('\n');
+                out.push_str("```\n");
+                out.push_str(content);
+                if !content.is_empty() && !content.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str("```\n");
+                ensure_md_blank_line(&mut out);
+                pre_buf.clear();
+            }
+            ("a", false) => {
+                let href = extract_attr(attrs, "href").filter(|h| {
+                    h.starts_with("http://") || h.starts_with("https://") || h.starts_with("mailto:")
+                });
+                if href.is_some() {
+                    out.push('[');
+                }
+                links.push(href);
+            }
+            ("a", true) => {
+                if let Some(Some(href)) = links.pop() {
+                    out.push_str("](");
+                    out.push_str(&href.replace(')', "%29"));
+                    out.push(')');
+                }
+            }
+            ("div", false) => {
+                if lists.is_empty() {
+                    end_md_line(&mut out);
+                    ensure_md_blank_line(&mut out);
+                }
+            }
+            ("div", true) => {
+                if lists.is_empty() {
+                    end_md_line(&mut out);
+                    ensure_md_blank_line(&mut out);
+                }
+            }
+            _ => {}
         }
     }
-    let lines: Vec<&str> = out.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
-    lines.join("\n")
+    if in_pre && !pre_buf.is_empty() {
+        out.push_str(pre_buf.trim_matches('\n'));
+    }
+    end_md_line(&mut out);
+    while out.contains("\n\n\n") {
+        out = out.replace("\n\n\n", "\n\n");
+    }
+    out.trim().to_string()
 }
 
 /// 单个 GitHub Release 版本条目
@@ -158,7 +394,7 @@ fn parse_release_entry(entry: &str) -> Option<ReleaseInfo> {
         .to_string();
     let notes = extract_between(entry, "<content", "</content>")
         .and_then(|rest| rest.find('>').map(|i| &rest[i + 1..]))
-        .map(html_to_text)
+        .map(html_to_markdown)
         .unwrap_or_default();
     Some(ReleaseInfo {
         tag,
@@ -489,16 +725,36 @@ pub fn check_update_impl() -> Result<UpdateInfo, String> {
     update_info_from_atom(env!("CARGO_PKG_VERSION"), &text)
 }
 
-/// 解析所有可切换版本（支持升级到最新版与回退到历史版本）
+/// 版本列表中最多保留的可回退历史版本数量（低于当前版本的条目）
+const MAX_ROLLBACK_VERSIONS: usize = 5;
+
+/// 限制可回退版本数量：高于/等于当前版本的条目全部保留，低于当前版本的最多保留 5 个
+pub fn limit_rollback_versions(current: &str, releases: Vec<ReleaseInfo>) -> Vec<ReleaseInfo> {
+    let mut out = Vec::with_capacity(releases.len().min(MAX_ROLLBACK_VERSIONS + 1));
+    let mut rollbacks = 0usize;
+    for release in releases {
+        if is_newer(current, &release.version) {
+            if rollbacks >= MAX_ROLLBACK_VERSIONS {
+                continue;
+            }
+            rollbacks += 1;
+        }
+        out.push(release);
+    }
+    out
+}
+
+/// 解析所有可切换版本（支持升级到最新版与最多回退 5 个历史版本）
 pub fn list_versions_impl() -> Result<VersionList, String> {
     cleanup_stale_update_files();
     let text = fetch_releases_atom()?;
-    let releases = releases_from_atom(&text);
+    let current = env!("CARGO_PKG_VERSION");
+    let releases = limit_rollback_versions(current, releases_from_atom(&text));
     if releases.is_empty() {
         return Err("Release 订阅源中没有发布记录".to_string());
     }
     Ok(VersionList {
-        current_version: env!("CARGO_PKG_VERSION").to_string(),
+        current_version: current.to_string(),
         releases,
         offline_check: false,
     })
@@ -1004,8 +1260,53 @@ mod tests {
         assert!(info.notes.contains("更新说明"));
         assert!(info.notes.contains("支持备注预览"));
         assert!(!info.notes.contains('<'));
+        assert_eq!(info.notes, "## 更新说明\n\n新增在线更新\n\n- 支持备注预览");
 
         let same = update_info_from_atom("0.2.0", xml).unwrap();
         assert!(!same.available);
+    }
+
+    #[test]
+    fn release_notes_keep_markdown_hierarchy() {
+        let html = r#"&lt;h1&gt;Minmap v0.2.6&lt;/h1&gt;&lt;p&gt;本地优先的思维导图工具&lt;/p&gt;&lt;h2&gt;新增&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;MCP 读写服务&lt;ul&gt;&lt;li&gt;读取导图&lt;/li&gt;&lt;li&gt;写入导图&lt;ul&gt;&lt;li&gt;可写权限开关&lt;/li&gt;&lt;/ul&gt;&lt;/li&gt;&lt;/ul&gt;&lt;/li&gt;&lt;li&gt;免费字体&lt;/li&gt;&lt;/ul&gt;&lt;h2&gt;优化&lt;/h2&gt;&lt;ol&gt;&lt;li&gt;样式面板重构&lt;/li&gt;&lt;li&gt;图标库升级&lt;/li&gt;&lt;/ol&gt;&lt;p&gt;支持 &lt;strong&gt;粗体&lt;/strong&gt; 与 &lt;a href=&quot;https://github.com/Dylan8c/Minmap&quot;&gt;仓库链接&lt;/a&gt;&lt;/p&gt;"#;
+        let notes = html_to_markdown(html);
+        let expected = "# Minmap v0.2.6\n\n本地优先的思维导图工具\n\n## 新增\n\n- MCP 读写服务\n  - 读取导图\n  - 写入导图\n    - 可写权限开关\n- 免费字体\n\n## 优化\n\n1. 样式面板重构\n1. 图标库升级\n\n支持 **粗体** 与 [仓库链接](https://github.com/Dylan8c/Minmap)";
+        assert_eq!(notes, expected);
+    }
+
+    #[test]
+    fn rollback_versions_limited_to_five() {
+        let make = |versions: &[&str]| -> Vec<ReleaseInfo> {
+            versions
+                .iter()
+                .map(|v| ReleaseInfo {
+                    tag: format!("v{v}"),
+                    version: (*v).to_string(),
+                    name: format!("Minmap v{v}"),
+                    notes: String::new(),
+                    published_at: String::new(),
+                })
+                .collect()
+        };
+        let list = make(&[
+            "0.3.0", "0.2.6", "0.2.5", "0.2.4", "0.2.3", "0.2.2", "0.2.1", "0.2.0", "0.1.9",
+        ]);
+        let limited = limit_rollback_versions("0.2.6", list);
+        let versions: Vec<&str> = limited.iter().map(|r| r.version.as_str()).collect();
+        assert_eq!(
+            versions,
+            vec!["0.3.0", "0.2.6", "0.2.5", "0.2.4", "0.2.3", "0.2.2", "0.2.1"]
+        );
+
+        // 当前版本低于最新版时：升级版本全部保留，回退版本仍限制为 5 个
+        let list2 = make(&[
+            "0.4.0", "0.3.0", "0.2.6", "0.2.5", "0.2.4", "0.2.3", "0.2.2", "0.2.1", "0.2.0",
+        ]);
+        let limited2 = limit_rollback_versions("0.2.6", list2);
+        let versions2: Vec<&str> = limited2.iter().map(|r| r.version.as_str()).collect();
+        assert_eq!(
+            versions2,
+            vec!["0.4.0", "0.3.0", "0.2.6", "0.2.5", "0.2.4", "0.2.3", "0.2.2", "0.2.1"]
+        );
     }
 }

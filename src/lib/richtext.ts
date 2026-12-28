@@ -103,3 +103,93 @@ export function renderNoteHtml(text: string): string {
   closeList()
   return out.join('')
 }
+
+/**
+ * Release 说明 Markdown → 安全 HTML：支持标题、段落、嵌套有序/无序列表、引用、分割线、
+ * 代码块与行内格式（粗体、斜体、行内代码、链接），用于更新弹窗保持与 GitHub Release 一致的层级。
+ */
+export function renderReleaseNotesHtml(text: string): string {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  const out: string[] = []
+  const stack: { type: 'ul' | 'ol'; indent: number; liOpen: boolean }[] = []
+  let inCode = false
+  const codeBuf: string[] = []
+
+  const closeList = () => {
+    const top = stack.pop()
+    if (!top) return
+    if (top.liOpen) out.push('</li>')
+    out.push(`</${top.type}>`)
+  }
+  const closeAllLists = () => {
+    while (stack.length) closeList()
+  }
+
+  for (const raw of lines) {
+    if (/^\s*```/.test(raw)) {
+      if (inCode) {
+        out.push(`<pre><code>${escapeHtml(codeBuf.join('\n'))}</code></pre>`)
+        codeBuf.length = 0
+        inCode = false
+      } else {
+        closeAllLists()
+        inCode = true
+      }
+      continue
+    }
+    if (inCode) {
+      codeBuf.push(raw)
+      continue
+    }
+    const line = raw.replace(/\s+$/, '')
+    if (!line.trim()) {
+      closeAllLists()
+      continue
+    }
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line)
+    if (heading) {
+      closeAllLists()
+      const level = heading[1].length
+      out.push(`<div class="release-h release-h${level}">${inline(heading[2])}</div>`)
+      continue
+    }
+    if (/^\s*---+\s*$/.test(line)) {
+      closeAllLists()
+      out.push('<hr/>')
+      continue
+    }
+    if (/^\s*>\s?/.test(line)) {
+      closeAllLists()
+      out.push(`<blockquote>${inline(line.replace(/^\s*>\s?/, ''))}</blockquote>`)
+      continue
+    }
+    const ul = /^(\s*)[-*+]\s+(.*)$/.exec(line)
+    const ol = /^(\s*)\d{1,3}[.)]\s+(.*)$/.exec(line)
+    if (ul || ol) {
+      const type: 'ul' | 'ol' = ul ? 'ul' : 'ol'
+      const indent = (ul ? ul[1] : ol![1]).length
+      const content = ul ? ul[2] : ol![2]
+      while (stack.length && stack[stack.length - 1].indent > indent) closeList()
+      if (!stack.length || stack[stack.length - 1].indent < indent) {
+        out.push(`<${type}>`)
+        stack.push({ type, indent, liOpen: false })
+      } else if (stack[stack.length - 1].type !== type) {
+        closeList()
+        out.push(`<${type}>`)
+        stack.push({ type, indent, liOpen: false })
+      } else if (stack[stack.length - 1].liOpen) {
+        out.push('</li>')
+      }
+      out.push(`<li>${inline(content)}`)
+      stack[stack.length - 1].liOpen = true
+      continue
+    }
+    closeAllLists()
+    out.push(`<p>${inline(line)}</p>`)
+  }
+  if (inCode && codeBuf.length) {
+    out.push(`<pre><code>${escapeHtml(codeBuf.join('\n'))}</code></pre>`)
+  }
+  closeAllLists()
+  return out.join('')
+}

@@ -12,6 +12,7 @@ import TemplatePicker from './components/TemplatePicker'
 import McpModal from './components/McpModal'
 import { applyMcpWrite } from './lib/mcpActions'
 import { isMac, shortcutLabel } from './lib/platform'
+import { renderReleaseNotesHtml } from './lib/richtext'
 import Icon from './components/Icons'
 
 const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
@@ -707,7 +708,7 @@ export default function App() {
             <h3>版本管理</h3>
             <div className="update-versions">
               当前版本 v{versionList.currentVersion}
-              {versionList.offlineCheck ? ' · 离线检查结果' : ''}
+              {versionList.offlineCheck ? ' · 离线检查结果' : ' · 最多可回退 5 个版本'}
             </div>
             <div className="version-list" role="listbox" aria-label="可选版本">
               {versionList.releases.map((r, idx) => {
@@ -737,7 +738,12 @@ export default function App() {
                 )
               })}
             </div>
-            {selectedRelease?.notes && <pre className="update-notes">{selectedRelease.notes}</pre>}
+            {selectedRelease?.notes && (
+              <div
+                className="update-notes"
+                dangerouslySetInnerHTML={{ __html: renderReleaseNotesHtml(selectedRelease.notes) }}
+              />
+            )}
             {selectedRelease && selectedCmp !== 0 && (
               <div className="update-meta">
                 {selectedCmp > 0 ? `将升级到 v${selectedRelease.version}` : `将回退到 v${selectedRelease.version}`}

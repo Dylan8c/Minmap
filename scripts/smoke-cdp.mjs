@@ -1264,13 +1264,17 @@ async function main() {
       const items = modal ? [...modal.querySelectorAll('.version-item')] : [];
       const hasCurrentRow = items.some(el => (el.querySelector('.version-tag')?.textContent || '').trim() === '当前版本') || (modal?.textContent || '').includes('当前版本 v' + cur);
       const hasRollbackRow = items.some(el => (el.querySelector('.version-tag')?.textContent || '').trim() === '回退');
+      const rollbackRows = items.filter(el => (el.querySelector('.version-tag')?.textContent || '').trim() === '回退');
+      const rollbackLimitOk = rollbackRows.length <= 5;
+      const notesEl = modal?.querySelector('.update-notes');
+      const notesRenderedOk = !!notesEl && !!notesEl.querySelector('.release-h') && !!notesEl.querySelector('ul, ol');
       const modalOk = !!modal && items.length >= 1 && hasCurrentRow;
       const closeBtn = modal ? [...modal.querySelectorAll('.actions button')].find(b => b.textContent.trim() === '关闭') : null;
       closeBtn?.click();
       await wait(150);
       const modalClosed = !document.querySelector('.update-modal');
-      const ok = hasBtn && hasGithub && !info.error && info.currentVersion === cur && latestOk && untrustedRejected && hasVersions && invalidVersionRejected && modalOk && modalClosed;
-      return (ok ? 'ok:' : 'bad:') + JSON.stringify({ hasBtn, hasGithub, error: info.error || '', current: info.currentVersion, latest: info.version, available: info.available, latestOk, untrustedRejected, hasVersions, invalidVersionRejected, modalOk, hasCurrentRow, hasRollbackRow, modalClosed });
+      const ok = hasBtn && hasGithub && !info.error && info.currentVersion === cur && latestOk && untrustedRejected && hasVersions && invalidVersionRejected && modalOk && rollbackLimitOk && notesRenderedOk && modalClosed;
+      return (ok ? 'ok:' : 'bad:') + JSON.stringify({ hasBtn, hasGithub, error: info.error || '', current: info.currentVersion, latest: info.version, available: info.available, latestOk, untrustedRejected, hasVersions, invalidVersionRejected, modalOk, hasCurrentRow, hasRollbackRow, rollbackCount: rollbackRows.length, rollbackLimitOk, notesRenderedOk, modalClosed });
     })()`)
 
     // 9.5.1) 版本标签回归：旧版本 0.2.4 看到 v0.2.5 必须显示「升级」而不是「回退」

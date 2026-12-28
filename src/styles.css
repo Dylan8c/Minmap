@@ -943,6 +943,271 @@ kbd {
   overflow-y: auto;
 }
 
+.style-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.style-tabs button {
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.style-tabs button:hover {
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+  color: var(--text);
+  border: none;
+}
+
+.style-tabs button.on {
+  background: var(--panel);
+  color: var(--accent);
+  box-shadow: 0 1px 3px rgba(15, 18, 26, 0.1);
+}
+
+.style-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.style-tab-panel[hidden] {
+  display: none;
+}
+
+.style-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.style-tab-panel > .style-section:first-child,
+.style-tab-panel > .style-preview:first-child + .style-section {
+  border-top: none;
+  padding-top: 0;
+}
+
+.style-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: 0.02em;
+}
+
+.style-section-title::before {
+  content: '';
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0.75;
+}
+
+.style-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.style-preview-title {
+  min-width: 0;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.style-tab-panel > .style-preview {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.style-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.style-field-label {
+  width: 46px;
+  flex-shrink: 0;
+  padding-top: 3px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.style-field .swatches {
+  flex: 1;
+  min-width: 0;
+}
+
+.style-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.style-inline .style-field-label {
+  width: auto;
+  padding-top: 0;
+}
+
+.style-inline .toolbar-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.style-font-hint {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  padding-left: 6px;
+}
+
+.style-empty {
+  padding: 16px 6px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.quick-styles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.quick-style-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.quick-style-btn.quick-urgent {
+  background: #ef4444;
+  color: #fff;
+}
+
+.quick-style-btn.quick-important {
+  background: #f59e0b;
+  color: #fff;
+}
+
+.quick-style-btn.quick-done {
+  background: #10b981;
+  color: #fff;
+}
+
+.quick-style-btn.quick-info {
+  background: #3b82f6;
+  color: #fff;
+}
+
+.quick-style-btn.quick-default {
+  background: var(--panel-2);
+  color: var(--text-dim);
+  border-color: var(--border);
+}
+
+.quick-style-btn:hover {
+  filter: brightness(1.06);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.quick-style-btn.quick-default:hover {
+  filter: none;
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.shape-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.shape-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 46px;
+  padding: 4px 2px;
+  border: 1.5px solid transparent;
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.shape-choice:hover {
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.shape-choice.on {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  background: var(--accent-soft);
+}
+
+.shape-glyph {
+  display: block;
+  width: 26px;
+  height: 14px;
+  border: 1.8px solid currentColor;
+  border-radius: 5px;
+}
+
+.shape-glyph.shape-default {
+  opacity: 0.55;
+}
+
+.shape-glyph.shape-rounded {
+  border-radius: 5px;
+}
+
+.shape-glyph.shape-rect {
+  border-radius: 1px;
+}
+
+.shape-glyph.shape-pill {
+  border-radius: 999px;
+}
+
+.shape-glyph.shape-underline {
+  width: 26px;
+  height: 8px;
+  border: none;
+  border-bottom: 2px solid currentColor;
+  border-radius: 0;
+}
+
 .style-popover-row.style-popover-inline {
   align-items: center;
   gap: 8px;

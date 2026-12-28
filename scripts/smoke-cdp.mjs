@@ -251,7 +251,11 @@ async function main() {
       const popSelects = [...pop.querySelectorAll('select.toolbar-select')];
       const structSelect = popSelects.find(s => [...s.options].some(o => o.value === 'mindmap'));
       const themeSelect = popSelects.find(s => [...s.options].some(o => o.value === 'dark'));
+      const shapeChoices = pop.querySelectorAll('.shape-choice');
+      const quickStyles = pop.querySelectorAll('.quick-style-btn');
+      const styleTabs = pop.querySelectorAll('.style-tabs button');
       const mergedToolsOk = popSelects.length === 5 && !!structSelect && !!themeSelect &&
+        styleTabs.length === 3 && shapeChoices.length >= 5 && quickStyles.length >= 4 &&
         !!pop.querySelector('.style-action-btn') && !!pop.querySelector('.style-preview-node');
       styleBtn.click();
       await wait(100);
@@ -783,7 +787,9 @@ async function main() {
       tplItem?.click();
       await wait(260);
       const modal = document.querySelector('.template-modal');
-      out.templateUi = !!modal && modal.querySelectorAll('.template-card').length >= 5;
+      const tplText = modal ? modal.textContent || '' : '';
+      const newTplNames = ['待办清单', '学习计划', '复盘总结', 'SWOT 分析', '需求分析', '演讲提纲', '旅行计划', '年度计划'];
+      out.templateUi = !!modal && modal.querySelectorAll('.template-card').length >= 14 && newTplNames.every(n => tplText.includes(n));
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await wait(180);
       out.templateClosed = !document.querySelector('.template-modal');

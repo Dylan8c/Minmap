@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { EdgeStyle, LayoutMode, NodeShape, Topic } from '../types'
+import type { EdgeStyle, LayoutMode, NodeShape, Topic, TopicStyle } from '../types'
 import { useStore, selectedTopicOf } from '../store'
 import { findTopic, getActiveSheet } from '../lib/tree'
 import { COLOR_SWATCHES, ICON_CHOICES, THEMES, THEME_ORDER } from '../lib/themes'
@@ -23,6 +23,23 @@ const EDGE_WIDTH_OPTIONS: { value: number; label: string }[] = [
   { value: 4.5, label: '特粗' },
 ]
 
+const SHAPE_OPTIONS: { value: NodeShape | ''; label: string }[] = [
+  { value: '', label: '默认' },
+  { value: 'rounded', label: '圆角' },
+  { value: 'rect', label: '矩形' },
+  { value: 'pill', label: '胶囊' },
+  { value: 'underline', label: '下划线' },
+]
+
+const QUICK_STYLES: { key: string; label: string; patch: Partial<TopicStyle> }[] = [
+  { key: 'urgent', label: '紧急', patch: { fill: '#ef4444', color: '#ffffff', bold: true } },
+  { key: 'important', label: '重要', patch: { fill: '#f59e0b', color: '#ffffff', bold: true } },
+  { key: 'done', label: '已完成', patch: { fill: '#10b981', color: '#ffffff', bold: false } },
+  { key: 'info', label: '待确认', patch: { fill: '#3b82f6', color: '#ffffff', bold: false } },
+]
+
+type StyleTab = 'style' | 'map' | 'layout'
+
 export default function StylePicker() {
   const doc = useStore((s) => s.doc)
   const hasDoc = useStore((s) => s.hasDoc)
@@ -39,6 +56,7 @@ export default function StylePicker() {
   const expandToLevel = useStore((s) => s.expandToLevel)
 
   const [open, setOpen] = useState(false)
+  const [tab, setTab] = useState<StyleTab>('style')
   const wrapRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -132,201 +150,296 @@ export default function StylePicker() {
       </button>
       {open && (
         <div className="style-popover">
-          {selected && (
-            <>
-          <div className="style-preview">
-            <span className="style-preview-label">
-              {targetIds.length > 1 ? `实时预览（已选 ${targetIds.length} 个节点）` : '实时预览'}
-            </span>
-            <div className="style-preview-stage">
-              <span
-                className="style-preview-node"
-                style={{
-                  background: previewShape === 'underline' ? 'transparent' : previewFill,
-                  color: previewText,
-                  borderRadius:
-                    previewShape === 'pill' ? 999 : previewShape === 'rect' ? 3 : previewShape === 'underline' ? 0 : 10,
-                  borderBottom: previewShape === 'underline' ? `2px solid ${previewFill}` : undefined,
-                  fontWeight: selected.style?.bold ? 700 : 500,
-                  fontStyle: selected.style?.italic ? 'italic' : 'normal',
-                  fontSize: Math.min(19, Math.max(11, previewFontSize)),
-                }}
-              >
-                {selected.icon && <span className="style-preview-icon">{selected.icon}</span>}
-                {selected.title || '选中的节点'}
-              </span>
-            </div>
-          </div>
-          <div className="style-popover-row">
-            <span className="style-popover-label">填充色</span>
-            <div className="swatches">
-              {COLOR_SWATCHES.map((c) => (
-                <button
-                  key={c}
-                  className={`swatch${selected.style?.fill === c ? ' on' : ''}`}
-                  style={{ background: c }}
-                  onClick={() => setTopicsStyle(targetIds, { fill: c })}
-                  title="设置填充色"
-                />
-              ))}
-              <button
-                className={`swatch swatch-default${!selected.style?.fill ? ' on' : ''}`}
-                onClick={() => setTopicsStyle(targetIds, { fill: undefined })}
-                title="恢复主题默认配色"
-              />
-            </div>
-          </div>
-          <div className="style-popover-row">
-            <span className="style-popover-label">字体色</span>
-            <div className="swatches text-swatches">
-              {COLOR_SWATCHES.map((c) => (
-                <button
-                  key={c}
-                  className={`swatch text-swatch${selected.style?.color === c ? ' on' : ''}`}
-                  style={{ color: c }}
-                  onClick={() => setTopicsStyle(targetIds, { color: c })}
-                  title="设置字体颜色"
-                >
-                  A
-                </button>
-              ))}
-              <button
-                className={`swatch text-swatch text-swatch-default${!selected.style?.color ? ' on' : ''}`}
-                onClick={() => setTopicsStyle(targetIds, { color: undefined })}
-                title="恢复默认字体颜色"
-              >
-                A
-              </button>
-            </div>
-          </div>
-          <div className="style-popover-row">
-            <span className="style-popover-label">图标</span>
-            <div className="style-icons">
-              <div className="icon-grid">
-                {ICON_CHOICES.map((ic) => (
-                  <button
-                    key={ic}
-                    className={`icon-choice${selected.icon === ic ? ' on' : ''}`}
-                    onClick={() => setTopicsIcon(targetIds, ic)}
-                    title="设置图标"
-                  >
-                    {ic}
-                  </button>
-                ))}
-              </div>
-              <button
-                className="icon-clear"
-                disabled={!hasAnyIcon}
-                onClick={() => setTopicsIcon(targetIds, null)}
-              >
-                清除图标
-              </button>
-            </div>
-          </div>
-          <div className="style-popover-row">
-            <span className="style-popover-label">字形</span>
-            <div className="style-group">
-              <button
-                className={`fmt-btn${selected.style?.bold ? ' on' : ''}`}
-                onClick={() => toggleStyleFlag('bold')}
-                title="加粗"
-              >
-                <b>B</b>
-              </button>
-              <button
-                className={`fmt-btn${selected.style?.italic ? ' on' : ''}`}
-                onClick={() => toggleStyleFlag('italic')}
-                title="斜体"
-              >
-                <i>I</i>
-              </button>
-              <button className="fmt-btn" onClick={() => changeFontSize(-1)} title="缩小字号">
-                A－
-              </button>
-              <button className="fmt-btn" onClick={() => changeFontSize(1)} title="增大字号">
-                A＋
-              </button>
-            </div>
-          </div>
-          <div className="style-popover-row style-popover-inline">
-            <span className="style-popover-label">形状</span>
-            <select
-              className="toolbar-select style-select"
-              value={shapeValue}
-              onChange={(e) => {
-                const v = e.target.value as NodeShape | ''
-                setTopicsStyle(targetIds, { shape: v || undefined })
-              }}
-              title="节点形状"
-            >
-              <option value="">默认</option>
-              <option value="rounded">圆角</option>
-              <option value="rect">矩形</option>
-              <option value="pill">胶囊</option>
-              <option value="underline">下划线</option>
-            </select>
-            <span className="style-popover-label style-popover-label-inline">连线</span>
-            <select
-              className="toolbar-select style-select"
-              value={edgeStyle}
-              onChange={(e) => setEdgeStyle(e.target.value as EdgeStyle)}
-              title="连线样式"
-            >
-              <option value="curve">曲线</option>
-              <option value="straight">直线</option>
-              <option value="elbow">折线</option>
-            </select>
-          </div>
-          <div className="style-popover-row style-popover-inline">
-            <span className="style-popover-label">粗细</span>
-            <select
-              className="toolbar-select style-select style-width-select"
-              value={String(edgeWidth)}
-              onChange={(e) => setEdgeWidth(Number(e.target.value))}
-              title="连线粗细"
-            >
-              {EDGE_WIDTH_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="style-popover-row style-popover-inline">
-            <span className="style-popover-label">层级</span>
+          <div className="style-tabs" role="tablist" aria-label="样式分类">
             <button
-              className="style-action-btn"
-              onClick={() => toggleCollapse(selected.id)}
-              disabled={selected.children.length === 0 || !!selected.collapsed}
-              title="折叠该节点的子节点"
+              type="button"
+              role="tab"
+              aria-selected={tab === 'style'}
+              className={tab === 'style' ? 'on' : ''}
+              onClick={() => setTab('style')}
             >
-              折叠子级
+              样式
             </button>
-            <select
-              className="toolbar-select style-select"
-              value=""
-              disabled={selected.children.length === 0}
-              onChange={(e) => {
-                const lv = Number(e.target.value)
-                if (lv) expandToLevel(selected.id, lv)
-                e.currentTarget.value = ''
-              }}
-              title="选择展开层级（1~6 级）"
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'map'}
+              className={tab === 'map' ? 'on' : ''}
+              onClick={() => setTab('map')}
             >
-              <option value="">展开到…</option>
-              {EXPAND_LEVELS.map((lv) => (
-                <option key={lv} value={lv}>
-                  展开 {lv} 级
-                </option>
-              ))}
-            </select>
+              导图
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'layout'}
+              className={tab === 'layout' ? 'on' : ''}
+              onClick={() => setTab('layout')}
+            >
+              结构
+            </button>
           </div>
-            </>
-          )}
-          <div className={`style-popover-global${selected ? ' separated' : ''}`}>
+
+          {/* 样式：节点外观与文字 */}
+          <div className="style-tab-panel" role="tabpanel" hidden={tab !== 'style'}>
+            {selected ? (
+              <>
+                <div className="style-preview">
+                  <div className="style-preview-head">
+                    <span className="style-preview-label">
+                      {targetIds.length > 1 ? `实时预览（已选 ${targetIds.length} 个节点）` : '实时预览'}
+                    </span>
+                    <span className="style-preview-title" title={selected.title}>
+                      {selected.title || '未命名节点'}
+                    </span>
+                  </div>
+                  <div className="style-preview-stage">
+                    <span
+                      className="style-preview-node"
+                      style={{
+                        background: previewShape === 'underline' ? 'transparent' : previewFill,
+                        color: previewText,
+                        borderRadius:
+                          previewShape === 'pill'
+                            ? 999
+                            : previewShape === 'rect'
+                              ? 3
+                              : previewShape === 'underline'
+                                ? 0
+                                : 10,
+                        borderBottom: previewShape === 'underline' ? `2px solid ${previewFill}` : undefined,
+                        fontWeight: selected.style?.bold ? 700 : 500,
+                        fontStyle: selected.style?.italic ? 'italic' : 'normal',
+                        fontSize: Math.min(19, Math.max(11, previewFontSize)),
+                      }}
+                    >
+                      {selected.icon && <span className="style-preview-icon">{selected.icon}</span>}
+                      {selected.title || '选中的节点'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="style-section">
+                  <div className="style-section-title">快捷样式</div>
+                  <div className="quick-styles">
+                    {QUICK_STYLES.map((q) => (
+                      <button
+                        key={q.key}
+                        type="button"
+                        className={`quick-style-btn quick-${q.key}`}
+                        onClick={() => setTopicsStyle(targetIds, q.patch)}
+                        title={`应用「${q.label}」快捷样式`}
+                      >
+                        {q.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="quick-style-btn quick-default"
+                      onClick={() => setTopicsStyle(targetIds, null)}
+                      title="恢复默认节点样式"
+                    >
+                      默认
+                    </button>
+                  </div>
+                </div>
+
+                <div className="style-section">
+                  <div className="style-section-title">形状</div>
+                  <div className="shape-grid">
+                    {SHAPE_OPTIONS.map((o) => (
+                      <button
+                        key={o.value || 'default'}
+                        type="button"
+                        className={`shape-choice${shapeValue === o.value ? ' on' : ''}`}
+                        onClick={() => setTopicsStyle(targetIds, { shape: o.value || undefined })}
+                        title={`节点形状：${o.label}`}
+                      >
+                        <span className={`shape-glyph shape-${o.value || 'default'}`} />
+                        <span>{o.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="style-section">
+                  <div className="style-section-title">填充与文字颜色</div>
+                  <div className="style-field">
+                    <span className="style-field-label">填充色</span>
+                    <div className="swatches">
+                      {COLOR_SWATCHES.map((c) => (
+                        <button
+                          key={c}
+                          className={`swatch${selected.style?.fill === c ? ' on' : ''}`}
+                          style={{ background: c }}
+                          onClick={() => setTopicsStyle(targetIds, { fill: c })}
+                          title="设置填充色"
+                        />
+                      ))}
+                      <button
+                        className={`swatch swatch-default${!selected.style?.fill ? ' on' : ''}`}
+                        onClick={() => setTopicsStyle(targetIds, { fill: undefined })}
+                        title="恢复主题默认配色"
+                      />
+                    </div>
+                  </div>
+                  <div className="style-field">
+                    <span className="style-field-label">字体色</span>
+                    <div className="swatches text-swatches">
+                      {COLOR_SWATCHES.map((c) => (
+                        <button
+                          key={c}
+                          className={`swatch text-swatch${selected.style?.color === c ? ' on' : ''}`}
+                          style={{ color: c }}
+                          onClick={() => setTopicsStyle(targetIds, { color: c })}
+                          title="设置字体颜色"
+                        >
+                          A
+                        </button>
+                      ))}
+                      <button
+                        className={`swatch text-swatch text-swatch-default${!selected.style?.color ? ' on' : ''}`}
+                        onClick={() => setTopicsStyle(targetIds, { color: undefined })}
+                        title="恢复默认字体颜色"
+                      >
+                        A
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="style-section">
+                  <div className="style-section-title">图标</div>
+                  <div className="style-icons">
+                    <div className="icon-grid">
+                      {ICON_CHOICES.map((ic) => (
+                        <button
+                          key={ic}
+                          className={`icon-choice${selected.icon === ic ? ' on' : ''}`}
+                          onClick={() => setTopicsIcon(targetIds, ic)}
+                          title="设置图标"
+                        >
+                          {ic}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      className="icon-clear"
+                      disabled={!hasAnyIcon}
+                      onClick={() => setTopicsIcon(targetIds, null)}
+                    >
+                      清除图标
+                    </button>
+                  </div>
+                </div>
+
+                <div className="style-section">
+                  <div className="style-section-title">文字</div>
+                  <div className="style-inline">
+                    <span className="style-field-label">字形</span>
+                    <div className="style-group">
+                      <button
+                        className={`fmt-btn${selected.style?.bold ? ' on' : ''}`}
+                        onClick={() => toggleStyleFlag('bold')}
+                        title="加粗"
+                      >
+                        <b>B</b>
+                      </button>
+                      <button
+                        className={`fmt-btn${selected.style?.italic ? ' on' : ''}`}
+                        onClick={() => toggleStyleFlag('italic')}
+                        title="斜体"
+                      >
+                        <i>I</i>
+                      </button>
+                      <button className="fmt-btn" onClick={() => changeFontSize(-1)} title="缩小字号">
+                        A－
+                      </button>
+                      <button className="fmt-btn" onClick={() => changeFontSize(1)} title="增大字号">
+                        A＋
+                      </button>
+                    </div>
+                    <span className="style-font-hint">字号 {previewFontSize}px</span>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="style-empty">选择一个节点后可调整节点样式</div>
+            )}
+          </div>
+
+          {/* 导图：连线与层级 */}
+          <div className="style-tab-panel" role="tabpanel" hidden={tab !== 'map'}>
+            <div className="style-section">
+              <div className="style-section-title">连线</div>
+              <div className="style-inline">
+                <span className="style-field-label">样式</span>
+                <select
+                  className="toolbar-select style-select"
+                  value={edgeStyle}
+                  onChange={(e) => setEdgeStyle(e.target.value as EdgeStyle)}
+                  title="连线样式"
+                >
+                  <option value="curve">曲线</option>
+                  <option value="straight">直线</option>
+                  <option value="elbow">折线</option>
+                </select>
+              </div>
+              <div className="style-inline">
+                <span className="style-field-label">粗细</span>
+                <select
+                  className="toolbar-select style-select style-width-select"
+                  value={String(edgeWidth)}
+                  onChange={(e) => setEdgeWidth(Number(e.target.value))}
+                  title="连线粗细"
+                >
+                  {EDGE_WIDTH_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="style-section">
+              <div className="style-section-title">层级</div>
+              <div className="style-inline">
+                <span className="style-field-label">展开</span>
+                <button
+                  className="style-action-btn"
+                  onClick={() => selected && toggleCollapse(selected.id)}
+                  disabled={!selected || selected.children.length === 0 || !!selected.collapsed}
+                  title="折叠该节点的子节点"
+                >
+                  折叠子级
+                </button>
+                <select
+                  className="toolbar-select style-select"
+                  value=""
+                  disabled={!selected || selected.children.length === 0}
+                  onChange={(e) => {
+                    const lv = Number(e.target.value)
+                    if (lv && selected) expandToLevel(selected.id, lv)
+                    e.currentTarget.value = ''
+                  }}
+                  title="选择展开层级（1~6 级）"
+                >
+                  <option value="">展开到…</option>
+                  {EXPAND_LEVELS.map((lv) => (
+                    <option key={lv} value={lv}>
+                      展开 {lv} 级
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* 结构：画布布局与主题 */}
+          <div className="style-tab-panel" role="tabpanel" hidden={tab !== 'layout'}>
             {hasDoc && (
-              <div className="style-popover-row style-popover-inline">
-                <span className="style-popover-label">结构</span>
+              <div className="style-section">
+                <div className="style-section-title">画布结构</div>
                 <select
                   className="toolbar-select style-select"
                   value={sheet.structure}
@@ -341,23 +454,26 @@ export default function StylePicker() {
                 </select>
               </div>
             )}
-            <div className="style-popover-row style-popover-inline">
-              <span className="style-popover-label">主题</span>
-              <span className={`theme-dot ${theme}`} />
-              <select
-                className="toolbar-select style-select"
-                value={theme}
-                onChange={(e) => setTheme(e.target.value)}
-                title="界面与脑图配色主题"
-              >
-                {THEME_ORDER.map((t) => (
-                  <option key={t} value={t}>
-                    {THEMES[t].label}
-                  </option>
-                ))}
-              </select>
+            <div className="style-section">
+              <div className="style-section-title">配色主题</div>
+              <div className="style-inline">
+                <span className={`theme-dot ${theme}`} />
+                <select
+                  className="toolbar-select style-select"
+                  value={theme}
+                  onChange={(e) => setTheme(e.target.value)}
+                  title="界面与脑图配色主题"
+                >
+                  {THEME_ORDER.map((t) => (
+                    <option key={t} value={t}>
+                      {THEMES[t].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
+
           {selected && (
             <div className="style-popover-foot">
               <button

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Draft, LegacyFolderInfo, MapDoc, RecentItem, SaveResult, UpdateInfo, VersionList, XmindOpenResult } from '../types'
+import type { Draft, LegacyFolderInfo, MapDoc, McpInfo, McpSettings, RecentItem, SaveResult, UpdateInfo, VersionList, XmindOpenResult } from '../types'
 
 interface OpenedFile {
   path: string
@@ -205,6 +205,38 @@ export const api: Window['api'] = {
       await invoke('clipboard_write_text', { text })
     } catch {
       /* 系统剪贴板不可用时仅使用应用内剪贴板 */
+    }
+  },
+
+  async mcpInfo(): Promise<McpInfo> {
+    try {
+      return await invoke<McpInfo>('mcp_info')
+    } catch {
+      return { command: '', args: ['--mcp'], configJson: '', dataDir: '', version: '' }
+    }
+  },
+
+  async mcpGetSettings(): Promise<McpSettings> {
+    try {
+      return await invoke<McpSettings>('mcp_get_settings')
+    } catch {
+      return { allowWrite: false }
+    }
+  },
+
+  async mcpSetSettings(allowWrite: boolean): Promise<McpSettings> {
+    try {
+      return await invoke<McpSettings>('mcp_set_settings', { allowWrite })
+    } catch {
+      return { allowWrite }
+    }
+  },
+
+  async mcpRespond(id: string, ok: boolean, text: string | null, error: string | null): Promise<void> {
+    try {
+      await invoke('mcp_respond', { id, ok, text, error })
+    } catch {
+      /* 超时或窗口已关闭时忽略 */
     }
   },
 }

@@ -105,8 +105,11 @@ export default function MindMap() {
   const [liveResize, setLiveResize] = useState<{ id: string; w: number } | null>(null)
   const layout = useMemo(
     () =>
-      computeLayout(sheet.root, sheet.structure, liveResize ? { widthOverride: { [liveResize.id]: liveResize.w } } : {}),
-    [sheet.root, sheet.structure, liveResize],
+      computeLayout(sheet.root, sheet.structure, {
+        fontFamily: sheet.fontFamily,
+        ...(liveResize ? { widthOverride: { [liveResize.id]: liveResize.w } } : {}),
+      }),
+    [sheet.root, sheet.structure, sheet.fontFamily, liveResize],
   )
   const layoutRef = useRef(layout)
   layoutRef.current = layout
@@ -707,7 +710,7 @@ export default function MindMap() {
     const t = transformRef.current
     const wx = (clientX - rect.left - t.x) / t.k
     const wy = (clientY - rect.top - t.y) / t.k
-    if (layoutRef.current.mode === 'org') {
+    if (layoutRef.current.mode === 'org' || (layoutRef.current.mode === 'timeline' && box.depth === 1)) {
       const rx = (wx - box.x) / Math.max(1, box.w)
       if (rx < 0.3) return 'before'
       if (rx > 0.7) return 'after'
@@ -1584,8 +1587,9 @@ export default function MindMap() {
         </div>
       )}
 
-      <div className="canvas-controls">
-        <button className="ctl" onClick={() => zoomBy(1 / 1.2)} title="缩小">
+      <div className="canvas-bottom-right">
+        <div className="canvas-controls">
+          <button className="ctl" onClick={() => zoomBy(1 / 1.2)} title="缩小">
           <Icon name="zoomOut" />
         </button>
         <button className="ctl zoom-text" onClick={fit} title="适应画布">
@@ -1638,7 +1642,12 @@ export default function MindMap() {
           title="查找与替换（Ctrl+F）"
         >
           <Icon name="search" />
-        </button>
+          </button>
+        </div>
+
+        <div className="map-hint">
+          右键节点更多操作 · 悬停/点击 ≡ 查看备注 · 双击空白新建 · 方向键微调节点 · 双指滑动平移 · Ctrl+F 查找替换
+        </div>
       </div>
 
       {dragId && (
@@ -1652,9 +1661,6 @@ export default function MindMap() {
             : '拖到目标节点上调整层级/顺序（边缘自动平移画布）'}
         </div>
       )}
-      <div className="map-hint">
-        右键节点更多操作 · 悬停/点击 ≡ 查看备注 · 双击空白新建 · 方向键微调节点 · 双指滑动平移 · Ctrl+F 查找替换
-      </div>
     </div>
   )
 }

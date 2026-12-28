@@ -1,5 +1,6 @@
 mod store;
 mod clipboard;
+mod mcp;
 mod updater;
 mod xmind;
 
@@ -530,11 +531,91 @@ fn open_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// MCP 客户端接入信息：同一可执行文件的 `--mcp` 模式作为 stdio MCP 服务
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct McpInfo {
+    command: String,
+    args: Vec<String>,
+    config_json: String,
+    data_dir: String,
+    version: String,
+}
+
+#[tauri::command]
+fn mcp_info(state: State<'_, AppStore>) -> McpInfo {
+    let command = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "minmap.exe".to_string());
+    let config = serde_json::json!({
+        "mcpServers": {
+            "minmap": {
+                "command": &command,
+                "args": ["--mcp"]
+            }
+        }
+    });
+    let config_json = serde_json::to_string_pretty(&config).unwrap_or_default();
+    let data_dir = state
+        .path
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    McpInfo {
+        command,
+        args: vec!["--mcp".to_string()],
+        config_json,
+        data_dir,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
+#[tauri::command]
+fn mcp_get_settings(state: State<'_, AppStore>) -> mcp::McpSettings {
+    let dir = state.path.parent().map(Path::to_path_buf).unwrap_or_default();
+    mcp::McpSettings::load(&dir)
+}
+
+#[tauri::command]
+fn mcp_set_settings(
+    state: State<'_, AppStore>,
+    mcp_state: State<'_, std::sync::Arc<mcp::McpState>>,
+    allow_write: bool,
+) -> Result<mcp::McpSettings, String> {
+    let dir = state.path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let settings = mcp::McpSettings { allow_write };
+    settings.save(&dir)?;
+    mcp_state
+        .allow_write
+        .store(allow_write, std::sync::atomic::Ordering::SeqCst);
+    Ok(settings)
+}
+
+#[tauri::command]
+fn mcp_respond(
+    mcp_state: State<'_, std::sync::Arc<mcp::McpState>>,
+    id: String,
+    ok: bool,
+    text: Option<String>,
+    error: Option<String>,
+) {
+    if let Ok(mut pending) = mcp_state.pending.lock() {
+        if let Some(tx) = pending.remove(&id) {
+            let _ = tx.send(serde_json::json!({ "ok": ok, "text": text, "error": error }));
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // `minmap --mcp`：以 stdio MCP 服务模式运行，不启动窗口
+    if std::env::args().any(|arg| arg == "--mcp") {
+        mcp::run_stdio();
+        return;
+    }
     let mut builder = tauri::Builder::default();
-    // 冒烟测试需要与其他已运行的 Minmap 实例并存，可通过环境变量跳过单实例占用
-    if std::env::var_os("MINMAP_TEST_DISABLE_SINGLE_INSTANCE").is_none() {
+    // Debug 构建允许与已安装的正式版同时运行，便于开发测试；发布版强制单实例
+    if !cfg!(debug_assertions) && std::env::var_os("MINMAP_TEST_DISABLE_SINGLE_INSTANCE").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(path) = xmind_from_args(&argv) {
                 set_pending_launch_file(app, path);
@@ -551,12 +632,24 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_env = std::env::var_os("MIND_XMIND_USER_DATA");
+            let isolate_webview = data_env.is_some() || cfg!(debug_assertions);
             let dir = match &data_env {
                 Some(v) => PathBuf::from(v),
-                None => app.path().app_data_dir()?,
+                None => {
+                    let base = app.path().app_data_dir()?;
+                    // Debug 构建使用独立数据目录，避免与正式版争用草稿/设置和 WebView2 目录
+                    if cfg!(debug_assertions) {
+                        base.join("debug")
+                    } else {
+                        base
+                    }
+                }
             };
             std::fs::create_dir_all(&dir).ok();
             app.manage(AppStore::load(&dir));
+            let mcp_state = mcp::start_bridge(app.handle().clone(), &dir)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            app.manage(mcp_state);
             app.manage(LaunchState::default());
             let args: Vec<String> = std::env::args().collect();
             if let Some(path) = xmind_from_args(&args) {
@@ -572,7 +665,7 @@ pub fn run() {
                 .inner_size(1440.0, 920.0)
                 .min_inner_size(1024.0, 640.0)
                 .center();
-            if data_env.is_some() {
+            if isolate_webview {
                 builder = builder.data_directory(dir.join("webview2"));
             }
             builder.build()?;
@@ -599,7 +692,11 @@ pub fn run() {
             install_version,
             quit_app,
             clipboard_read_text,
-            clipboard_write_text
+            clipboard_write_text,
+            mcp_info,
+            mcp_get_settings,
+            mcp_set_settings,
+            mcp_respond
         ])
         .run(tauri::generate_context!())
         .expect("启动 Minmap 失败");

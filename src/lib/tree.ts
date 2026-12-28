@@ -1,3 +1,4 @@
+import { FONT_IDS } from './fonts'
 import type {
   LayoutMode,
   MapDoc,
@@ -145,6 +146,7 @@ export function cleanStyle(style: TopicStyle): TopicStyle {
   if (style.italic) out.italic = true
   if (typeof style.fontSize === 'number' && Number.isFinite(style.fontSize)) out.fontSize = style.fontSize
   if (style.shape && SHAPES.has(style.shape)) out.shape = style.shape
+  if (style.fontFamily && FONT_IDS.has(style.fontFamily)) out.fontFamily = style.fontFamily
   if (style.branchColor) out.branchColor = style.branchColor
   return out
 }

@@ -64,6 +64,16 @@ export function contrastText(fill: string, dark = '#1f2937', light = '#ffffff'):
 
 export function togglePosition(box: NodeBox, mode: LayoutMode): { x: number; y: number } {
   if (mode === 'org') return { x: box.x + box.w / 2, y: box.y + box.h + 13 }
+  if (mode === 'timeline') {
+    if (box.depth === 0) return { x: box.x + box.w + 13, y: box.y + box.h / 2 }
+    return { x: box.x + box.w / 2, y: box.y + box.h + 13 }
+  }
+  if (mode === 'fishbone') {
+    if (box.depth === 0) return { x: box.x + box.w + 13, y: box.y + box.h / 2 }
+    return box.dir < 0
+      ? { x: box.x + box.w / 2, y: box.y - 13 }
+      : { x: box.x + box.w / 2, y: box.y + box.h + 13 }
+  }
   if (mode === 'logical-left') return { x: box.x - 13, y: box.y + box.h / 2 }
   if (mode === 'logical-right') return { x: box.x + box.w + 13, y: box.y + box.h / 2 }
   if (box.depth === 0) return { x: box.x + box.w / 2, y: box.y + box.h + 13 }
@@ -90,7 +100,7 @@ export function boxTextColor(box: NodeBox, palette: ThemePalette): string {
 }
 
 export function boxFont(box: NodeBox): string {
-  return `${box.italic ? 'italic ' : ''}${box.bold ? '600 ' : ''}${box.fontSize}px "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif`
+  return `${box.italic ? 'italic ' : ''}${box.bold ? '600 ' : ''}${box.fontSize}px ${box.fontFamily}`
 }
 
 function boxShape(box: NodeBox): NodeShape {
@@ -400,6 +410,59 @@ export function edgeGeometry(
   baseWidth = 1.6,
 ): EdgeGeometry {
   const base = Math.max(0.5, baseWidth)
+  if (mode === 'timeline') {
+    const vertical = from.depth > 0
+    const x1 = vertical ? from.x + from.w / 2 : from.x + from.w
+    const y1 = vertical ? from.y + from.h : from.y + from.h / 2
+    const x2 = vertical ? to.x + to.w / 2 : to.x
+    const y2 = vertical ? to.y : to.y + to.h / 2
+    let d: string
+    if (edgeStyle === 'straight') {
+      d = `M${fmt(x1)} ${fmt(y1)} L${fmt(x2)} ${fmt(y2)}`
+    } else if (edgeStyle === 'elbow') {
+      if (vertical) {
+        const midY = y1 + (y2 - y1) / 2
+        d = `M${fmt(x1)} ${fmt(y1)} L${fmt(x1)} ${fmt(midY)} L${fmt(x2)} ${fmt(midY)} L${fmt(x2)} ${fmt(y2)}`
+      } else {
+        const midX = (x1 + x2) / 2
+        d = `M${fmt(x1)} ${fmt(y1)} L${fmt(midX)} ${fmt(y1)} L${fmt(midX)} ${fmt(y2)} L${fmt(x2)} ${fmt(y2)}`
+      }
+    } else if (vertical) {
+      const cy = y1 + (y2 - y1) * 0.5
+      d = `M${fmt(x1)} ${fmt(y1)} C${fmt(x1)} ${fmt(cy)} ${fmt(x2)} ${fmt(cy)} ${fmt(x2)} ${fmt(y2)}`
+    } else {
+      const mx = (x1 + x2) / 2
+      d = `M${fmt(x1)} ${fmt(y1)} C${fmt(mx)} ${fmt(y1)} ${fmt(mx)} ${fmt(y2)} ${fmt(x2)} ${fmt(y2)}`
+    }
+    return { d, fill: false, width: from.depth === 0 ? base * 1.25 : base }
+  }
+  if (mode === 'fishbone') {
+    if (from.depth === 0) {
+      const sy = from.y + from.h / 2
+      const anchorX = to.x + to.w / 2 + Math.min(34, to.w * 0.35)
+      const above = to.y + to.h / 2 < sy
+      const endX = to.x + to.w / 2
+      const endY = above ? to.y + to.h : to.y
+      const d = `M${fmt(from.x)} ${fmt(sy)} L${fmt(anchorX)} ${fmt(sy)} L${fmt(endX)} ${fmt(endY)}`
+      return { d, fill: false, width: base * 1.25 }
+    }
+    const upward = to.y + to.h / 2 < from.y + from.h / 2
+    const x1 = from.x + from.w / 2
+    const y1 = upward ? from.y : from.y + from.h
+    const x2 = to.x + to.w / 2
+    const y2 = upward ? to.y + to.h : to.y
+    let d: string
+    if (edgeStyle === 'straight') {
+      d = `M${fmt(x1)} ${fmt(y1)} L${fmt(x2)} ${fmt(y2)}`
+    } else if (edgeStyle === 'elbow') {
+      const midY = y1 + (y2 - y1) / 2
+      d = `M${fmt(x1)} ${fmt(y1)} L${fmt(x1)} ${fmt(midY)} L${fmt(x2)} ${fmt(midY)} L${fmt(x2)} ${fmt(y2)}`
+    } else {
+      const cy = y1 + (y2 - y1) * 0.5
+      d = `M${fmt(x1)} ${fmt(y1)} C${fmt(x1)} ${fmt(cy)} ${fmt(x2)} ${fmt(cy)} ${fmt(x2)} ${fmt(y2)}`
+    }
+    return { d, fill: false, width: base }
+  }
   if (mode === 'org') {
     const x1 = from.x + from.w / 2
     const y1 = from.y + from.h
@@ -864,7 +927,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
           : 'rgba(255,255,255,0.5)'
         : hexToRgba(color, palette.dark ? 0.24 : 0.12)
       let lx = box.x + box.padX
-      ctx.font = `500 ${box.labelFontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`
+      ctx.font = `500 ${box.labelFontSize}px ${box.fontFamily}`
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'left'
       for (const label of box.labels) {
@@ -953,10 +1016,17 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
         ctx.font = '600 11px "Segoe UI", "Microsoft YaHei", sans-serif'
         ctx.textBaseline = 'middle'
         const rootSplit = layout.mode === 'mindmap' && box.depth === 0
-        const side = layout.mode === 'org' || rootSplit ? 1 : box.dir < 0 ? -1 : 1
-        const tx = layout.mode === 'org' || rootSplit ? p.x + 12 : side > 0 ? p.x + 12 : p.x - 12
-        if (layout.mode === 'org' || rootSplit) {
+        const toggleDown =
+          layout.mode === 'org' ||
+          (layout.mode === 'timeline' && box.depth > 0) ||
+          (layout.mode === 'fishbone' && box.dir > 0)
+        const toggleUp = layout.mode === 'fishbone' && box.dir < 0
+        const side = toggleDown || rootSplit ? 1 : box.dir < 0 ? -1 : 1
+        const tx = toggleDown || rootSplit ? p.x + 12 : side > 0 ? p.x + 12 : p.x - 12
+        if (toggleDown || rootSplit) {
           ctx.fillText(String(box.hiddenCount), p.x + 12, p.y + 14)
+        } else if (toggleUp) {
+          ctx.fillText(String(box.hiddenCount), p.x + 12, p.y - 12)
         } else if (side > 0) {
           ctx.fillText(String(box.hiddenCount), tx, p.y + 1)
         } else {
@@ -977,7 +1047,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
       ctx.lineWidth = 3
       ctx.lineCap = 'round'
       ctx.beginPath()
-      if (layout.mode === 'org') {
+      if (layout.mode === 'org' || (layout.mode === 'timeline' && box.depth === 1)) {
         const lx = dropPos === 'before' ? box.x - 7 : box.x + box.w + 7
         ctx.moveTo(lx, box.y)
         ctx.lineTo(lx, box.y + box.h)

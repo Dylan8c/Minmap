@@ -1,9 +1,12 @@
 import type { LayoutMode, Topic } from '../types'
+import { resolveFontStack } from './fonts'
 
 export interface LayoutOptions {
   hGap: number
   vGap: number
   maxWidth: number
+  /** 画布默认字体 id（节点未单独设置字体时使用） */
+  fontFamily?: string
   /** 拖动宽度手柄时的临时覆盖（不入文档，避免每帧深拷贝） */
   widthOverride?: Record<string, number>
 }
@@ -23,6 +26,8 @@ export interface NodeBox {
   h: number
   lines: string[]
   fontSize: number
+  /** 实际使用的字体栈（节点覆盖优先，否则画布默认） */
+  fontFamily: string
   bold: boolean
   italic: boolean
   padX: number
@@ -144,6 +149,7 @@ interface Meta {
   w: number
   h: number
   fontSize: number
+  fontFamily: string
   bold: boolean
   italic: boolean
   padX: number
@@ -182,9 +188,10 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
     inheritedColor?: string,
   ): Meta => {
     const fontSize = topic.style?.fontSize ?? (depth === 0 ? 16 : depth === 1 ? 14 : 13)
+    const fontFamily = resolveFontStack(topic.style?.fontFamily ?? opts.fontFamily)
     const bold = topic.style?.bold ?? depth <= 1
     const italic = !!topic.style?.italic
-    const font = `${italic ? 'italic ' : ''}${bold ? '600 ' : ''}${fontSize}px "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif`
+    const font = `${italic ? 'italic ' : ''}${bold ? '600 ' : ''}${fontSize}px ${fontFamily}`
     const padX = depth === 0 ? 18 : 12
     const padY = depth === 0 ? 10 : 7
     const lineHeight = Math.floor(fontSize * 1.5)
@@ -224,7 +231,7 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
     let labelHeight = 0
     const labelFontSize = 10
     if (rawLabels.length > 0) {
-      const labelFont = `500 ${labelFontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`
+      const labelFont = `500 ${labelFontSize}px ${fontFamily}`
       const shown = rawLabels.slice(0, 3)
       if (rawLabels.length > 3) shown.push(`+${rawLabels.length - 3}`)
       labels = shown.map((l) => measureLabel(ctx, labelFont, l, 72).text)
@@ -255,7 +262,13 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
         childDir = depth === 0 ? (i < half ? 1 : -1) : dir
       } else if (mode === 'logical-left') childDir = -1
       else if (mode === 'org') childDir = 0
-      else childDir = 1
+      else if (mode === 'fishbone') {
+        // 鱼骨图的一级分支沿主轴上下交替，子树继承所在侧
+        childDir = depth === 0 ? (i % 2 === 0 ? -1 : 1) : dir
+      } else if (mode === 'timeline') {
+        // 时间轴：一级分支为里程碑，子树向下排列
+        childDir = depth === 0 ? 1 : 0
+      } else childDir = 1
       kids.push(measure(child, depth + 1, depth === 0 ? i : branchIndex, childDir, topic.id, branchColor))
     })
     return {
@@ -268,6 +281,7 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
       w,
       h,
       fontSize,
+      fontFamily,
       bold,
       italic,
       padX,
@@ -332,7 +346,114 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
 
   const rootMeta = measure(rootTopic, 0, -1, 0, null)
 
-  if (verticalMode) {
+  const stackHeight = (m: Meta): number =>
+    m.h +
+    (m.children.length
+      ? 18 + m.children.reduce((sum, c, i) => sum + stackHeight(c) + (i ? 18 : 0), 0)
+      : 0)
+  const subtreeWidth = (m: Meta): number => Math.max(m.w, ...m.children.map(subtreeWidth))
+
+  /** 时间轴：一级分支作为里程碑横向排列，后续子节点在里程碑下方纵向展开 */
+  const layoutTimeline = (root: Meta) => {
+    const milestones = root.children
+    const rowGap = 36
+    if (milestones.length === 0) {
+      root.x = 0
+      root.y = 0
+      return
+    }
+    const milestoneH = Math.max(...milestones.map((m) => m.h))
+    const axisY = milestoneH / 2
+    root.x = 0
+    root.y = axisY - root.h / 2
+    let cx = root.w + 46
+    for (const m of milestones) {
+      const colW = Math.max(m.w, ...m.children.map(subtreeWidth))
+      const centerX = cx + colW / 2
+      m.x = centerX - m.w / 2
+      m.y = axisY - m.h / 2
+      const placeStack = (node: Meta, top: number): number => {
+        node.x = centerX - node.w / 2
+        node.y = top
+        let bottom = node.y + node.h
+        let cur = bottom + 18
+        for (const c of node.children) cur = placeStack(c, cur) + 18
+        return cur - 18
+      }
+      let cy = milestoneH + 30
+      for (const c of m.children) cy = placeStack(c, cy) + 18
+      cx += colW + rowGap
+    }
+  }
+
+  /** 鱼骨图：根节点在右侧作为鱼头，一级分支沿水平主轴上下交替，子节点向远离主轴方向展开 */
+  const layoutFishbone = (root: Meta) => {
+    const cats = root.children
+    if (cats.length === 0) {
+      root.x = 0
+      root.y = 0
+      return
+    }
+    const colGap = 32
+    const boneLen = 46
+    const colWidths = cats.map((m) => subtreeWidth(m))
+    let topExtent = 0
+    let bottomExtent = 0
+    cats.forEach((m, i) => {
+      const ext = stackHeight(m)
+      if (i % 2 === 0) topExtent = Math.max(topExtent, ext)
+      else bottomExtent = Math.max(bottomExtent, ext)
+    })
+    const spineY = boneLen + topExtent
+    let cx = 0
+    cats.forEach((m, i) => {
+      const colW = colWidths[i]
+      const centerX = cx + colW / 2
+      if (i % 2 === 0) {
+        // 主轴上方：子节点继续向上展开
+        m.x = centerX - m.w / 2
+        m.y = spineY - boneLen - m.h
+        const placeUp = (node: Meta, bottom: number): number => {
+          node.x = centerX - node.w / 2
+          node.y = bottom - node.h
+          let top = node.y
+          let cur = top - 16
+          for (const c of node.children) {
+            top = placeUp(c, cur)
+            cur = top - 16
+          }
+          return top
+        }
+        let curBottom = m.y - 16
+        for (const c of m.children) curBottom = placeUp(c, curBottom) - 16
+      } else {
+        m.x = centerX - m.w / 2
+        m.y = spineY + boneLen
+        const placeDown = (node: Meta, top: number): number => {
+          node.x = centerX - node.w / 2
+          node.y = top
+          let bottom = node.y + node.h
+          let cur = bottom + 16
+          for (const c of node.children) {
+            bottom = placeDown(c, cur)
+            cur = bottom + 16
+          }
+          return bottom
+        }
+        let curTop = m.y + m.h + 16
+        for (const c of m.children) curTop = placeDown(c, curTop) + 16
+      }
+      cx += colW + colGap
+    })
+    root.x = cx + 40
+    root.y = spineY - root.h / 2
+  }
+
+  if (mode === 'timeline') {
+    layoutTimeline(rootMeta)
+  } else if (mode === 'fishbone') {
+    layoutFishbone(rootMeta)
+  } else if (verticalMode) {
     computeSpan(rootMeta)
     placeVertical(rootMeta, 0, 0)
   } else if (mode === 'mindmap') {
@@ -394,6 +515,7 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
       h: m.h,
       lines: m.lines,
       fontSize: m.fontSize,
+      fontFamily: m.fontFamily,
       bold: m.bold,
       italic: m.italic,
       padX: m.padX,

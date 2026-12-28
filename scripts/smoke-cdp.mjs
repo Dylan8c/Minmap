@@ -1,6 +1,6 @@
 // 冒烟测试：启动已构建的 Tauri exe（WebView2 开启 CDP 调试端口），通过 Chrome DevTools Protocol 驱动界面操作、验证读写往返并截图
 // 运行：npm run smoke [-- <exe路径>]
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -177,6 +177,41 @@ async function main() {
     await js(`(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true })()`)
     await sleep(160)
 
+    // 1.0) 界面元素（最近文件、标签页）右键不弹出 WebView 默认菜单
+    results.chromeContextMenu = await js(`(() => {
+      const targets = ['.doc-tab', '.recent-item', '.sidebar'].map((sel) => document.querySelector(sel)).filter(Boolean);
+      if (!targets.length) return 'no-targets';
+      const blocked = targets.every((el) => {
+        const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+        el.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      });
+      return blocked ? 'ok' : 'default-menu-not-blocked';
+    })()`)
+
+    // 1.1) MCP 服务：图标位于右上角 GitHub 图标旁边，弹窗展示配置与工具
+    results.mcpService = await js(`(async () => {
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const gh = document.querySelector('.titlebar .github-btn');
+      const btn = document.querySelector('.titlebar .mcp-btn');
+      const adjacent = !!gh && !!btn && gh.nextElementSibling === btn;
+      if (!btn) return 'no-mcp-btn';
+      btn.click();
+      await wait(260);
+      const modal = document.querySelector('.mcp-modal');
+      const text = modal ? modal.textContent || '' : '';
+      const config = modal?.querySelector('.mcp-config')?.textContent || '';
+      const toolsOk = text.includes('read_mindmap') && text.includes('list_sheets') && text.includes('create_topic') && text.includes('update_topic') && text.includes('move_topic') && text.includes('delete_topic');
+      const configOk = config.includes('"minmap"') && config.includes('--mcp') && config.includes('mcpServers');
+      const copyBtn = modal?.querySelector('.mcp-copy');
+      const writeSwitch = modal?.querySelector('.mcp-switch');
+      const defaultOff = writeSwitch?.getAttribute('aria-checked') === 'false';
+      return adjacent && !!modal && toolsOk && configOk && !!copyBtn && !!writeSwitch && defaultOff ? 'ok' : JSON.stringify({ adjacent, modal: !!modal, toolsOk, configOk, copyBtn: !!copyBtn, writeSwitch: !!writeSwitch, defaultOff });
+    })()`)
+    await sleep(150)
+    await shot('1c-mcp-modal')
+    await js(`(async () => { document.querySelector('.mcp-modal .mcp-close')?.click(); await new Promise(r => setTimeout(r, 160)); return !document.querySelector('.mcp-modal') })()`)
+
     // 1) 通过工具栏添加子节点
     results.afterAddChild = await js(`(async () => {
       const setVal = (el, v) => { const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
@@ -247,19 +282,119 @@ async function main() {
       const preview = pop.querySelector('.style-preview-node');
       const previewColor = preview ? getComputedStyle(preview).color : '';
       const previewOk = !!preview && previewColor === 'rgb(16, 185, 129)';
-      // 形状、连线、折叠/展开、画布结构、配色主题控件都已收进样式弹层
-      const popSelects = [...pop.querySelectorAll('select.toolbar-select')];
-      const structSelect = popSelects.find(s => [...s.options].some(o => o.value === 'mindmap'));
-      const themeSelect = popSelects.find(s => [...s.options].some(o => o.value === 'dark'));
-      const shapeChoices = pop.querySelectorAll('.shape-choice');
-      const quickStyles = pop.querySelectorAll('.quick-style-btn');
+      // 样式弹层已分类为 样式/画布 两个标签，且全部改用自定义按钮而非原生下拉框；快捷样式已移除，提供图标库
       const styleTabs = pop.querySelectorAll('.style-tabs button');
-      const mergedToolsOk = popSelects.length === 5 && !!structSelect && !!themeSelect &&
-        styleTabs.length === 3 && shapeChoices.length >= 5 && quickStyles.length >= 4 &&
-        !!pop.querySelector('.style-action-btn') && !!pop.querySelector('.style-preview-node');
+      const shapeChoices = pop.querySelectorAll('.shape-choice');
+      const structureChoices = pop.querySelectorAll('.structure-choice');
+      const themeChoices = pop.querySelectorAll('.theme-choice');
+      const edgeStyles = pop.querySelectorAll('.edge-style-choice');
+      const edgeWidths = pop.querySelectorAll('.edge-width-choice');
+      const noNativeSelects = pop.querySelectorAll('select').length === 0;
+      const noQuickStyles = !pop.querySelector('.quick-style-btn');
+      const libBtn = pop.querySelector('.icon-library-open');
+      let libOk = false;
+      if (libBtn) {
+        libBtn.click();
+        await wait(200);
+        const lib = document.querySelector('.icon-lib-modal');
+        libOk = !!lib && lib.querySelectorAll('.icon-lib-tabs button').length >= 6 && lib.querySelectorAll('.icon-lib-item').length >= 16;
+        lib?.querySelector('.icon-lib-close')?.click();
+        await wait(150);
+      }
+      const styleClose = pop.querySelector('.style-close');
+      const mergedToolsOk = styleTabs.length === 2 && noNativeSelects && noQuickStyles && libOk &&
+        shapeChoices.length >= 5 && structureChoices.length >= 6 && themeChoices.length >= 6 &&
+        edgeStyles.length === 3 && edgeWidths.length === 5 &&
+        !pop.querySelector('.style-action-btn') && !!styleClose && !!pop.querySelector('.style-preview-node');
       styleBtn.click();
       await wait(100);
-      return ok && after && after.style && after.style.color === '#10b981' && previewOk && mergedToolsOk && layoutOk ? 'ok' : JSON.stringify({ ok, previewColor, mergedToolsOk, layoutOk, titlebarFields, hasStruct: !!structSelect, hasTheme: !!themeSelect, color: after && after.style && after.style.color, icon: after && after.icon });
+      return ok && after && after.style && after.style.color === '#10b981' && previewOk && mergedToolsOk && layoutOk ? 'ok' : JSON.stringify({ ok, previewColor, mergedToolsOk, layoutOk, titlebarFields, tabs: styleTabs.length, shapes: shapeChoices.length, structures: structureChoices.length, themes: themeChoices.length, edgeStyles: edgeStyles.length, edgeWidths: edgeWidths.length, noNativeSelects, noQuickStyles, libOk, color: after && after.style && after.style.color, icon: after && after.icon });
+    })()`)
+
+    // 2.55) 自定义颜色 + 免费字体（单个应用 / 应用全部）+ 画布提示位置
+    results.customColorAndFont = await js(`(async () => {
+      const s = () => window.__xmindStore.getState();
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const find = (t, tid) => { if (t.id === tid) return t; for (const c of t.children || []) { const r = find(c, tid); if (r) return r; } return null; };
+      const sheetOf = () => s().doc.sheets.find(x => x.id === s().doc.activeSheetId);
+      const walk = (t, out) => { out.push(t); t.children.forEach(c => walk(c, out)); return out; };
+      const styleBtn = document.querySelector('.titlebar .style-picker-wrap > button');
+      if (!styleBtn) return 'no-style-button';
+      if (!document.querySelector('.style-popover')) { styleBtn.click(); await wait(180); }
+      const pop = document.querySelector('.style-popover');
+      if (!pop) return 'no-popover';
+      const id = s().selectedId;
+      const fillInput = pop.querySelector('input[data-pick="fill"]');
+      const textInput = pop.querySelector('input[data-pick="text"]');
+      if (!fillInput || !textInput) return 'no-color-pickers';
+      const setColor = (el, v) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(el, v);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      setColor(fillInput, '#123456');
+      await wait(160);
+      setColor(pop.querySelector('input[data-pick="text"]'), '#654321');
+      await wait(160);
+      const t1 = find(sheetOf().root, id);
+      const customColorsOk = !!t1 && t1.style?.fill === '#123456' && t1.style?.color === '#654321';
+      // 字体列表 + 单个应用
+      const fontBtn = pop.querySelector('.font-picker-btn');
+      if (!fontBtn) return 'no-font-picker';
+      fontBtn.click();
+      await wait(150);
+      const options = pop.querySelectorAll('.font-menu .font-option');
+      const optionsOk = options.length >= 8;
+      const kai = [...options].find(b => (b.textContent || '').includes('楷体'));
+      if (!kai) return 'no-kaiti-option';
+      kai.click();
+      await wait(220);
+      const t2 = find(sheetOf().root, id);
+      const singleFontOk = !!t2 && t2.style?.fontFamily === 'kaiti';
+      const preview = pop.querySelector('.style-preview-node');
+      const previewFont = preview ? preview.style.fontFamily : '';
+      const previewFontOk = previewFont.includes('KaiTi') || previewFont.includes('楷体');
+      // 应用全部：清除各节点单独字体，统一使用画布默认字体
+      pop.querySelector('.font-all-btn')?.click();
+      await wait(220);
+      const sh2 = sheetOf();
+      const allNodes = walk(sh2.root, []);
+      const allOk = sh2.fontFamily === 'kaiti' && allNodes.every(n => !n.style || !n.style.fontFamily);
+      // 再给选中节点单独应用另一种字体，验证单节点覆盖
+      pop.querySelector('.font-picker-btn')?.click();
+      await wait(140);
+      const song = [...pop.querySelectorAll('.font-menu .font-option')].find(b => (b.textContent || '').includes('宋体'));
+      song?.click();
+      await wait(200);
+      const t3 = find(sheetOf().root, id);
+      const overrideOk = !!t3 && t3.style?.fontFamily === 'simsun' && sheetOf().fontFamily === 'kaiti';
+      // 默认无衬线可选：即使画布默认是其他字体，单节点也能显式切回默认
+      pop.querySelector('.font-picker-btn')?.click();
+      await wait(140);
+      const defOpt = [...pop.querySelectorAll('.font-menu .font-option')].find(b => (b.textContent || '').includes('默认无衬线'));
+      defOpt?.click();
+      await wait(200);
+      const t4 = find(sheetOf().root, id);
+      const defLabel = pop.querySelector('.font-picker-label')?.textContent || '';
+      const defaultOk = !!t4 && t4.style?.fontFamily === 'default' && defLabel === '默认无衬线';
+      // 自定义颜色按钮默认中性（不应是彩色渐变）
+      const pickBg = getComputedStyle(pop.querySelector('.swatch-pick') || pop).backgroundImage;
+      const neutralPickOk = !pickBg || pickBg === 'none';
+      // 画布提示文字位置：位于右下角缩放条下方并右对齐
+      const wrap = document.querySelector('.canvas-bottom-right');
+      const hint = document.querySelector('.map-hint');
+      const controls = document.querySelector('.canvas-controls');
+      let hintOk = false;
+      if (wrap && hint && controls && wrap.contains(hint) && wrap.contains(controls)) {
+        const hr = hint.getBoundingClientRect();
+        const cr = controls.getBoundingClientRect();
+        hintOk = hr.top >= cr.bottom - 1 && Math.abs(hr.right - cr.right) <= 4 && hr.right > window.innerWidth - 40;
+      }
+      if (document.querySelector('.style-popover')) { styleBtn.click(); await wait(140); }
+      return customColorsOk && optionsOk && singleFontOk && previewFontOk && allOk && overrideOk && defaultOk && neutralPickOk && hintOk
+        ? 'ok'
+        : JSON.stringify({ customColorsOk, optionsOk: options.length, singleFontOk, previewFont: previewFont.slice(0, 40), previewFontOk, allOk, overrideOk, defaultOk, defLabel, neutralPickOk, hintOk, fill: t1?.style?.fill, color: t1?.style?.color });
     })()`)
 
     // 2.6) 样式弹层截图（填充色/字体色/图标/字形合一）
@@ -342,22 +477,38 @@ async function main() {
       styleBtn.click();
       await wait(200);
       const pop = document.querySelector('.style-popover');
-      const sel = pop ? [...pop.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'mindmap')) : null;
-      if (!sel) return 'no-select';
-      const setVal = (el, v) => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('change', { bubbles: true })); };
+      if (!pop) return 'no-popover';
+      const canvasTab = [...pop.querySelectorAll('.style-tabs button')].find(b => b.textContent.trim() === '画布');
+      canvasTab?.click();
+      await wait(120);
+      const structBtn = pop.querySelector('.structure-choice[data-structure="mindmap"]');
+      if (!structBtn) return 'no-structure-choice';
       const sheetNow = () => { const s = window.__xmindStore.getState(); return s.doc.sheets.find(x => x.id === s.doc.activeSheetId); };
-      const hasBranch = [...sel.options].some(o => o.value === 'branch');
-      setVal(sel, 'mindmap');
+      const hasBranch = !!pop.querySelector('.structure-choice[data-structure="branch"]');
+      const timelineBtn = pop.querySelector('.structure-choice[data-structure="timeline"]');
+      const fishboneBtn = pop.querySelector('.structure-choice[data-structure="fishbone"]');
+      timelineBtn?.click();
+      await wait(220);
+      const timelineOk = sheetNow().structure === 'timeline';
+      fishboneBtn?.click();
+      await wait(220);
+      const fishboneOk = sheetNow().structure === 'fishbone';
+      structBtn.click();
       await wait(300);
-      const widthSel = [...pop.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === '3.2'));
-      if (widthSel) setVal(widthSel, '3.2');
+      const widthBtn = pop.querySelector('.edge-width-choice[data-width="3.2"]');
+      if (widthBtn) widthBtn.click();
       await wait(220);
       const widthOk = sheetNow().edgeWidth === 3.2;
-      styleBtn.click();
+      // 点击空白处不应关闭样式面板
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      await wait(120);
+      const outsideOk = !!document.querySelector('.style-popover');
+      pop.querySelector('.style-close')?.click();
       await wait(150);
+      const closeBtnOk = !document.querySelector('.style-popover');
       const sh = sheetNow();
-      const allOk = !hasBranch && widthOk && sh.structure === 'mindmap' && sh.edgeWidth === 3.2;
-      return allOk ? 'ok:mindmap+width' : JSON.stringify({ hasBranch, widthOk, structure: sh.structure, edgeWidth: sh.edgeWidth });
+      const allOk = !hasBranch && timelineOk && fishboneOk && widthOk && outsideOk && closeBtnOk && sh.structure === 'mindmap' && sh.edgeWidth === 3.2;
+      return allOk ? 'ok:mindmap+timeline+fishbone+width+x' : JSON.stringify({ hasBranch, timelineOk, fishboneOk, widthOk, outsideOk, closeBtnOk, structure: sh.structure, edgeWidth: sh.edgeWidth });
     })()`)
     await sleep(500)
     await shot('3-mindmap-structure')
@@ -369,10 +520,9 @@ async function main() {
       styleBtn.click();
       await wait(200);
       const pop = document.querySelector('.style-popover');
-      const sel = pop ? [...pop.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'org')) : null;
-      if (!sel) return;
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'org');
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const orgBtn = pop?.querySelector('.structure-choice[data-structure="org"]');
+      if (!orgBtn) return;
+      orgBtn.click();
       await wait(300);
       styleBtn.click();
       await wait(150);
@@ -749,10 +899,9 @@ async function main() {
       styleBtn.click();
       await wait(200);
       const pop = document.querySelector('.style-popover');
-      const sel = pop ? [...pop.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'dark')) : null;
-      if (!sel) return 'no-theme-select';
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'dark');
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const darkBtn = pop?.querySelector('.theme-choice[data-theme="dark"]');
+      if (!darkBtn) return 'no-theme-choice';
+      darkBtn.click();
       await wait(220);
       styleBtn.click();
       await wait(150);
@@ -1406,6 +1555,105 @@ async function main() {
     await sleep(300)
     await shot('12-inline-editor')
     await js(`(async () => { const ta = document.querySelector('.inline-editor'); if (ta) ta.blur(); await new Promise(r => setTimeout(r, 150)); return 'ok'; })()`)
+
+    // 14) MCP 写入权限开关与真实写入链路（开启后通过 --mcp 进程创建 / 更新 / 移动 / 删除节点）
+    results.mcpWriteE2E = await (async () => {
+      const cli = (lines) => {
+        const res = spawnSync(exePath, ['--mcp'], {
+          input: lines.map((l) => JSON.stringify(l)).join('\n') + '\n',
+          encoding: 'utf8',
+          env: { ...process.env, MIND_XMIND_USER_DATA: userData },
+          timeout: 25000,
+        })
+        const out = (res.stdout || '')
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
+        return { out, stderr: res.stderr || '', status: res.status }
+      }
+      const call = (id, name, args) => ({
+        jsonrpc: '2.0',
+        id,
+        method: 'tools/call',
+        params: { name, arguments: args || {} },
+      })
+      const textOf = (resp) => resp?.result?.content?.[0]?.text || ''
+      const rootId = await js(`(() => { const st = window.__xmindStore.getState(); if (!st.hasDoc) return ''; const sh = st.doc.sheets.find(x => x.id === st.doc.activeSheetId) || st.doc.sheets[0]; return sh ? sh.root.id : '' })()`)
+      if (!rootId) return 'no-root'
+
+      // 默认关闭时拒绝写入
+      const denied = cli([call(1, 'create_topic', { parent_id: rootId, title: '不应创建' })])
+      const deniedOk = denied.out[0]?.result?.isError === true && textOf(denied.out[0]).includes('可写权限未开启')
+
+      // 打开 MCP 面板开启可写权限
+      const toggledOn = await js(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        document.querySelector('.titlebar .mcp-btn')?.click();
+        await wait(260);
+        const sw = document.querySelector('.mcp-switch');
+        if (sw?.getAttribute('aria-checked') === 'false') sw.click();
+        await wait(320);
+        const onAfter = document.querySelector('.mcp-switch')?.getAttribute('aria-checked') === 'true';
+        const badge = document.querySelector('.mcp-perm-badge')?.textContent || '';
+        document.querySelector('.mcp-modal .mcp-close')?.click();
+        await wait(160);
+        return onAfter && badge.includes('已开启') ? 'ok' : JSON.stringify({ onAfter, badge });
+      })()`)
+      if (toggledOn !== 'ok') return 'toggle-on-failed:' + toggledOn
+
+      const created = cli([
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke', version: '1' } } },
+        call(2, 'create_topic', { parent_id: rootId, title: 'MCP 写入测试', note: '来自 MCP', labels: ['MCP', '自动'], task: { progress: 30, assignee: '模型', due: '2026-12-31' } }),
+      ])
+      const createResp = created.out.find((r) => r.id === 2)
+      const createText = textOf(createResp)
+      const newId = (/"id":\s*"([^"]+)"/.exec(createText) || [])[1] || ''
+      const createdOk = createResp?.result?.isError === false && !!newId
+      if (!newId) return JSON.stringify({ deniedOk, createdOk, createText: createText.slice(0, 200), stderr: created.stderr.slice(0, 200) })
+
+      const updated = cli([call(1, 'update_topic', { id: newId, title: 'MCP 写入测试 改名', note: '备注已更新', style: { color: '#7c3aed', bold: true } })])
+      const updateOk = updated.out.find((r) => r.id === 1)?.result?.isError === false
+
+      const second = cli([call(1, 'create_topic', { parent_id: rootId, title: 'MCP 临时子节点' })])
+      const secondText = textOf(second.out.find((r) => r.id === 1))
+      const secondId = (/"id":\s*"([^"]+)"/.exec(secondText) || [])[1] || ''
+      const moved = cli([call(1, 'move_topic', { id: secondId, target_id: newId, position: 'child' })])
+      const moveOk = moved.out.find((r) => r.id === 1)?.result?.isError === false
+
+      // 应用内 store 立即生效
+      const siRaw = await js(`(() => {
+        const st = window.__xmindStore.getState();
+        const sh = st.doc.sheets.find(x => x.id === st.doc.activeSheetId) || st.doc.sheets[0];
+        const find = (t, id) => { if (!t) return null; if (t.id === id) return t; for (const c of t.children || []) { const f = find(c, id); if (f) return f; } return null; };
+        const node = find(sh.root, ${JSON.stringify(newId)});
+        const child = find(sh.root, ${JSON.stringify(secondId)});
+        return JSON.stringify({ title: node?.title, note: node?.note, labels: node?.labels, task: node?.task, color: node?.style?.color, bold: node?.style?.bold, moved: !!(child && find(node, child.id)) });
+      })()`)
+      const si = JSON.parse(siRaw)
+      const stateOk = si.title === 'MCP 写入测试 改名' && si.note === '备注已更新' && Array.isArray(si.labels) && si.labels.includes('MCP') && si.task?.progress === 30 && si.color === '#7c3aed' && si.bold === true && si.moved === true
+
+      const deleted = cli([call(1, 'delete_topic', { id: newId })])
+      const deleteOk = deleted.out.find((r) => r.id === 1)?.result?.isError === false
+
+      // 关闭可写权限后再次拒绝
+      await js(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        document.querySelector('.titlebar .mcp-btn')?.click();
+        await wait(260);
+        const sw = document.querySelector('.mcp-switch');
+        if (sw?.getAttribute('aria-checked') === 'true') sw.click();
+        await wait(320);
+        document.querySelector('.mcp-modal .mcp-close')?.click();
+        await wait(160);
+        return 'ok';
+      })()`)
+      await sleep(200)
+      const deniedAgain = cli([call(1, 'create_topic', { parent_id: rootId, title: '关闭后不应创建' })])
+      const deniedAgainOk = deniedAgain.out[0]?.result?.isError === true && textOf(deniedAgain.out[0]).includes('可写权限未开启')
+
+      const ok = deniedOk && createdOk && updateOk && moveOk && stateOk && deleteOk && deniedAgainOk
+      return ok ? 'ok' : JSON.stringify({ deniedOk, createdOk, updateOk, moveOk, stateOk, deleteOk, deniedAgainOk, si })
+    })()
 
     console.log('SMOKE_RESULTS ' + JSON.stringify(results, null, 2))
     const failed = Object.entries(results).filter(([, v]) => {

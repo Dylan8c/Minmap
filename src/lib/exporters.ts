@@ -48,7 +48,7 @@ export async function exportDoc(
       filterLabel: 'OPML 大纲',
     })
   }
-  const layout = computeLayout(sheet.root, sheet.structure)
+  const layout = computeLayout(sheet.root, sheet.structure, { fontFamily: sheet.fontFamily })
   if (kind === 'svg') {
     return window.api.exportFile({
       base64: textToBase64(renderToSvg(layout, palette, sheet)),

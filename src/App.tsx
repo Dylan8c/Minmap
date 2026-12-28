@@ -9,6 +9,8 @@ import Sidebar from './components/Sidebar'
 import Editor from './components/Editor'
 import StylePicker from './components/StylePicker'
 import TemplatePicker from './components/TemplatePicker'
+import McpModal from './components/McpModal'
+import { applyMcpWrite } from './lib/mcpActions'
 import Icon from './components/Icons'
 
 const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
@@ -97,6 +99,7 @@ export default function App() {
   const [dragging, setDragging] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [templateOpen, setTemplateOpen] = useState(false)
+  const [mcpOpen, setMcpOpen] = useState(false)
   const [fileMenuOpen, setFileMenuOpen] = useState(false)
   const fileMenuRef = useRef<HTMLDivElement>(null)
 
@@ -277,6 +280,22 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [newDoc, openFromDialog])
 
+  // 禁用 WebView 默认右键菜单（最近文件、标签页等界面元素）；输入框保留原生菜单，画布节点使用自定义菜单
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      const editable =
+        !!target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable ||
+          !!target.closest('input, textarea, [contenteditable="true"]'))
+      if (!editable) e.preventDefault()
+    }
+    window.addEventListener('contextmenu', onContextMenu)
+    return () => window.removeEventListener('contextmenu', onContextMenu)
+  }, [])
+
   useEffect(() => {
     init()
   }, [init])
@@ -308,6 +327,30 @@ export default function App() {
       }
     }
     setup()
+    return () => {
+      disposed = true
+      unlisten?.()
+    }
+  }, [])
+
+  // MCP 写入请求：Rust 回环桥接通过事件转发，前端应用到当前文档后回传结果
+  useEffect(() => {
+    let unlisten: (() => void) | undefined
+    let disposed = false
+    const setup = async () => {
+      try {
+        const off = await listen<{ id: string; tool: string; args: unknown }>('mcp-request', (event) => {
+          const { id, tool, args } = event.payload
+          const res = applyMcpWrite(tool, args)
+          void window.api.mcpRespond(id, res.ok, res.text ?? null, res.error ?? null)
+        })
+        if (disposed) off()
+        else unlisten = off
+      } catch {
+        /* 事件监听失败时忽略 */
+      }
+    }
+    void setup()
     return () => {
       disposed = true
       unlisten?.()
@@ -524,6 +567,14 @@ export default function App() {
           <Icon name="github" size={16} />
         </button>
 
+        <button
+          className={`icon-btn mcp-btn${mcpOpen ? ' on' : ''}`}
+          onClick={() => setMcpOpen(true)}
+          title="MCP 服务：让 AI 模型读取当前思维导图内容"
+        >
+          <Icon name="mcp" size={16} />
+        </button>
+
         <StylePicker />
       </header>
 
@@ -715,6 +766,8 @@ export default function App() {
       )}
 
       {templateOpen && <TemplatePicker onClose={() => setTemplateOpen(false)} />}
+
+      {mcpOpen && <McpModal onClose={() => setMcpOpen(false)} />}
 
       {savePrompt && (
         <div className="modal-mask" role="dialog" aria-modal="true">

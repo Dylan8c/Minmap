@@ -25,10 +25,10 @@ function shapeRadius(box: NodeBox, shape: NodeShape): number {
   return box.depth === 0 ? 12 : 9
 }
 
-function textAttrs(fontSize: number, bold: boolean, italic: boolean, fill: string, extra = ''): string {
+function textAttrs(fontSize: number, bold: boolean, italic: boolean, fill: string, family = FONT_FAMILY, extra = ''): string {
   const weight = bold ? ' font-weight="600"' : ''
   const style = italic ? ' font-style="italic"' : ''
-  return `font-family="${FONT_FAMILY}" font-size="${fontSize}"${weight}${style} fill="${fill}"${extra}`
+  return `font-family="${esc(family)}" font-size="${fontSize}"${weight}${style} fill="${fill}"${extra}`
 }
 
 /** 截止日期只显示到日：2026-01-08 → 01-08 */
@@ -218,7 +218,7 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
     const textX = box.x + box.padX + box.iconWidth
     for (let i = 0; i < box.lines.length; i++) {
       const ty = box.y + box.padY + box.lineHeight * (i + 0.5) + box.fontSize * 0.35
-      out.push(`<text x="${textX}" y="${ty}" ${textAttrs(box.fontSize, box.bold, box.italic, textColor)}>${esc(box.lines[i])}</text>`)
+      out.push(`<text x="${textX}" y="${ty}" ${textAttrs(box.fontSize, box.bold, box.italic, textColor, box.fontFamily)}>${esc(box.lines[i])}</text>`)
       if (strike && box.lines[i]) {
         const w = box.lines[i].length * box.fontSize * 0.92
         out.push(
@@ -243,7 +243,7 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
         const cw = textWidth(label, box.labelFontSize) + 10
         out.push(`<rect x="${lx}" y="${rowTop}" width="${cw}" height="14" rx="7" fill="${labelBg}"/>`)
         out.push(
-          `<text x="${lx + 5}" y="${rowTop + 10.5}" ${textAttrs(box.labelFontSize, false, false, labelTextColor)}>${esc(label)}</text>`,
+          `<text x="${lx + 5}" y="${rowTop + 10.5}" ${textAttrs(box.labelFontSize, false, false, labelTextColor, box.fontFamily)}>${esc(label)}</text>`,
         )
         lx += cw + 4
       }

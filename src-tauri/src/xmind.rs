@@ -29,6 +29,8 @@ pub struct TopicStyle {
     pub shape: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_family: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -147,6 +149,8 @@ pub struct Sheet {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edge_width: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_family: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub relationships: Option<Vec<Relationship>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub boundaries: Option<Vec<Boundary>>,
@@ -170,6 +174,10 @@ pub fn structure_from_class(cls: &str) -> &'static str {
         "logical-left"
     } else if s.contains("org-chart") {
         "org"
+    } else if s.contains("timeline") {
+        "timeline"
+    } else if s.contains("fishbone") {
+        "fishbone"
     } else if s.contains("map") || s.contains("balanced") {
         "mindmap"
     } else {
@@ -182,6 +190,8 @@ pub fn structure_to_class(mode: &str) -> &'static str {
         "logical-left" => "org.xmind.ui.logic.left",
         "mindmap" => "org.xmind.ui.map.unbalanced",
         "org" => "org.xmind.ui.org-chart.down",
+        "timeline" => "org.xmind.ui.timeline.horizontal",
+        "fishbone" => "org.xmind.ui.fishbone.right",
         _ => "org.xmind.ui.logic.right",
     }
 }
@@ -193,6 +203,8 @@ fn layout_from_custom(name: &str) -> Option<&'static str> {
         "logical-left" => Some("logical-left"),
         "mindmap" | "branch" => Some("mindmap"),
         "org" => Some("org"),
+        "timeline" => Some("timeline"),
+        "fishbone" => Some("fishbone"),
         _ => None,
     }
 }
@@ -312,6 +324,11 @@ pub fn parse_content_json(raw: &str) -> Result<Vec<Sheet>, String> {
         let summaries = custom_value(s, "minmapSummaries", "minmap:summaries")
             .and_then(|x| serde_json::from_value::<Vec<Summary>>(x.clone()).ok())
             .filter(|v| !v.is_empty());
+        let font_family = custom_value(s, "minmapFontFamily", "minmap:fontFamily")
+            .and_then(|x| x.as_str())
+            .map(str::trim)
+            .filter(|x| !x.is_empty() && *x != "default")
+            .map(|x| x.to_string());
         sheets.push(Sheet {
             id,
             title,
@@ -319,6 +336,7 @@ pub fn parse_content_json(raw: &str) -> Result<Vec<Sheet>, String> {
             root: parse_json_topic(root_v),
             edge_style,
             edge_width,
+            font_family,
             relationships,
             boundaries,
             summaries,
@@ -414,6 +432,15 @@ fn parse_json_topic(v: &Value) -> Topic {
         if let Some(color) = top_branch_color {
             st.branch_color = Some(color.to_string());
         }
+    }
+    if let Some(font) = v
+        .get("minmapFontFamily")
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let st = style.get_or_insert_with(TopicStyle::default);
+        st.font_family = Some(font.to_string());
     }
     let task = custom_value(v, "minmapTask", "minmap:task").and_then(parse_json_task);
     let image = parse_json_image(v.get("image"));
@@ -725,6 +752,7 @@ pub fn parse_content_xml(raw: &str) -> Result<Vec<Sheet>, String> {
             root: parse_xml_topic(root_topic),
             edge_style: None,
             edge_width: None,
+            font_family: None,
             relationships: None,
             boundaries: None,
             summaries: None,
@@ -971,6 +999,11 @@ fn topic_to_json(t: &Topic, root_structure: Option<&str>) -> Value {
         if let Some(bc) = &style.branch_color {
             obj.insert("minmapBranchColor".to_string(), json!(bc));
         }
+        if let Some(ff) = &style.font_family {
+            if !ff.trim().is_empty() {
+                obj.insert("minmapFontFamily".to_string(), json!(ff));
+            }
+        }
     }
     Value::Object(obj)
 }
@@ -1090,6 +1123,11 @@ pub fn serialize_xmind(doc: &MapDoc) -> Result<HashMap<String, Vec<u8>>, String>
             if let Some(ew) = s.edge_width {
                 if ew.is_finite() && ew > 0.0 && (ew - 1.6).abs() > 0.01 {
                     obj.insert("minmapEdgeWidth".to_string(), json!(ew));
+                }
+            }
+            if let Some(ff) = &s.font_family {
+                if !ff.trim().is_empty() && ff != "default" {
+                    obj.insert("minmapFontFamily".to_string(), json!(ff));
                 }
             }
             if let Some(rels) = &s.relationships {
@@ -1449,5 +1487,45 @@ mod tests {
         assert_eq!(sanitize_file_name("../../evil.png"), "evil.png");
         assert!(!sanitize_file_name("a/b\\c:d.txt").contains(['/', '\\', ':']));
         assert_eq!(sanitize_file_name(""), "file");
+    }
+
+    #[test]
+    fn timeline_and_fishbone_structure_mapping() {
+        assert_eq!(structure_to_class("timeline"), "org.xmind.ui.timeline.horizontal");
+        assert_eq!(structure_from_class("org.xmind.ui.timeline.horizontal"), "timeline");
+        assert_eq!(structure_to_class("fishbone"), "org.xmind.ui.fishbone.right");
+        assert_eq!(structure_from_class("org.xmind.ui.fishbone.right"), "fishbone");
+        assert_eq!(layout_from_custom("timeline"), Some("timeline"));
+        assert_eq!(layout_from_custom("fishbone"), Some("fishbone"));
+    }
+
+    #[test]
+    fn font_family_roundtrip() {
+        let raw = r##"[{"id":"s1","title":"T","minmapFontFamily":"kaiti","rootTopic":{"id":"r","title":"R","minmapFontFamily":"yahei","children":{"attached":[{"id":"c","title":"C","minmapFontFamily":"simsun"}]}}}]"##;
+        let sheets = parse_content_json(raw).unwrap();
+        assert_eq!(sheets[0].font_family.as_deref(), Some("kaiti"));
+        assert_eq!(
+            sheets[0].root.style.as_ref().and_then(|s| s.font_family.as_deref()),
+            Some("yahei")
+        );
+        assert_eq!(
+            sheets[0].root.children[0].style.as_ref().and_then(|s| s.font_family.as_deref()),
+            Some("simsun")
+        );
+
+        let doc = MapDoc { sheets, active_sheet_id: "s1".into() };
+        let entries = serialize_xmind(&doc).unwrap();
+        let content = String::from_utf8(entries["content.json"].clone()).unwrap();
+        assert!(content.contains("minmapFontFamily"));
+        let reparsed = parse_content_json(&content).unwrap();
+        assert_eq!(reparsed[0].font_family.as_deref(), Some("kaiti"));
+        assert_eq!(
+            reparsed[0].root.style.as_ref().and_then(|s| s.font_family.as_deref()),
+            Some("yahei")
+        );
+        assert_eq!(
+            reparsed[0].root.children[0].style.as_ref().and_then(|s| s.font_family.as_deref()),
+            Some("simsun")
+        );
     }
 }

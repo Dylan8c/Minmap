@@ -32,6 +32,7 @@ import {
   uid,
 } from './lib/tree'
 import { applyTheme, isThemeName } from './lib/themes'
+import { FONT_IDS } from './lib/fonts'
 import { buildDocFromTemplate } from './lib/templates'
 import { parseMarkdownOutline, parseOpmlOutline } from './lib/markdown'
 
@@ -89,6 +90,9 @@ function normalizeDoc(doc: MapDoc): MapDoc {
       if (typeof s.edgeWidth === 'number' && Number.isFinite(s.edgeWidth) && s.edgeWidth > 0) {
         const w = Math.max(0.8, Math.min(8, s.edgeWidth))
         if (Math.abs(w - 1.6) > 0.01) clean.edgeWidth = w
+      }
+      if (s.fontFamily && typeof s.fontFamily === 'string' && s.fontFamily !== 'default' && FONT_IDS.has(s.fontFamily)) {
+        clean.fontFamily = s.fontFamily
       }
       if (Array.isArray(s.relationships)) {
         const rels = s.relationships
@@ -330,6 +334,10 @@ interface AppState {
   setStructure(mode: LayoutMode): void
   setEdgeStyle(mode: EdgeStyle): void
   setEdgeWidth(width: number): void
+  /** 设置画布默认字体（null 恢复默认无衬线） */
+  setSheetFont(family: string | null): void
+  /** 把字体应用到全部节点（清除单节点字体覆盖，统一使用画布字体） */
+  setAllFontFamily(family: string | null): void
 
   addRelationship(from: string, to: string, label?: string): string | null
   updateRelationship(id: string, label: string): void
@@ -1547,6 +1555,37 @@ export const useStore = create<AppState>((set, get) => {
       if (Math.abs(cur - next) < 0.01) return
       if (Math.abs(next - 1.6) < 0.01) delete sheet.edgeWidth
       else sheet.edgeWidth = next
+      commit(doc)
+    },
+
+    setSheetFont(family) {
+      if (!get().hasDoc) return
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const next = family && family !== 'default' && FONT_IDS.has(family) ? family : undefined
+      if (sheet.fontFamily === next) return
+      if (next) sheet.fontFamily = next
+      else delete sheet.fontFamily
+      commit(doc)
+    },
+
+    setAllFontFamily(family) {
+      if (!get().hasDoc) return
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const next = family && family !== 'default' && FONT_IDS.has(family) ? family : undefined
+      if (next) sheet.fontFamily = next
+      else delete sheet.fontFamily
+      const walk = (t: Topic) => {
+        if (t.style && t.style.fontFamily) {
+          const st = { ...t.style }
+          delete st.fontFamily
+          if (hasStyle(st)) t.style = cleanStyle(st)
+          else delete t.style
+        }
+        t.children.forEach(walk)
+      }
+      walk(sheet.root)
       commit(doc)
     },
 

@@ -1,4 +1,4 @@
-export type LayoutMode = 'logical-right' | 'logical-left' | 'mindmap' | 'org'
+export type LayoutMode = 'logical-right' | 'logical-left' | 'mindmap' | 'org' | 'timeline' | 'fishbone'
 
 /** 连线样式：曲线 / 直线 / 折线 */
 export type EdgeStyle = 'curve' | 'straight' | 'elbow'
@@ -20,6 +20,8 @@ export interface TopicStyle {
   fontSize?: number
   /** 节点形状 */
   shape?: NodeShape
+  /** 节点字体（FONT_OPTIONS 中的 id） */
+  fontFamily?: string
   /** 支路配色（挂在根节点的第一层子节点上，整条支路继承） */
   branchColor?: string
 }
@@ -109,6 +111,8 @@ export interface Sheet {
   edgeStyle?: EdgeStyle
   /** 连线粗细（px，缺省 1.6） */
   edgeWidth?: number
+  /** 画布默认字体（FONT_OPTIONS 中的 id） */
+  fontFamily?: string
   relationships?: Relationship[]
   boundaries?: Boundary[]
   summaries?: Summary[]
@@ -202,6 +206,20 @@ export interface UpdateInfo {
   error?: string
 }
 
+/** MCP 客户端接入信息（由 Rust 侧同一可执行文件的 --mcp 模式提供 stdio 服务） */
+export interface McpInfo {
+  command: string
+  args: string[]
+  configJson: string
+  dataDir: string
+  version: string
+}
+
+/** MCP 写入权限设置 */
+export interface McpSettings {
+  allowWrite: boolean
+}
+
 /** 单个已打开文档的标签页状态 */
 export interface DocTab {
   id: string
@@ -265,6 +283,14 @@ declare global {
       quitApp(): Promise<void>
       clipboardReadText(): Promise<string>
       clipboardWriteText(text: string): Promise<void>
+      /** MCP 服务接入信息（--mcp stdio 服务） */
+      mcpInfo(): Promise<McpInfo>
+      /** 读取 MCP 写入权限开关 */
+      mcpGetSettings(): Promise<McpSettings>
+      /** 设置 MCP 写入权限开关（持久化到本地，命令行 MCP 进程即时生效） */
+      mcpSetSettings(allowWrite: boolean): Promise<McpSettings>
+      /** 回传应用侧执行写工具的结果 */
+      mcpRespond(id: string, ok: boolean, text: string | null, error: string | null): Promise<void>
     }
   }
 }

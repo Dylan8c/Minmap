@@ -29,6 +29,8 @@ const STRUCTURE_LABELS: Record<LayoutMode, string> = {
   'logical-left': '逻辑图（向左）',
   mindmap: '思维导图',
   org: '组织结构图',
+  timeline: '时间轴',
+  fishbone: '鱼骨图',
 }
 
 export default function Editor() {

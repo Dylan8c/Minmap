@@ -4,6 +4,7 @@ release/
 src-tauri/target/
 .toolchain/
 *.log
+.DS_Store
 # 本地用户文档与生成目录
 /*.xmind
 src-tauri/gen/schemas/

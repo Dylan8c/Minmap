@@ -243,11 +243,18 @@ pub fn start_bridge(app: AppHandle, dir: &Path) -> Result<Arc<McpState>, String>
     });
     let info = json!({ "port": port, "token": token, "pid": std::process::id() });
     std::fs::create_dir_all(dir).ok();
-    std::fs::write(
-        dir.join(BRIDGE_FILE),
-        serde_json::to_string_pretty(&info).unwrap_or_default(),
-    )
-    .map_err(|e| format!("写入 MCP 服务信息失败：{e}"))?;
+    let text = serde_json::to_string_pretty(&info).unwrap_or_default();
+    let bridge_path = dir.join(BRIDGE_FILE);
+    let tmp_path = dir.join(format!("{BRIDGE_FILE}.tmp"));
+    // 先写临时文件再改名：目标文件被杀软 / 索引服务短暂占用时也能完成替换
+    if std::fs::write(&tmp_path, &text)
+        .and_then(|_| std::fs::rename(&tmp_path, &bridge_path))
+        .is_err()
+    {
+        let _ = std::fs::remove_file(&tmp_path);
+        std::fs::write(&bridge_path, &text)
+            .map_err(|e| format!("写入 MCP 服务信息失败：{e}"))?;
+    }
     let shared = state.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {

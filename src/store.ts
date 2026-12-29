@@ -330,6 +330,8 @@ interface AppState {
 
   /** 有未保存修改时弹出三选一提示；返回 true 表示可以继续（已保存或选择不保存） */
   ensureSaved(): Promise<boolean>
+  /** 立即把当前状态写入草稿（关闭窗口前调用） */
+  flushDraft(): Promise<void>
   /** 关闭窗口前检查所有标签页的未保存修改 */
   ensureAllSaved(): Promise<boolean>
   answerSavePrompt(choice: SaveChoice): void
@@ -582,27 +584,42 @@ export const useStore = create<AppState>((set, get) => {
     })
   }
 
+  const writeDraft = () => {
+    const s = get()
+    // 草稿不保存撤销/重做历史，避免 store.json 过大
+    const tabs = s.tabs.map((t) => ({ ...t, past: [], future: [] }))
+    const closed = !s.hasDoc || tabs.length === 0
+    const draft: Draft = {
+      // 空状态下不把已丢弃的文档内容写进草稿
+      doc: closed ? createBlankDoc(false) : s.doc,
+      path: closed ? null : s.path,
+      fileLabel: closed ? tr('未命名', 'Untitled') : s.fileLabel,
+      dirty: closed ? false : s.dirty,
+      closed,
+      tabs,
+      activeTabId: s.activeTabId,
+    }
+    return window.api.draftSave(draft)
+  }
+
   const scheduleDraft = () => {
     if (draftTimer) clearTimeout(draftTimer)
     draftTimer = setTimeout(() => {
       draftTimer = null
-      const s = get()
-      // 草稿不保存撤销/重做历史，避免 store.json 过大
-      const tabs = s.tabs.map((t) => ({ ...t, past: [], future: [] }))
-      const draft: Draft = {
-        doc: s.doc,
-        path: s.path,
-        fileLabel: s.fileLabel,
-        dirty: s.dirty,
-        closed: !s.hasDoc || tabs.length === 0,
-        tabs,
-        activeTabId: s.activeTabId,
-      }
-      window.api.draftSave(draft)
+      void writeDraft()
       maybeSnapshot()
     }, 300)
     const s = get()
     if (s.autoSave && s.tabs.some((t) => t.dirty && t.path)) scheduleAutoSaveSoon()
+  }
+
+  /** 立即落盘草稿：关闭窗口或丢弃修改后调用，避免防抖窗口内的旧内容残留 */
+  const flushDraft = async () => {
+    if (draftTimer) {
+      clearTimeout(draftTimer)
+      draftTimer = null
+    }
+    await writeDraft()
   }
 
   const ensureSelection = (doc: MapDoc, id: string | null): string => {
@@ -708,6 +725,65 @@ export const useStore = create<AppState>((set, get) => {
     scheduleDraft()
   }
 
+  /** 「不保存」：丢弃当前标签的未保存修改（有磁盘文件则回到磁盘版本，未命名则关闭标签） */
+  const discardUnsavedTab = async () => {
+    const s = get()
+    const id = s.activeTabId
+    const tab = id ? s.tabs.find((t) => t.id === id) : null
+    if (!tab) return
+    let tabs: DocTab[]
+    if (tab.path) {
+      // 已保存过的文件：重新读回磁盘版本，丢弃内存中的修改
+      const res = await window.api.openXmindPath(tab.path)
+      if (res.ok && res.doc) {
+        const doc = normalizeDoc(res.doc)
+        tabs = get().tabs.map((t) =>
+          t.id === id
+            ? { ...t, doc, dirty: false, past: [], future: [], path: res.path || t.path, fileLabel: res.name || t.fileLabel, viewNonce: (t.viewNonce || 0) + 1 }
+            : t,
+        )
+      } else {
+        // 文件已不可读：至少不再作为未保存修改恢复
+        tabs = get().tabs.map((t) => (t.id === id ? { ...t, dirty: false, past: [], future: [] } : t))
+      }
+    } else {
+      // 从未保存过：直接关闭该标签
+      tabs = get().tabs.filter((t) => t.id !== id)
+    }
+    if (tabs.length === 0) {
+      set({
+        hasDoc: false,
+        tabs: [],
+        activeTabId: null,
+        path: null,
+        fileLabel: tr('未命名', 'Untitled'),
+        dirty: false,
+        selectedId: null,
+        selectedIds: [],
+        past: [],
+        future: [],
+      })
+    } else {
+      const cur = get()
+      const active = tabs.find((t) => t.id === cur.activeTabId) || tabs[tabs.length - 1]
+      set({
+        hasDoc: true,
+        tabs,
+        activeTabId: active.id,
+        doc: active.doc,
+        path: active.path,
+        fileLabel: active.fileLabel,
+        dirty: active.dirty,
+        selectedId: active.selectedId,
+        selectedIds: active.selectedIds || [],
+        past: active.past,
+        future: active.future,
+      })
+    }
+    // 立即落盘，确保退出前草稿里不再残留这份未保存内容
+    await flushDraft()
+  }
+
   const ensureSaved = async (): Promise<boolean> => {
     const cur = get()
     if (!cur.hasDoc || !cur.dirty) return true
@@ -727,7 +803,10 @@ export const useStore = create<AppState>((set, get) => {
     })
     set({ savePrompt: null })
     if (choice === 'cancel') return false
-    if (choice === 'discard') return true
+    if (choice === 'discard') {
+      await discardUnsavedTab()
+      return true
+    }
     return await get().save(false)
   }
 
@@ -944,6 +1023,7 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     ensureSaved,
+    flushDraft,
 
     async ensureAllSaved() {
       const dirtyIds = get().tabs.filter((t) => t.dirty).map((t) => t.id)

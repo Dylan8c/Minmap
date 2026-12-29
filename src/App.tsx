@@ -396,6 +396,8 @@ export default function App() {
           const ok = await s.ensureAllSaved()
           if (ok) {
             try {
+              // 退出前把最终状态写入草稿，避免留下已被丢弃的未保存内容
+              await s.flushDraft()
               await win.destroy()
             } catch (err) {
               console.error('关闭窗口失败', err)

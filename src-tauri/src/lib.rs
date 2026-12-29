@@ -793,9 +793,20 @@ pub fn run() {
             };
             std::fs::create_dir_all(&dir).ok();
             app.manage(AppStore::load(&dir));
-            let mcp_state = mcp::start_bridge(app.handle().clone(), &dir)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-            app.manage(mcp_state);
+            // MCP 桥接失败不应阻断应用启动（例如桥接文件被杀软 / 索引服务占用）
+            match mcp::start_bridge(app.handle().clone(), &dir) {
+                Ok(state) => {
+                    app.manage(state);
+                }
+                Err(err) => {
+                    eprintln!("MCP 桥接服务未启动：{err}");
+                    app.manage(std::sync::Arc::new(mcp::McpState {
+                        token: String::new(),
+                        allow_write: std::sync::atomic::AtomicBool::new(false),
+                        pending: std::sync::Mutex::new(std::collections::HashMap::new()),
+                    }));
+                }
+            }
             let args: Vec<String> = std::env::args().collect();
             if let Some(path) = xmind_from_args(&args) {
                 set_pending_launch_file(path);

@@ -8,7 +8,7 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/Dylan8c/Minmap"
 homepage = "https://github.com/Dylan8c/Minmap"
 keywords = ["mindmap", "xmind", "thinking", "productivity", "tauri"]
-categories = ["productivity"]
+categories = ["visualization"]
 exclude = ["target/**", ".screenshots/**"]
 
 [lib]

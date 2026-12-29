@@ -4,6 +4,12 @@ version = "0.2.7"
 description = "Minmap — 本地 XMind 脑图编辑工具（Tauri v2 + Rust + React）"
 authors = ["Minmap"]
 edition = "2021"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/Dylan8c/Minmap"
+homepage = "https://github.com/Dylan8c/Minmap"
+keywords = ["mindmap", "xmind", "thinking", "productivity", "tauri"]
+categories = ["productivity"]
+exclude = ["target/**", ".screenshots/**"]
 
 [lib]
 name = "minmap_lib"

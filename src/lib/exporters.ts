@@ -1,6 +1,6 @@
 import type { MapDoc, ThemePalette } from '../types'
 import { getActiveSheet } from './tree'
-import { computeLayout } from './layout'
+import { computeSheetLayout } from './layout'
 import { renderToSvg } from './svg'
 import { renderToJpegDataUrl } from './render'
 import { toMarkdown, toOpml } from './markdown'
@@ -48,7 +48,7 @@ export async function exportDoc(
       filterLabel: 'OPML 大纲',
     })
   }
-  const layout = computeLayout(sheet.root, sheet.structure, { fontFamily: sheet.fontFamily })
+  const layout = computeSheetLayout(sheet, { fontFamily: sheet.fontFamily })
   if (kind === 'svg') {
     return window.api.exportFile({
       base64: textToBase64(renderToSvg(layout, palette, sheet)),

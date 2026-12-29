@@ -242,6 +242,13 @@ bash scripts/build-macos.sh
 
 > 默认使用 ad-hoc 临时签名（未公证），首次打开需到「系统设置 → 隐私与安全性」点击「仍要打开」；需要 Intel 版可执行 `MINMAP_MAC_TARGET=x86_64-apple-darwin bash scripts/build-macos.sh`（对应资产名 `Minmap-mac-x64.zip`）。
 
+#### 自动更新说明（macOS / Windows 差异）
+
+- 应用内「检查更新」与版本回退在 Windows 和 macOS 上均可用：下载对应平台的 `Minmap-*.zip` 与 `.sha256`，校验通过后由更新脚本替换并重启。
+- Windows 替换 `Minmap.exe` / `WebView2Loader.dll`；macOS 则原子替换整个 `Minmap.app`（应用需放在「应用程序」等可写位置，不能直接从 DMG 卷更新）。
+- 未签名/未公证的 macOS 包被浏览器或系统加上隔离属性（quarantine）后，新版本替换完成首次打开仍可能需要用户手动放行；使用 Developer ID 签名并公证的包则可正常通过 Gatekeeper。
+- 菜单与快捷键已统一：macOS 界面文案中的 `Ctrl` 自动映射为 `⌘`，`Alt` 映射为 `⌥`，`Shift` 映射为 `⇧`；顶栏菜单、右键菜单与快捷键一览使用同一套平台映射。
+
 <details>
 <summary><b>项目结构</b></summary>
 

@@ -5,7 +5,10 @@
 use serde::Serialize;
 #[cfg(any(windows, target_os = "macos"))]
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 #[cfg(any(windows, target_os = "macos"))]
 use std::fs::File;
 #[cfg(windows)]
@@ -732,17 +735,36 @@ fn cleanup_stale_update_files() {
     }
 }
 
+/// Release 订阅源短时缓存：同一次运行内重复检查更新 / 打开版本列表时避免重复请求 GitHub
+const ATOM_CACHE_TTL: Duration = Duration::from_secs(30);
+
+fn atom_cache() -> &'static Mutex<Option<(String, Instant)>> {
+    static CACHE: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
 fn fetch_releases_atom() -> Result<String, String> {
+    if let Ok(guard) = atom_cache().lock() {
+        if let Some((text, at)) = guard.as_ref() {
+            if at.elapsed() < ATOM_CACHE_TTL {
+                return Ok(text.clone());
+            }
+        }
+    }
     // Atom feed 不受 GitHub API 60 次/小时限流影响
     let url = format!("https://github.com/{REPO}/releases.atom");
-    run_curl(&[
+    let text = run_curl(&[
         "-fsSL",
         "--max-time",
         "15",
         "-H",
         "User-Agent: Minmap-Updater",
         &url,
-    ])
+    ])?;
+    if let Ok(mut guard) = atom_cache().lock() {
+        *guard = Some((text.clone(), Instant::now()));
+    }
+    Ok(text)
 }
 
 pub fn check_update_impl() -> Result<UpdateInfo, String> {
@@ -819,15 +841,50 @@ where
     })
 }
 
+/// 资产探测结果缓存有效期：同一次运行内重复打开版本列表 / 更新弹窗不再重复探测
+const ASSET_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+
+fn asset_probe_cache() -> &'static Mutex<HashMap<String, (bool, Instant)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (bool, Instant)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// 确认指定 Release 存在当前平台可用的更新包（zip 及其 .sha256 校验文件）
 fn release_has_platform_asset(tag: &str, version: &str) -> bool {
-    for asset in release_asset_candidates(version) {
-        let url = format!("{}/{tag}/{asset}", release_download_base());
-        if url_exists(&url) && url_exists(&format!("{url}.sha256")) {
-            return true;
+    let key = format!("{tag}|{version}");
+    if let Ok(cache) = asset_probe_cache().lock() {
+        if let Some((ok, at)) = cache.get(&key) {
+            if at.elapsed() < ASSET_CACHE_TTL {
+                return *ok;
+            }
         }
     }
-    false
+    let found = probe_platform_asset(tag, version);
+    if let Ok(mut cache) = asset_probe_cache().lock() {
+        if cache.len() > 64 {
+            cache.retain(|_, (_, at)| at.elapsed() < ASSET_CACHE_TTL);
+        }
+        cache.insert(key, (found, Instant::now()));
+    }
+    found
+}
+
+/// 并发探测所有候选资产名，缩短单个 Release 的探测耗时
+fn probe_platform_asset(tag: &str, version: &str) -> bool {
+    let base = release_download_base();
+    let candidates = release_asset_candidates(version);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = candidates
+            .into_iter()
+            .map(|asset| {
+                let url = format!("{base}/{tag}/{asset}");
+                scope.spawn(move || url_exists(&url) && url_exists(&format!("{url}.sha256")))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .any(|handle| handle.join().unwrap_or(false))
+    })
 }
 
 fn url_exists(url: &str) -> bool {
@@ -838,6 +895,8 @@ fn url_exists(url: &str) -> bool {
         "-L",
         "--max-time",
         "12",
+        "--connect-timeout",
+        "4",
         "-H",
         "User-Agent: Minmap-Updater",
         url,

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Draft, LegacyFolderInfo, MapDoc, McpInfo, McpSettings, RecentItem, SaveResult, UpdateInfo, VersionList, XmindOpenResult } from '../types'
+import type { Draft, LegacyFolderInfo, MapDoc, McpCallLog, McpInfo, McpSettings, RecentItem, SaveResult, SnapshotData, SnapshotMeta, SnapshotPayload, SnapshotSettings, UpdateInfo, VersionList, XmindOpenResult } from '../types'
 
 interface OpenedFile {
   path: string
@@ -118,6 +118,54 @@ export const api: Window['api'] = {
     }
   },
 
+  async snapshotSave(payload: SnapshotPayload): Promise<SnapshotMeta | null> {
+    try {
+      return await invoke<SnapshotMeta>('snapshot_save', { payload })
+    } catch {
+      return null
+    }
+  },
+
+  async snapshotList(): Promise<SnapshotMeta[]> {
+    try {
+      return await invoke<SnapshotMeta[]>('snapshot_list')
+    } catch {
+      return []
+    }
+  },
+
+  async snapshotGet(id: string): Promise<SnapshotData | null> {
+    try {
+      return await invoke<SnapshotData>('snapshot_get', { id })
+    } catch {
+      return null
+    }
+  },
+
+  async snapshotSettings(): Promise<SnapshotSettings | null> {
+    try {
+      return await invoke<SnapshotSettings>('snapshot_settings')
+    } catch {
+      return null
+    }
+  },
+
+  async snapshotChooseDir(): Promise<SnapshotSettings | null> {
+    try {
+      return await invoke<SnapshotSettings | null>('snapshot_choose_dir')
+    } catch {
+      return null
+    }
+  },
+
+  async snapshotResetDir(): Promise<SnapshotSettings | null> {
+    try {
+      return await invoke<SnapshotSettings>('snapshot_reset_dir')
+    } catch {
+      return null
+    }
+  },
+
   async takeLaunchFile(): Promise<string | null> {
     try {
       return await invoke<string | null>('take_launch_file')
@@ -229,6 +277,14 @@ export const api: Window['api'] = {
       return await invoke<McpSettings>('mcp_set_settings', { allowWrite })
     } catch {
       return { allowWrite }
+    }
+  },
+
+  async mcpCallLog(): Promise<McpCallLog[]> {
+    try {
+      return await invoke<McpCallLog[]>('mcp_call_log')
+    } catch {
+      return []
     }
   },
 

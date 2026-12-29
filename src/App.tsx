@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -10,6 +10,7 @@ import Editor from './components/Editor'
 import StylePicker from './components/StylePicker'
 import TemplatePicker from './components/TemplatePicker'
 import McpModal from './components/McpModal'
+import SnapshotModal from './components/SnapshotModal'
 import { applyMcpWrite } from './lib/mcpActions'
 import { isMac, shortcutLabel } from './lib/platform'
 import { renderReleaseNotesHtml } from './lib/richtext'
@@ -22,6 +23,7 @@ const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
       ['Tab', '添加子节点'],
       ['Enter', '添加同级节点'],
       ['F2 / 双击', '编辑节点'],
+      ['Shift + 拖动空白', '框选多个节点'],
       ['Delete', '删除节点'],
       ['右键节点', '打开节点菜单'],
     ],
@@ -38,11 +40,10 @@ const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
   {
     title: '布局与位置',
     items: [
+      ['拖动节点', '自由摆放位置（下级跟随，多选可一起拖动）'],
+      ['Alt + 拖动', '临时关闭对齐 / 网格吸附'],
       ['Ctrl + Shift + E', '全部展开'],
       ['Ctrl + Shift + C', '全部折叠'],
-      ['↑ ↓ ← →', '微调节点位置（8px）'],
-      ['Shift + 方向键', '加大步长移动（24px）'],
-      ['Alt + 方向键', '精细微调（1px）'],
     ],
   },
   {
@@ -82,7 +83,9 @@ export default function App() {
   const tabs = useStore((s) => s.tabs)
   const activeTabId = useStore((s) => s.activeTabId)
   const switchTab = useStore((s) => s.switchTab)
+  const reorderTabs = useStore((s) => s.reorderTabs)
   const closeTab = useStore((s) => s.closeTab)
+  const focusMode = useStore((s) => s.focusMode)
   const fileLabel = useStore((s) => s.fileLabel)
   const dirty = useStore((s) => s.dirty)
   const sidebarOpen = useStore((s) => s.sidebarOpen)
@@ -102,8 +105,69 @@ export default function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [templateOpen, setTemplateOpen] = useState(false)
   const [mcpOpen, setMcpOpen] = useState(false)
+  const [snapshotOpen, setSnapshotOpen] = useState(false)
   const [fileMenuOpen, setFileMenuOpen] = useState(false)
   const fileMenuRef = useRef<HTMLDivElement>(null)
+  const tabDragSuppressClickRef = useRef(false)
+  const [tabDrag, setTabDrag] = useState<{ id: string; targetId: string | null } | null>(null)
+
+  // 标签页拖拽排序：不使用 HTML5 drag 事件（WebView2 会被系统文件拖放拦截），改用鼠标事件实现
+  const beginTabDrag = (e: ReactMouseEvent, tabId: string) => {
+    if (e.button !== 0) return
+    if ((e.target as HTMLElement).closest('.tab-close')) return
+    const startX = e.clientX
+    const startY = e.clientY
+    let dragging = false
+
+    const cleanup = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      document.body.classList.remove('tab-reordering')
+      setTabDrag(null)
+    }
+
+    const findTarget = (x: number): string | null => {
+      const els = Array.from(document.querySelectorAll<HTMLElement>('.doc-tabs .doc-tab[data-tab-id]'))
+      let bestId: string | null = null
+      let bestDist = Infinity
+      for (const el of els) {
+        const id = el.dataset.tabId || ''
+        if (!id || id === tabId) continue
+        const r = el.getBoundingClientRect()
+        const dist = Math.abs(x - (r.left + r.width / 2))
+        if (dist < bestDist) {
+          bestDist = dist
+          bestId = id
+        }
+      }
+      return bestId
+    }
+
+    const onMove = (ev: MouseEvent) => {
+      if (!dragging) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return
+        dragging = true
+        document.body.classList.add('tab-reordering')
+      }
+      const targetId = findTarget(ev.clientX)
+      setTabDrag({ id: tabId, targetId })
+    }
+
+    const onUp = (ev: MouseEvent) => {
+      if (dragging) {
+        tabDragSuppressClickRef.current = true
+        window.setTimeout(() => {
+          tabDragSuppressClickRef.current = false
+        }, 0)
+        const targetId = findTarget(ev.clientX)
+        if (targetId && targetId !== tabId) reorderTabs(tabId, targetId)
+      }
+      cleanup()
+    }
+
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
 
   // 在线更新（便携版自动更新）
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
@@ -146,7 +210,9 @@ export default function App() {
       setUpdateError('')
       setUpdateModalOpen(true)
     } else if (manual) {
-      setSelectedVersion(cur)
+      // 当前版本已发布时选中自己；若当前是尚未发布的新版本，则选中列表中最新的已发布版本以展示说明
+      const hasCurrent = list.releases.some((r) => r.version === cur)
+      setSelectedVersion(hasCurrent ? cur : latest.version)
       setUpdateError('')
       setUpdateModalOpen(true)
       useStore.setState({
@@ -428,7 +494,7 @@ export default function App() {
   }, [openPath])
 
   return (
-    <div className="app">
+    <div className={`app${focusMode ? ' focus-mode' : ''}`}>
       <header className="titlebar">
         <div className="brand">
           <span className="brand-mark">
@@ -523,6 +589,20 @@ export default function App() {
                 <span className="file-menu-label">另存为</span>
                 <kbd>{shortcutLabel('Ctrl+Shift+S')}</kbd>
               </button>
+              <div className="file-menu-sep" />
+              <button
+                className="file-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setFileMenuOpen(false)
+                  setSnapshotOpen(true)
+                }}
+                title="查看并恢复本地自动保存的历史快照"
+              >
+                <Icon name="refresh" />
+                <span className="file-menu-label">历史快照</span>
+                <span className="file-menu-hint">自动保存</span>
+              </button>
             </div>
           )}
         </div>
@@ -606,11 +686,16 @@ export default function App() {
             return (
               <div
                 key={t.id}
-                className={`doc-tab${active ? ' active' : ''}`}
+                data-tab-id={t.id}
+                className={`doc-tab${active ? ' active' : ''}${tabDrag?.id === t.id ? ' dragging' : ''}${tabDrag && tabDrag.id !== t.id && tabDrag.targetId === t.id ? ' tab-drop-target' : ''}`}
                 role="tab"
                 aria-selected={active}
-                title={t.path || label}
-                onClick={() => switchTab(t.id)}
+                title={`${t.path || label}（按住拖动可调整标签页顺序）`}
+                onMouseDown={(e) => beginTabDrag(e, t.id)}
+                onClick={() => {
+                  if (tabDragSuppressClickRef.current) return
+                  switchTab(t.id)
+                }}
               >
                 <Icon name="map" size={13} />
                 <span className="doc-tab-name">{label}</span>
@@ -785,6 +870,8 @@ export default function App() {
 
       {mcpOpen && <McpModal onClose={() => setMcpOpen(false)} />}
 
+      {snapshotOpen && <SnapshotModal onClose={() => setSnapshotOpen(false)} />}
+
       {savePrompt && (
         <div className="modal-mask" role="dialog" aria-modal="true">
           <div className="modal save-prompt">
@@ -815,6 +902,10 @@ function Welcome({
   onNew: () => void
   onTemplate: () => void
 }) {
+  const recent = useStore((s) => s.recent)
+  const openPath = useStore((s) => s.openPath)
+  const quickRecent = recent.slice(0, 5)
+
   return (
     <div className="welcome">
       <div className="welcome-card">
@@ -836,7 +927,33 @@ function Welcome({
             从模板开始
           </button>
         </div>
-        <div className="welcome-tip">{shortcutLabel('Ctrl + O')} 打开 · {shortcutLabel('Ctrl + N')} 新建</div>
+        <div className="welcome-tip">{shortcutLabel('Ctrl + O')} 打开 · {shortcutLabel('Ctrl + N')} 新建 · 也可直接把 .xmind 拖进窗口</div>
+
+        {quickRecent.length > 0 && (
+          <div className="welcome-recent">
+            <span className="welcome-section-label">最近文件</span>
+            <div className="welcome-recent-list">
+              {quickRecent.map((r) => (
+                <button
+                  key={r.path}
+                  className="welcome-recent-item"
+                  title={r.path}
+                  onClick={() => {
+                    if (r.exists === false) {
+                      useStore.setState({ notice: `文件不存在或已被移动，无法打开：${r.path}` })
+                      return
+                    }
+                    void openPath(r.path)
+                  }}
+                >
+                  <Icon name="map" size={13} />
+                  <span className="welcome-recent-name">{r.name}</span>
+                  <span className="welcome-recent-path">{r.path}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

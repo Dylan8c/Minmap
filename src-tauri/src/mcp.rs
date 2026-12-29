@@ -17,18 +17,38 @@ use tauri::{AppHandle, Emitter};
 
 use crate::xmind::{MapDoc, Sheet, Topic};
 
-/// 当前打开的思维导图快照
-pub struct LiveMap {
+/// 一个已打开的导图文件（对应应用中的一个标签页）
+#[derive(Clone, Debug)]
+pub struct OpenMap {
     pub doc: MapDoc,
     pub path: Option<String>,
     pub file_label: String,
     pub updated_ms: u64,
+    /// 是否为应用当前正在查看的标签页
+    pub is_current_tab: bool,
+}
+
+/// Minmap 当前打开的全部思维导图快照（含所有已打开的标签页）
+pub struct LiveMap {
+    /// 所有已打开的导图文件，按标签栏顺序排列（其中一个标记为当前标签页）
+    pub files: Vec<OpenMap>,
 }
 
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const SETTINGS_FILE: &str = "mcp-settings.json";
 const BRIDGE_FILE: &str = "mcp-bridge.json";
-const WRITE_TOOLS: [&str; 4] = ["create_topic", "update_topic", "delete_topic", "move_topic"];
+const CALL_LOG_FILE: &str = "mcp-calls.json";
+const MAX_CALL_LOGS: usize = 60;
+const WRITE_TOOLS: [&str; 6] = [
+    "create_topic",
+    "update_topic",
+    "delete_topic",
+    "move_topic",
+    "create_outline",
+    "apply_template",
+];
+/// 不改文档、只操作界面的工具（无需开启可写权限，但需要 Minmap 正在运行）
+const UI_TOOLS: [&str; 1] = ["set_view"];
 
 /// MCP 写入权限设置（由用户界面开关控制）
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -53,6 +73,99 @@ impl McpSettings {
     }
 }
 
+/// MCP 调用记录（由 `--mcp` 进程写入本地文件，供应用面板查看 AI 连接与调用详情）
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct McpCallLog {
+    pub time: u64,
+    pub tool: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// 追加一条调用记录（最新在前，最多保留 MAX_CALL_LOGS 条）
+pub fn append_call_log(dir: &Path, tool: &str, ok: bool, detail: &str) {
+    let path = dir.join(CALL_LOG_FILE);
+    let mut list: Vec<McpCallLog> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    let detail: String = detail
+        .replace(['\r', '\n'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let detail: String = detail.chars().take(180).collect();
+    list.insert(
+        0,
+        McpCallLog {
+            time: now_ms(),
+            tool: tool.to_string(),
+            ok,
+            detail,
+        },
+    );
+    list.truncate(MAX_CALL_LOGS);
+    if let Ok(text) = serde_json::to_string(&list) {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(path, text);
+    }
+}
+
+pub fn load_call_logs(dir: &Path) -> Vec<McpCallLog> {
+    std::fs::read_to_string(dir.join(CALL_LOG_FILE))
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn log_mcp_exchange(msg: &Value, resp: &Value) {
+    let Some(dir) = data_dir() else { return };
+    let method = msg.get("method").and_then(|v| v.as_str()).unwrap_or("");
+    match method {
+        "initialize" => {
+            let version = resp
+                .pointer("/result/protocolVersion")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let client = msg
+                .pointer("/params/clientInfo/name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("AI 客户端");
+            append_call_log(
+                &dir,
+                "initialize",
+                true,
+                &format!("{client} 已连接 MCP 服务（协议 {version}）"),
+            );
+        }
+        "tools/call" => {
+            let tool = msg
+                .pointer("/params/name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            let ok = resp
+                .pointer("/result/isError")
+                .and_then(|v| v.as_bool())
+                .map(|e| !e)
+                .unwrap_or(false);
+            let detail = resp
+                .pointer("/result/content/0/text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            append_call_log(&dir, tool, ok, detail);
+        }
+        _ => {}
+    }
+}
+
 /// 应用侧 MCP 桥接状态：回环 HTTP 端口、访问令牌、写入开关与前端响应通道
 pub struct McpState {
     pub token: String,
@@ -63,7 +176,7 @@ pub struct McpState {
 
 /// 定位 Minmap 本地数据目录（与 Tauri app_data_dir 保持一致）
 pub fn data_dir() -> Option<PathBuf> {
-    if let Some(v) = std::env::var_os("MIND_XMIND_USER_DATA") {
+    if let Some(v) = std::env::var_os("MINMAP_USER_DATA") {
         if !v.is_empty() {
             return Some(PathBuf::from(v));
         }
@@ -73,25 +186,32 @@ pub fn data_dir() -> Option<PathBuf> {
             return Some(PathBuf::from(v));
         }
     }
-    let base = if cfg!(target_os = "windows") {
+    let base_root = if cfg!(target_os = "windows") {
         let appdata = std::env::var_os("APPDATA")?;
-        PathBuf::from(appdata).join("com.xmindeditor.desktop")
+        PathBuf::from(appdata)
     } else if cfg!(target_os = "macos") {
         let home = std::env::var_os("HOME")?;
-        PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("com.xmindeditor.desktop")
+        PathBuf::from(home).join("Library").join("Application Support")
     } else {
-        let base = std::env::var_os("XDG_DATA_HOME")
+        std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))?;
-        base.join("com.xmindeditor.desktop")
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))?
     };
-    Some(if cfg!(debug_assertions) {
-        base.join("debug")
+    let with_debug = |root: PathBuf| {
+        if cfg!(debug_assertions) {
+            root.join("debug")
+        } else {
+            root
+        }
+    };
+    let current = with_debug(base_root.join("com.minmap.desktop"));
+    let legacy = with_debug(base_root.join("com.xmindeditor.desktop"));
+    // 兼容尚未迁移的旧版数据目录
+    // 兼容旧版标识符目录：新版目录尚未创建时回退读取旧版目录
+    Some(if current.exists() || !legacy.exists() {
+        current
     } else {
-        base
+        legacy
     })
 }
 
@@ -250,11 +370,11 @@ fn handle_bridge_conn(mut stream: TcpStream, app: &AppHandle, state: &Arc<McpSta
 
 /// 命令行侧：校验可写权限后通过回环桥接执行写操作
 fn bridge_write(tool: &str, args: &Value) -> Result<String, String> {
-    if !WRITE_TOOLS.contains(&tool) {
-        return Err(format!("未知写入工具：{tool}"));
+    if !WRITE_TOOLS.contains(&tool) && !UI_TOOLS.contains(&tool) {
+        return Err(format!("未知工具：{tool}"));
     }
     let dir = data_dir().ok_or_else(|| "无法定位 Minmap 数据目录".to_string())?;
-    if !McpSettings::load(&dir).allow_write {
+    if WRITE_TOOLS.contains(&tool) && !McpSettings::load(&dir).allow_write {
         return Err(
             "可写权限未开启：请在 Minmap 右上角点击 MCP 图标，打开「允许 AI 修改导图」开关后重试。".to_string(),
         );
@@ -325,6 +445,38 @@ pub fn load_live_map() -> Result<LiveMap, String> {
     parse_store(&raw, updated_ms)
 }
 
+fn parse_open_map(tab: &Value, updated_ms: u64, is_current_tab: bool) -> Option<OpenMap> {
+    let doc_val = tab.get("doc").filter(|d| !d.is_null())?;
+    let doc: MapDoc = serde_json::from_value(doc_val.clone()).ok()?;
+    if doc.sheets.is_empty() {
+        return None;
+    }
+    let path = tab
+        .get("path")
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    let file_label = tab
+        .get("fileLabel")
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            path.as_ref()
+                .and_then(|p| std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().to_string()))
+        })
+        .unwrap_or_else(|| "未命名".to_string());
+    Some(OpenMap {
+        doc,
+        path,
+        file_label,
+        updated_ms,
+        is_current_tab,
+    })
+}
+
 fn parse_store(raw: &str, updated_ms: u64) -> Result<LiveMap, String> {
     let v: Value = serde_json::from_str(raw).map_err(|e| format!("解析 Minmap 本地数据失败：{e}"))?;
     let draft = v.get("draft").filter(|d| !d.is_null());
@@ -334,34 +486,38 @@ fn parse_store(raw: &str, updated_ms: u64) -> Result<LiveMap, String> {
     if draft.get("closed").and_then(|x| x.as_bool()).unwrap_or(false) {
         return Err("Minmap 当前没有打开的思维导图，请先在应用中打开或新建一个导图。".to_string());
     }
-    let doc_val = draft
-        .get("doc")
-        .filter(|d| !d.is_null())
-        .ok_or_else(|| "Minmap 当前没有可读取的文档内容".to_string())?;
-    let doc: MapDoc = serde_json::from_value(doc_val.clone()).map_err(|e| format!("解析思维导图内容失败：{e}"))?;
-    if doc.sheets.is_empty() {
-        return Err("当前思维导图为空（没有画布）".to_string());
+
+    // 优先从多标签页 tabs 中读取全部已打开的导图文件
+    let active_tab_id = draft
+        .get("activeTabId")
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
+    let mut files: Vec<OpenMap> = Vec::new();
+    let mut current_pos: Option<usize> = None;
+    if let Some(tabs) = draft.get("tabs").and_then(|t| t.as_array()) {
+        for tab in tabs {
+            if let Some(open) = parse_open_map(tab, updated_ms, false) {
+                let tab_id = tab.get("id").and_then(|x| x.as_str()).unwrap_or("");
+                if !active_tab_id.is_empty() && tab_id == active_tab_id {
+                    current_pos = Some(files.len());
+                }
+                files.push(open);
+            }
+        }
     }
-    let path = draft
-        .get("path")
-        .and_then(|x| x.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string());
-    let file_label = draft
-        .get("fileLabel")
-        .and_then(|x| x.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .or_else(|| path.as_ref().and_then(|p| std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().to_string())))
-        .unwrap_or_else(|| "未命名".to_string());
-    Ok(LiveMap {
-        doc,
-        path,
-        file_label,
-        updated_ms,
-    })
+    if files.is_empty() {
+        // 兼容旧草稿：没有 tabs 时只包含当前文档
+        if let Some(open) = parse_open_map(draft, updated_ms, true) {
+            files.push(open);
+            current_pos = Some(0);
+        }
+    }
+    if files.is_empty() {
+        return Err("Minmap 当前没有可读取的文档内容，请先在应用中打开或新建一个导图。".to_string());
+    }
+    let pos = current_pos.unwrap_or(0);
+    files[pos].is_current_tab = true;
+    Ok(LiveMap { files })
 }
 
 fn iso_time(ms: u64) -> String {
@@ -401,11 +557,10 @@ fn count_nodes(t: &Topic) -> usize {
     1 + t.children.iter().map(count_nodes).sum::<usize>()
 }
 
-fn active_sheet_index(live: &LiveMap) -> usize {
-    live.doc
-        .sheets
+fn active_sheet_index(doc: &MapDoc) -> usize {
+    doc.sheets
         .iter()
-        .position(|s| s.id == live.doc.active_sheet_id)
+        .position(|s| s.id == doc.active_sheet_id)
         .unwrap_or(0)
 }
 
@@ -466,17 +621,126 @@ fn write_outline(t: &Topic, depth: usize, out: &mut String) {
     }
 }
 
-fn select_sheets<'a>(live: &'a LiveMap, arg: Option<&Value>) -> Result<Vec<(usize, &'a Sheet)>, String> {
-    let sheets = &live.doc.sheets;
-    if sheets.is_empty() {
-        return Err("当前思维导图没有画布".to_string());
+fn file_display_path(file: &OpenMap) -> String {
+    file.path
+        .clone()
+        .filter(|p| !p.trim().is_empty())
+        .unwrap_or_else(|| "未保存到文件".to_string())
+}
+
+/// 解析参数 file：支持文件序号、文件标题、路径、current 或 all；返回 (选中的文件列表, 是否显式选择 all)
+fn select_files<'a>(
+    live: &'a LiveMap,
+    arg: Option<&Value>,
+) -> Result<(Vec<(usize, &'a OpenMap)>, bool), String> {
+    if live.files.is_empty() {
+        return Err("Minmap 当前没有打开的思维导图".to_string());
     }
-    let active = active_sheet_index(live);
+    let files = &live.files;
+    let current_idx = files.iter().position(|f| f.is_current_tab).unwrap_or(0);
     let Some(arg) = arg else {
-        return Ok(vec![(active, &sheets[active])]);
+        return Ok((vec![(current_idx, &files[current_idx])], false));
     };
     if arg.is_null() {
-        return Ok(vec![(active, &sheets[active])]);
+        return Ok((vec![(current_idx, &files[current_idx])], false));
+    }
+    if let Some(n) = arg.as_u64() {
+        if n >= 1 && (n as usize) <= files.len() {
+            return Ok((vec![(n as usize - 1, &files[n as usize - 1])], false));
+        }
+        return Err(format!(
+            "文件序号 {n} 超出范围（已打开 {} 个文件）",
+            files.len()
+        ));
+    }
+    if let Some(s) = arg.as_str() {
+        let t = s.trim();
+        if t.is_empty() || t == "current" || t == "当前" {
+            return Ok((vec![(current_idx, &files[current_idx])], false));
+        }
+        if t == "all" || t == "全部" {
+            return Ok((files.iter().enumerate().collect(), true));
+        }
+        if let Ok(n) = t.parse::<usize>() {
+            if n >= 1 && n <= files.len() {
+                return Ok((vec![(n - 1, &files[n - 1])], false));
+            }
+            return Err(format!(
+                "文件序号 {n} 超出范围（已打开 {} 个文件）",
+                files.len()
+            ));
+        }
+        if let Some(i) = files.iter().position(|f| f.path.as_deref() == Some(t)) {
+            return Ok((vec![(i, &files[i])], false));
+        }
+        if let Some(i) = files
+            .iter()
+            .position(|f| f.file_label.eq_ignore_ascii_case(t))
+        {
+            return Ok((vec![(i, &files[i])], false));
+        }
+        if let Some(i) = files.iter().position(|f| {
+            f.path
+                .as_deref()
+                .and_then(|p| std::path::Path::new(p).file_name())
+                .map(|n| n.to_string_lossy().eq_ignore_ascii_case(t))
+                .unwrap_or(false)
+        }) {
+            return Ok((vec![(i, &files[i])], false));
+        }
+        let lower = t.to_lowercase();
+        let fuzzy: Vec<usize> = files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.file_label.to_lowercase().contains(&lower))
+            .map(|(i, _)| i)
+            .collect();
+        if fuzzy.len() == 1 {
+            let i = fuzzy[0];
+            return Ok((vec![(i, &files[i])], false));
+        }
+        let list = files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                format!(
+                    "{}={}{}",
+                    i + 1,
+                    f.file_label,
+                    if f.is_current_tab { "（当前）" } else { "" }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("、");
+        return Err(format!(
+            "未找到名为「{t}」的已打开文件（已打开：{list}）"
+        ));
+    }
+    Err("参数 file 应为文件序号、文件标题、路径或 all".to_string())
+}
+
+fn select_sheets<'a>(
+    file: &'a OpenMap,
+    arg: Option<&Value>,
+    all_by_default: bool,
+) -> Result<Vec<(usize, &'a Sheet)>, String> {
+    let sheets = &file.doc.sheets;
+    if sheets.is_empty() {
+        return Err(format!("文件「{}」没有画布", file.file_label));
+    }
+    let active = active_sheet_index(&file.doc);
+    let default_selection = |all: bool| -> Vec<(usize, &'a Sheet)> {
+        if all {
+            sheets.iter().enumerate().collect()
+        } else {
+            vec![(active, &sheets[active])]
+        }
+    };
+    let Some(arg) = arg else {
+        return Ok(default_selection(all_by_default));
+    };
+    if arg.is_null() {
+        return Ok(default_selection(all_by_default));
     }
     if let Some(n) = arg.as_u64() {
         if n >= 1 && (n as usize) <= sheets.len() {
@@ -486,10 +750,13 @@ fn select_sheets<'a>(live: &'a LiveMap, arg: Option<&Value>) -> Result<Vec<(usiz
     }
     if let Some(s) = arg.as_str() {
         let t = s.trim();
-        if t.is_empty() || t == "current" || t == "当前" {
+        if t.is_empty() {
+            return Ok(default_selection(all_by_default));
+        }
+        if t == "current" || t == "当前" {
             return Ok(vec![(active, &sheets[active])]);
         }
-        if t == "all" || t == "全部" {
+        if t == "all" || t == "全部" || t == "全部画布" {
             return Ok(sheets.iter().enumerate().collect());
         }
         if let Ok(n) = t.parse::<usize>() {
@@ -510,33 +777,47 @@ fn select_sheets<'a>(live: &'a LiveMap, arg: Option<&Value>) -> Result<Vec<(usiz
     Err("参数 sheet 应为画布序号或画布标题".to_string())
 }
 
-fn list_sheets_text(live: &LiveMap) -> String {
-    let active = active_sheet_index(live);
-    let file = live
-        .path
-        .clone()
-        .filter(|p| !p.trim().is_empty())
-        .unwrap_or_else(|| "未保存到文件".to_string());
+fn list_sheets_text(live: &LiveMap, args: &Value) -> Result<String, String> {
+    let file_arg = args.get("file");
+    let selected: Vec<(usize, &OpenMap)> = if file_arg.is_some() && !file_arg.unwrap().is_null() {
+        select_files(live, file_arg)?.0
+    } else {
+        live.files.iter().enumerate().collect()
+    };
+    let current_idx = live.files.iter().position(|f| f.is_current_tab).unwrap_or(0);
     let mut out = String::new();
-    out.push_str(&format!("思维导图：{}\n", live.file_label));
-    out.push_str(&format!("文件：{file}\n"));
-    out.push_str(&format!("更新时间：{}\n", iso_time(live.updated_ms)));
     out.push_str(&format!(
-        "画布（共 {} 个，当前第 {} 个）：\n",
-        live.doc.sheets.len(),
-        active + 1
+        "已打开的导图文件（共 {} 个，当前第 {} 个）：\n",
+        live.files.len(),
+        current_idx + 1
     ));
-    for (i, s) in live.doc.sheets.iter().enumerate() {
+    for (fi, file) in selected {
+        let active = active_sheet_index(&file.doc);
         out.push_str(&format!(
-            "{}. {} · 结构 {} · {} 个节点{}\n",
-            i + 1,
-            s.title,
-            structure_label(&s.structure),
-            count_nodes(&s.root),
-            if i == active { " · 当前画布" } else { "" }
+            "\n[文件 {}] {}{}\n",
+            fi + 1,
+            file.file_label,
+            if file.is_current_tab { "（当前标签页）" } else { "" }
         ));
+        out.push_str(&format!("文件：{}\n", file_display_path(file)));
+        out.push_str(&format!("更新时间：{}\n", iso_time(file.updated_ms)));
+        out.push_str(&format!(
+            "画布（共 {} 个，当前第 {} 个）：\n",
+            file.doc.sheets.len(),
+            active + 1
+        ));
+        for (i, s) in file.doc.sheets.iter().enumerate() {
+            out.push_str(&format!(
+                "{}. {} · 结构 {} · {} 个节点{}\n",
+                i + 1,
+                s.title,
+                structure_label(&s.structure),
+                count_nodes(&s.root),
+                if file.is_current_tab && i == active { " · 当前画布" } else { "" }
+            ));
+        }
     }
-    out
+    Ok(out.trim_end().to_string())
 }
 
 fn read_mindmap_text(live: &LiveMap, args: &Value) -> Result<String, String> {
@@ -546,11 +827,51 @@ fn read_mindmap_text(live: &LiveMap, args: &Value) -> Result<String, String> {
         .unwrap_or("markdown")
         .trim()
         .to_lowercase();
-    let selected = select_sheets(live, args.get("sheet"))?;
-    let active = active_sheet_index(live);
+    if !format.is_empty() && format != "markdown" && format != "md" && format != "json" {
+        return Err("format 仅支持 markdown 或 json".to_string());
+    }
+    let (selected_files, file_all) = select_files(live, args.get("file"))?;
+    let multi_files = file_all || selected_files.len() > 1;
+    let mut datasets: Vec<(usize, &OpenMap, Vec<(usize, &Sheet)>)> = Vec::new();
+    for (fi, f) in &selected_files {
+        let sheets = select_sheets(f, args.get("sheet"), file_all)?;
+        datasets.push((*fi, *f, sheets));
+    }
 
     if format == "json" {
-        let list: Vec<Value> = selected
+        if multi_files {
+            let list: Vec<Value> = datasets
+                .iter()
+                .map(|(fi, f, sheets)| {
+                    let active = active_sheet_index(&f.doc);
+                    let sheet_list: Vec<Value> = sheets
+                        .iter()
+                        .map(|(i, s)| {
+                            json!({
+                                "index": i + 1,
+                                "active": *i == active,
+                                "nodeCount": count_nodes(&s.root),
+                                "sheet": s,
+                            })
+                        })
+                        .collect();
+                    json!({
+                        "index": fi + 1,
+                        "current": f.is_current_tab,
+                        "file": f.file_label,
+                        "path": f.path,
+                        "updatedAt": iso_time(f.updated_ms),
+                        "activeSheetIndex": active + 1,
+                        "sheets": sheet_list,
+                    })
+                })
+                .collect();
+            let payload = json!({ "files": list });
+            return serde_json::to_string_pretty(&payload).map_err(|e| e.to_string());
+        }
+        let (_, f, sheets) = &datasets[0];
+        let active = active_sheet_index(&f.doc);
+        let list: Vec<Value> = sheets
             .iter()
             .map(|(i, s)| {
                 json!({
@@ -563,9 +884,9 @@ fn read_mindmap_text(live: &LiveMap, args: &Value) -> Result<String, String> {
             .collect();
         let payload = json!({
             "source": {
-                "file": live.file_label,
-                "path": live.path,
-                "updatedAt": iso_time(live.updated_ms),
+                "file": f.file_label,
+                "path": f.path,
+                "updatedAt": iso_time(f.updated_ms),
             },
             "activeSheetIndex": active + 1,
             "sheets": list,
@@ -573,46 +894,204 @@ fn read_mindmap_text(live: &LiveMap, args: &Value) -> Result<String, String> {
         return serde_json::to_string_pretty(&payload).map_err(|e| e.to_string());
     }
 
-    if !format.is_empty() && format != "markdown" && format != "md" {
-        return Err("format 仅支持 markdown 或 json".to_string());
-    }
-
-    let file = live
-        .path
-        .clone()
-        .filter(|p| !p.trim().is_empty())
-        .unwrap_or_else(|| "未保存到文件".to_string());
     let mut out = String::new();
-    out.push_str(&format!("# 思维导图：{}\n\n", live.file_label));
-    out.push_str(&format!("- 文件：{file}\n"));
-    out.push_str(&format!("- 更新时间：{}\n", iso_time(live.updated_ms)));
-    out.push_str(&format!(
-        "- 画布：{} 个（当前第 {} 个）\n\n",
-        live.doc.sheets.len(),
-        active + 1
-    ));
-    let multi = selected.len() > 1;
-    for (i, s) in &selected {
-        if multi {
+    if multi_files {
+        out.push_str(&format!(
+            "# 已打开的思维导图（共 {} 个文件）\n\n",
+            datasets.len()
+        ));
+        for (fi, f, sheets) in &datasets {
+            let active = active_sheet_index(&f.doc);
             out.push_str(&format!(
-                "## 画布 {}：{}（{} · {} 个节点）\n\n",
-                i + 1,
-                s.title,
-                structure_label(&s.structure),
-                count_nodes(&s.root)
+                "## 文件 {}：{}{}\n\n",
+                fi + 1,
+                f.file_label,
+                if f.is_current_tab { "（当前标签页）" } else { "" }
             ));
-        } else {
+            out.push_str(&format!("- 文件：{}\n", file_display_path(f)));
+            out.push_str(&format!("- 更新时间：{}\n", iso_time(f.updated_ms)));
             out.push_str(&format!(
-                "## 画布：{}（{} · {} 个节点）\n\n",
-                s.title,
-                structure_label(&s.structure),
-                count_nodes(&s.root)
+                "- 画布：{} 个（当前第 {} 个）\n\n",
+                f.doc.sheets.len(),
+                active + 1
             ));
+            let multiple_sheets = sheets.len() > 1;
+            for (i, s) in sheets {
+                if multiple_sheets {
+                    out.push_str(&format!(
+                        "### 画布 {}：{}（{} · {} 个节点）\n\n",
+                        i + 1,
+                        s.title,
+                        structure_label(&s.structure),
+                        count_nodes(&s.root)
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "### 画布：{}（{} · {} 个节点）\n\n",
+                        s.title,
+                        structure_label(&s.structure),
+                        count_nodes(&s.root)
+                    ));
+                }
+                write_outline(&s.root, 0, &mut out);
+                out.push('\n');
+            }
         }
-        write_outline(&s.root, 0, &mut out);
-        out.push('\n');
+    } else {
+        let (_, f, sheets) = &datasets[0];
+        let active = active_sheet_index(&f.doc);
+        out.push_str(&format!("# 思维导图：{}\n\n", f.file_label));
+        out.push_str(&format!("- 文件：{}\n", file_display_path(f)));
+        out.push_str(&format!("- 更新时间：{}\n", iso_time(f.updated_ms)));
+        out.push_str(&format!(
+            "- 画布：{} 个（当前第 {} 个）\n\n",
+            f.doc.sheets.len(),
+            active + 1
+        ));
+        let multi = sheets.len() > 1;
+        for (i, s) in sheets {
+            if multi {
+                out.push_str(&format!(
+                    "## 画布 {}：{}（{} · {} 个节点）\n\n",
+                    i + 1,
+                    s.title,
+                    structure_label(&s.structure),
+                    count_nodes(&s.root)
+                ));
+            } else {
+                out.push_str(&format!(
+                    "## 画布：{}（{} · {} 个节点）\n\n",
+                    s.title,
+                    structure_label(&s.structure),
+                    count_nodes(&s.root)
+                ));
+            }
+            write_outline(&s.root, 0, &mut out);
+            out.push('\n');
+        }
     }
     Ok(out.trim_end().to_string() + "\n")
+}
+
+fn search_topics_text(live: &LiveMap, args: &Value) -> Result<String, String> {
+    let query = args
+        .get("query")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    if query.is_empty() {
+        return Err("缺少必填参数 query（要搜索的关键词）".to_string());
+    }
+    let limit = args
+        .get("limit")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(20)
+        .clamp(1, 100) as usize;
+    let (selected_files, file_all) = select_files(live, args.get("file"))?;
+    let multi_files = file_all || selected_files.len() > 1;
+    let mut selected_sheets: Vec<(String, usize, &Sheet)> = Vec::new();
+    for (_, f) in &selected_files {
+        for (i, s) in select_sheets(f, args.get("sheet"), file_all)? {
+            selected_sheets.push((f.file_label.clone(), i, s));
+        }
+    }
+    let mut matches: Vec<(String, String, String, String, String, String)> = Vec::new();
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk(
+        t: &Topic,
+        query: &str,
+        file_title: &str,
+        sheet_title: &str,
+        path: &str,
+        limit: usize,
+        out: &mut Vec<(String, String, String, String, String, String)>,
+    ) {
+        if out.len() >= limit {
+            return;
+        }
+        let title = t.title.trim();
+        let path = if path.is_empty() {
+            title.to_string()
+        } else {
+            format!("{path} / {title}")
+        };
+        let note = t.note.as_deref().unwrap_or("").to_lowercase();
+        let href = t.href.as_deref().unwrap_or("").to_lowercase();
+        let labels = t.labels.as_ref().cloned().unwrap_or_default();
+        let assignee = t
+            .task
+            .as_ref()
+            .and_then(|x| x.assignee.as_deref())
+            .unwrap_or("")
+            .to_lowercase();
+        let hit = title.to_lowercase().contains(query)
+            || note.contains(query)
+            || href.contains(query)
+            || assignee.contains(query)
+            || labels.iter().any(|l| l.to_lowercase().contains(query));
+        if hit {
+            let clean_labels = labels
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let clean_note = t
+                .note
+                .as_deref()
+                .unwrap_or("")
+                .replace(['\r', '\n'], " ")
+                .trim()
+                .chars()
+                .take(60)
+                .collect::<String>();
+            out.push((
+                t.id.clone(),
+                file_title.to_string(),
+                sheet_title.to_string(),
+                path.clone(),
+                if clean_labels.is_empty() { String::new() } else { format!("标签: {clean_labels}") },
+                clean_note,
+            ));
+        }
+        for c in &t.children {
+            if out.len() >= limit {
+                break;
+            }
+            walk(c, query, file_title, sheet_title, &path, limit, out);
+        }
+    }
+
+    for (file_title, _, s) in &selected_sheets {
+        walk(&s.root, &query, file_title, &s.title, "", limit, &mut matches);
+        if matches.len() >= limit {
+            break;
+        }
+    }
+
+    if matches.is_empty() {
+        return Ok(format!("未找到匹配「{}」的节点。", query));
+    }
+    let mut out = format!("找到 {} 个匹配「{}」的节点（最多显示 {limit} 个）：\n", matches.len(), query);
+    for (i, (id, file_title, sheet, path, labels, note)) in matches.iter().enumerate() {
+        if multi_files {
+            out.push_str(&format!(
+                "{}. [{id}] {path}（文件：{file_title} · 画布：{sheet}）\n",
+                i + 1
+            ));
+        } else {
+            out.push_str(&format!("{}. [{id}] {path}（画布：{sheet}）\n", i + 1));
+        }
+        if !labels.is_empty() {
+            out.push_str(&format!("   - {labels}\n"));
+        }
+        if !note.is_empty() {
+            out.push_str(&format!("   - 备注：{note}\n"));
+        }
+    }
+    Ok(out.trim_end().to_string())
 }
 
 fn tools_list() -> Value {
@@ -620,28 +1099,68 @@ fn tools_list() -> Value {
         "tools": [
             {
                 "name": "list_sheets",
-                "description": "列出 Minmap 当前思维导图中的所有画布（标题、结构、节点数量与当前画布），不返回具体节点内容。",
+                "description": "列出 Minmap 中所有已打开的导图文件及其画布（标题、结构、节点数量与当前画布），不返回具体节点内容；默认列出全部已打开文件。",
                 "inputSchema": {
                     "type": "object",
-                    "properties": {},
+                    "properties": {
+                        "file": {
+                            "type": "string",
+                            "description": "只看某个文件：文件序号（从 1 开始，见输出中的 [文件 N]）、文件标题或完整路径；省略表示列出全部已打开文件。"
+                        }
+                    },
                     "additionalProperties": false
                 }
             },
             {
                 "name": "read_mindmap",
-                "description": "读取 Minmap 当前打开的思维导图内容（应用自动保存的准实时快照）。默认返回 Markdown 层级大纲，包含节点标题、备注、标签、任务进度/负责人/截止日期、链接与图标；format=json 返回完整结构化数据（含节点 id，可用于写入工具）。",
+                "description": "读取 Minmap 中已打开的思维导图内容（应用自动保存的准实时快照，支持读取任意已打开标签页/导图文件）。默认读取当前标签页，默认返回 Markdown 层级大纲，包含节点标题、备注、标签、任务进度/负责人/截止日期、链接与图标；format=json 返回完整结构化数据（含节点 id，可用于写入工具）。",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        "file": {
+                            "type": "string",
+                            "description": "要读取的导图文件：文件序号（从 1 开始）、文件标题、完整路径、current（当前标签页）或 all（全部已打开文件）；省略表示当前标签页。传 all 且不传 sheet 时读取所有文件的全部画布。"
+                        },
                         "sheet": {
                             "type": "string",
-                            "description": "要读取的画布：从 1 开始的序号或画布标题；省略或留空表示当前画布；传 all 读取全部画布。"
+                            "description": "限定画布：从 1 开始的序号或画布标题；省略表示所选文件的当前画布（file=all 时为全部画布）；传 all 读取所选文件的全部画布。"
                         },
                         "format": {
                             "type": "string",
                             "enum": ["markdown", "json"],
                             "description": "返回格式，默认 markdown（层级大纲），json 为结构化数据。"
                         }
+                    },
+                    "additionalProperties": false
+                }
+            },
+            {
+                "name": "search_topics",
+                "description": "在已打开的思维导图中按关键词搜索节点，匹配标题、备注、链接、标签与任务负责人，返回节点 id、所属文件、路径、标签与备注摘要；支持跨所有已打开文件搜索。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "要搜索的关键词（必填，不区分大小写）" },
+                        "file": {
+                            "type": "string",
+                            "description": "限定导图文件：文件序号、文件标题、完整路径、current（当前标签页）或 all（所有已打开文件）；省略表示当前标签页。"
+                        },
+                        "sheet": { "type": "string", "description": "限定画布：从 1 开始的序号或画布标题；省略表示所选文件的当前画布（file=all 时为全部画布）；传 all 搜索所选文件的全部画布" },
+                        "limit": { "type": "number", "description": "最多返回条数，默认 20，范围 1-100" }
+                    },
+                    "required": ["query"],
+                    "additionalProperties": false
+                }
+            },
+            {
+                "name": "set_view",
+                "description": "在 Minmap 界面中定位并选中指定节点，方便用户查看（不修改文档内容，也无需开启可写权限，但需要 Minmap 正在运行）。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "topic_id": { "type": "string", "description": "要定位的节点 id（优先）" },
+                        "id": { "type": "string", "description": "同 topic_id，兼容别名" },
+                        "title": { "type": "string", "description": "按标题查找要定位的节点（不区分大小写）" }
                     },
                     "additionalProperties": false
                 }
@@ -721,6 +1240,32 @@ fn tools_list() -> Value {
                     "required": ["id"],
                     "additionalProperties": false
                 }
+            },
+            {
+                "name": "create_outline",
+                "description": "（需用户在 Minmap 中开启可写权限）用一段 Markdown 大纲文本批量创建子树（支持 #/##/### 标题与 - 列表层级），合并为单次撤销；未提供 parent_id 时挂在中心主题下。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "parent_id": { "type": "string", "description": "父节点 id；省略时创建在根节点（中心主题）下" },
+                        "outline": { "type": "string", "description": "Markdown 大纲文本（必填），如 \"# 目标\\n## 关键结果\\n- 指标\"" },
+                        "title": { "type": "string", "description": "多顶层条目时的汇总标题，默认「大纲」" }
+                    },
+                    "required": ["outline"],
+                    "additionalProperties": false
+                }
+            },
+            {
+                "name": "apply_template",
+                "description": "（需用户在 Minmap 中开启可写权限）按模板 id 新建一个画布并切换到该画布；可用模板 id 见 Minmap 的模板菜单，或先试常见 id（如 meeting、weekly、okr），失败时错误信息会列出全部可用 id。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "template_id": { "type": "string", "description": "模板 id（必填）" }
+                    },
+                    "required": ["template_id"],
+                    "additionalProperties": false
+                }
             }
         ]
     })
@@ -771,7 +1316,7 @@ pub fn handle_message(msg: &Value, ctx: &ToolContext) -> Option<Value> {
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": { "name": "minmap", "version": env!("CARGO_PKG_VERSION") },
-                    "instructions": "Minmap 思维导图服务。读取工具：list_sheets、read_mindmap（读取 JSON 可拿到节点 id）。写入工具：create_topic、update_topic、move_topic、delete_topic，写入默认关闭，需用户在 Minmap 右上角 MCP 面板中开启「允许 AI 修改导图」开关后才会生效。写入直接作用于 Minmap 当前打开的文档。"
+                    "instructions": "Minmap 思维导图服务。读取工具：list_sheets（默认列出所有已打开的导图文件与画布）、read_mindmap（通过 file 参数可读取任意已打开文件，file=all 读取全部文件；读取 JSON 可拿到节点 id）、search_topics（通过 file 参数可跨文件搜索，file=all 搜索全部已打开文件）。界面定位工具：set_view（无需可写权限，需要 Minmap 正在运行）。写入工具：create_topic、update_topic、move_topic、delete_topic、create_outline、apply_template，写入默认关闭，需用户在 Minmap 右上角 MCP 面板中开启「允许 AI 修改导图」开关后才会生效。写入直接作用于 Minmap 当前活动标签页的文档。"
                 }),
             ))
         }
@@ -787,11 +1332,12 @@ pub fn handle_message(msg: &Value, ctx: &ToolContext) -> Option<Value> {
                 .cloned()
                 .unwrap_or_else(|| json!({}));
             let result = match name {
-                "list_sheets" => (ctx.load)().map(|live| list_sheets_text(&live)),
+                "list_sheets" => (ctx.load)().and_then(|live| list_sheets_text(&live, &args)),
                 "read_mindmap" => (ctx.load)().and_then(|live| read_mindmap_text(&live, &args)),
-                other if WRITE_TOOLS.contains(&other) => (ctx.write)(other, &args),
+                "search_topics" => (ctx.load)().and_then(|live| search_topics_text(&live, &args)),
+                other if WRITE_TOOLS.contains(&other) || UI_TOOLS.contains(&other) => (ctx.write)(other, &args),
                 other => Err(format!(
-                    "未知工具：{other}（可用工具：list_sheets、read_mindmap、create_topic、update_topic、move_topic、delete_topic）"
+                    "未知工具：{other}（可用工具：list_sheets、read_mindmap、search_topics、set_view、create_topic、update_topic、move_topic、delete_topic、create_outline、apply_template）"
                 )),
             };
             Some(match result {
@@ -830,10 +1376,16 @@ pub fn run_stdio() {
         if trimmed.is_empty() {
             continue;
         }
-        let response = match serde_json::from_str::<Value>(trimmed) {
-            Ok(msg) => handle_message(&msg, &ctx),
+        let parsed = serde_json::from_str::<Value>(trimmed);
+        let response = match &parsed {
+            Ok(msg) => handle_message(msg, &ctx),
             Err(e) => Some(err_response(Value::Null, -32700, &format!("JSON 解析失败：{e}"))),
         };
+        if let (Ok(msg), Some(resp)) = (&parsed, &response) {
+            if msg.get("id").is_some() {
+                log_mcp_exchange(msg, resp);
+            }
+        }
         if let Some(resp) = response {
             if let Ok(text) = serde_json::to_string(&resp) {
                 let _ = writeln!(out, "{text}");
@@ -881,12 +1433,14 @@ mod tests {
             ]
         }))
         .unwrap();
-        LiveMap {
+        let file = OpenMap {
             doc,
             path: Some(r"C:\docs\plan.xmind".to_string()),
             file_label: "plan".to_string(),
             updated_ms: 1_766_900_000_000,
-        }
+            is_current_tab: true,
+        };
+        LiveMap { files: vec![file] }
     }
 
     fn loader() -> Result<LiveMap, String> {
@@ -940,7 +1494,18 @@ mod tests {
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         assert_eq!(
             names,
-            vec!["list_sheets", "read_mindmap", "create_topic", "update_topic", "move_topic", "delete_topic"]
+            vec![
+                "list_sheets",
+                "read_mindmap",
+                "search_topics",
+                "set_view",
+                "create_topic",
+                "update_topic",
+                "move_topic",
+                "delete_topic",
+                "create_outline",
+                "apply_template"
+            ]
         );
 
         let unknown = handle_message(&json!({ "jsonrpc": "2.0", "id": 3, "method": "foo/bar" }), &test_ctx()).unwrap();
@@ -1023,6 +1588,170 @@ mod tests {
     }
 
     #[test]
+    fn search_topics_matches_fields_and_limits() {
+        let resp = handle_message(
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "search_topics", "arguments": { "query": "调研" } } }),
+            &test_ctx(),
+        )
+        .unwrap();
+        assert_eq!(resp["result"]["isError"], false);
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("[c1a]"));
+        assert!(text.contains("项目计划 / 需求 / 调研"));
+        assert!(text.contains("画布：画布 1"));
+
+        // 匹配备注（跨行）与标签
+        let note_resp = handle_message(
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "search_topics", "arguments": { "query": "第二行" } } }),
+            &test_ctx(),
+        )
+        .unwrap();
+        let note_text = note_resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(note_text.contains("[c1]"));
+        assert!(note_text.contains("备注：第一行 第二行"));
+
+        let all = handle_message(
+            &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "search_topics", "arguments": { "query": "架构", "sheet": "all" } } }),
+            &test_ctx(),
+        )
+        .unwrap();
+        let all_text = all["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(all_text.contains("[r2]"));
+        assert!(all_text.contains("画布：第二画布"));
+
+        let empty = handle_message(
+            &json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "search_topics", "arguments": { "query": "不存在关键词" } } }),
+            &test_ctx(),
+        )
+        .unwrap();
+        assert!(empty["result"]["content"][0]["text"].as_str().unwrap().contains("未找到匹配"));
+
+        let missing = handle_message(
+            &json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": { "name": "search_topics", "arguments": {} } }),
+            &test_ctx(),
+        )
+        .unwrap();
+        assert_eq!(missing["result"]["isError"], true);
+    }
+
+    #[test]
+    fn call_log_roundtrip_and_truncation() {
+        let dir = std::env::temp_dir().join(format!("minmap-mcp-log-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for i in 0..(MAX_CALL_LOGS + 5) {
+            append_call_log(&dir, "read_mindmap", i % 2 == 0, &format!("line1\nline2 {i}"));
+        }
+        let logs = load_call_logs(&dir);
+        assert_eq!(logs.len(), MAX_CALL_LOGS);
+        assert_eq!(logs[0].tool, "read_mindmap");
+        assert!(logs[0].detail.starts_with("line1 line2"));
+        assert!(!logs[0].detail.contains('\n'));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ui_tool_forwards_without_write_permission() {
+        let resp = handle_message(
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "set_view", "arguments": { "title": "需求" } } }),
+            &test_ctx(),
+        )
+        .unwrap();
+        assert_eq!(resp["result"]["isError"], false);
+        assert!(resp["result"]["content"][0]["text"].as_str().unwrap().contains("write-ok:set_view"));
+
+        for tool in ["create_outline", "apply_template"] {
+            let resp = handle_message(
+                &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": tool, "arguments": { "title": "x" } } }),
+                &test_ctx(),
+            )
+            .unwrap();
+            assert_eq!(resp["result"]["isError"], false);
+            assert!(resp["result"]["content"][0]["text"].as_str().unwrap().contains(&format!("write-ok:{tool}")));
+        }
+    }
+
+    #[test]
+    fn read_tools_support_all_open_tabs() {
+        let store = r#"{
+            "draft": {
+                "closed": false,
+                "path": "C:/docs/a.xmind",
+                "fileLabel": "计划A",
+                "doc": {
+                    "activeSheetId": "s1",
+                    "sheets": [{ "id": "s1", "title": "A画布", "structure": "mindmap", "root": { "id": "ra", "title": "根A", "children": [{ "id": "c1", "title": "关键字" }] } }]
+                },
+                "activeTabId": "t2",
+                "tabs": [
+                    {
+                        "id": "t1",
+                        "path": "C:/docs/a.xmind",
+                        "fileLabel": "计划A",
+                        "doc": {
+                            "activeSheetId": "s1",
+                            "sheets": [{ "id": "s1", "title": "A画布", "structure": "mindmap", "root": { "id": "ra", "title": "根A", "children": [{ "id": "c1", "title": "关键字" }] } }]
+                        }
+                    },
+                    {
+                        "id": "t2",
+                        "path": null,
+                        "fileLabel": "未命名B",
+                        "doc": {
+                            "activeSheetId": "s2",
+                            "sheets": [{ "id": "s2", "title": "B画布", "structure": "org", "root": { "id": "rb", "title": "根B" } }]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let live = parse_store(store, 123).unwrap();
+        assert_eq!(live.files.len(), 2);
+        assert_eq!(live.files[1].file_label, "未命名B");
+        assert_eq!(live.files[0].file_label, "计划A");
+        assert!(!live.files[0].is_current_tab);
+        assert!(live.files[1].is_current_tab);
+        let list_text = list_sheets_text(&live, &json!({})).unwrap();
+        assert!(list_text.contains("已打开的导图文件（共 2 个，当前第 2 个）"));
+        assert!(list_text.contains("[文件 1] 计划A"));
+        assert!(list_text.contains("[文件 2] 未命名B（当前标签页）"));
+        assert!(list_text.contains("A画布") && list_text.contains("B画布"));
+
+        let filter_text = list_sheets_text(&live, &json!({ "file": "1" })).unwrap();
+        assert!(filter_text.contains("[文件 1] 计划A"));
+        assert!(!filter_text.contains("B画布"));
+
+        // 默认只读当前标签页，传 file=all 读全部文件
+        let current_text = read_mindmap_text(&live, &json!({})).unwrap();
+        assert!(current_text.contains("根B") && !current_text.contains("根A"));
+
+        let all_text = read_mindmap_text(&live, &json!({ "file": "all" })).unwrap();
+        assert!(all_text.contains("文件 1：计划A"));
+        assert!(all_text.contains("文件 2：未命名B（当前标签页）"));
+        assert!(all_text.contains("根A") && all_text.contains("根B"));
+
+        let by_title_text =
+            read_mindmap_text(&live, &json!({ "file": "计划A", "format": "json" })).unwrap();
+        let by_title_json: Value = serde_json::from_str(&by_title_text).unwrap();
+        assert_eq!(by_title_json["source"]["file"], "计划A");
+        assert_eq!(by_title_json["sheets"][0]["sheet"]["root"]["title"], "根A");
+
+        let all_json_text =
+            read_mindmap_text(&live, &json!({ "file": "all", "format": "json" })).unwrap();
+        let all_json_val: Value = serde_json::from_str(&all_json_text).unwrap();
+        assert_eq!(all_json_val["files"].as_array().unwrap().len(), 2);
+        assert_eq!(all_json_val["files"][0]["file"], "计划A");
+        assert_eq!(all_json_val["files"][1]["current"], true);
+
+        // 跨文件搜索
+        let search_text = search_topics_text(&live, &json!({ "query": "关键字", "file": "all" })).unwrap();
+        assert!(search_text.contains("[c1]"));
+        assert!(search_text.contains("文件：计划A · 画布：A画布"));
+
+        let search_current = search_topics_text(&live, &json!({ "query": "关键字" })).unwrap();
+        assert!(search_current.contains("未找到匹配"));
+    }
+
+    #[test]
     fn parse_store_requires_open_doc() {
         let closed = r#"{"recent":[],"draft":{"closed":true,"doc":{"sheets":[],"activeSheetId":""}}}"#;
         assert!(parse_store(closed, 0).is_err());
@@ -1041,9 +1770,11 @@ mod tests {
             }
         }"#;
         let live = parse_store(open, 123).unwrap();
-        assert_eq!(live.file_label, "demo");
-        assert_eq!(live.path.as_deref(), Some("C:/docs/demo.xmind"));
-        assert_eq!(live.doc.sheets.len(), 1);
+        assert_eq!(live.files.len(), 1);
+        assert!(live.files[0].is_current_tab);
+        assert_eq!(live.files[0].file_label, "demo");
+        assert_eq!(live.files[0].path.as_deref(), Some("C:/docs/demo.xmind"));
+        assert_eq!(live.files[0].doc.sheets.len(), 1);
     }
 
     #[test]

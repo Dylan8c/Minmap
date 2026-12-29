@@ -51,7 +51,7 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
   const out: string[] = []
   out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`)
   out.push(`<rect width="${W}" height="${H}" fill="${palette.canvasBg}"/>`)
-  out.push(`<g transform="translate(${padding},${padding})">`)
+  out.push(`<g transform="translate(${padding - layout.minX},${padding - layout.minY})">`)
 
   const byId = new Map<string, NodeBox>()
   for (const b of layout.boxes) byId.set(b.topic.id, b)

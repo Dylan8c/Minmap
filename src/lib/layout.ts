@@ -1,4 +1,4 @@
-import type { LayoutMode, Topic } from '../types'
+import type { LayoutMode, Sheet, Topic } from '../types'
 import { resolveFontStack } from './fonts'
 
 export interface LayoutOptions {
@@ -9,6 +9,8 @@ export interface LayoutOptions {
   fontFamily?: string
   /** 拖动宽度手柄时的临时覆盖（不入文档，避免每帧深拷贝） */
   widthOverride?: Record<string, number>
+  /** 拖动节点时的临时自由位移（不入文档，节点及其下级子树一起预览移动，支持多选） */
+  dragMove?: { ids: string[]; dx: number; dy: number }
 }
 
 export const DEFAULT_LAYOUT: LayoutOptions = { hGap: 54, vGap: 14, maxWidth: 360 }
@@ -57,6 +59,9 @@ export interface GraphLayout {
   edges: { from: NodeBox; to: NodeBox }[]
   width: number
   height: number
+  /** 内容边界左上角（拖动节点可产生负坐标） */
+  minX: number
+  minY: number
   mode: LayoutMode
 }
 
@@ -536,31 +541,19 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
     boxes.push(box)
   }
 
-  // 应用手动位置微调（方向键），并重新归一化到非负坐标
-  let hasOffset = false
+  // 手动拖动偏移按父子链累计：拖动节点时它的下级子树一起跟随；
+  // 允许坐标为负，这样节点可以拖到画板任意位置而不被拉回原点
+  const offsetById = new Map<string, { x: number; y: number }>()
+  const dragIdSet = opts.dragMove ? new Set(opts.dragMove.ids) : null
   for (const box of boxes) {
-    const ox = box.topic.offsetX || 0
-    const oy = box.topic.offsetY || 0
-    if (ox || oy) {
-      hasOffset = true
-      box.x += ox
-      box.y += oy
-    }
-  }
-  if (hasOffset) {
-    let bx = Infinity
-    let by = Infinity
-    for (const b of boxes) {
-      bx = Math.min(bx, b.x)
-      by = Math.min(by, b.y)
-    }
-    const shiftX = bx < 0 ? -bx : 0
-    const shiftY = by < 0 ? -by : 0
-    if (shiftX || shiftY) {
-      for (const b of boxes) {
-        b.x += shiftX
-        b.y += shiftY
-      }
+    const parentOffset = box.parentId ? offsetById.get(box.parentId) : undefined
+    const drag = opts.dragMove && dragIdSet?.has(box.topic.id) ? opts.dragMove : null
+    const totalX = (parentOffset?.x || 0) + (box.topic.offsetX || 0) + (drag?.dx || 0)
+    const totalY = (parentOffset?.y || 0) + (box.topic.offsetY || 0) + (drag?.dy || 0)
+    offsetById.set(box.topic.id, { x: totalX, y: totalY })
+    if (totalX || totalY) {
+      box.x += totalX
+      box.y += totalY
     }
   }
 
@@ -572,11 +565,108 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
     }
   }
 
-  let width = 0
-  let height = 0
+  let boundsMinX = Infinity
+  let boundsMinY = Infinity
+  let boundsMaxX = -Infinity
+  let boundsMaxY = -Infinity
   for (const b of boxes) {
-    width = Math.max(width, b.x + b.w)
-    height = Math.max(height, b.y + b.h)
+    boundsMinX = Math.min(boundsMinX, b.x)
+    boundsMinY = Math.min(boundsMinY, b.y)
+    boundsMaxX = Math.max(boundsMaxX, b.x + b.w)
+    boundsMaxY = Math.max(boundsMaxY, b.y + b.h)
   }
-  return { boxes, edges, width, height, mode }
+  if (!Number.isFinite(boundsMinX)) {
+    boundsMinX = 0
+    boundsMinY = 0
+    boundsMaxX = 0
+    boundsMaxY = 0
+  }
+  return {
+    boxes,
+    edges,
+    width: Math.max(0, boundsMaxX - boundsMinX),
+    height: Math.max(0, boundsMaxY - boundsMinY),
+    minX: boundsMinX,
+    minY: boundsMinY,
+    mode,
+  }
+}
+
+/**
+ * 计算整张画布的布局：主中心主题树 + 额外的中心主题（floatingCenter）。
+ * 额外中心主题作为主根节点的特殊子节点存储，便于查找/编辑/撤销等复用现有逻辑；
+ * 布局时被拆出来按独立中心主题渲染，offsetX/offsetY 表示其根节点左上角的世界坐标。
+ */
+export function computeSheetLayout(sheet: Sheet, partial: Partial<LayoutOptions> = {}): GraphLayout {
+  const opts: LayoutOptions = { ...DEFAULT_LAYOUT, fontFamily: sheet.fontFamily, ...partial }
+  const floating = sheet.root.children.filter((t) => t.floatingCenter)
+  if (floating.length === 0) return computeLayout(sheet.root, sheet.structure, opts)
+
+  const mainRoot: Topic = {
+    ...sheet.root,
+    children: sheet.root.children.filter((t) => !t.floatingCenter),
+  }
+  const base = computeLayout(mainRoot, sheet.structure, opts)
+  const boxes: NodeBox[] = [...base.boxes]
+  const edges: { from: NodeBox; to: NodeBox }[] = [...base.edges]
+  let fallbackX = base.minX + base.width + 90
+  let fallbackY = base.minY
+  const dragMove = partial.dragMove
+
+  for (const f of floating) {
+    const clean: Topic = { ...f, offsetX: undefined, offsetY: undefined }
+    const draggingSelf = !!dragMove && dragMove.ids.includes(f.id)
+    const subOpts: LayoutOptions = {
+      ...opts,
+      dragMove: dragMove
+        ? { ...dragMove, ids: dragMove.ids.filter((id) => id !== f.id) }
+        : undefined,
+    }
+    const sub = computeLayout(clean, sheet.structure, subOpts)
+    if (sub.boxes.length === 0) continue
+    const rootBox = sub.boxes.find((b) => b.topic.id === f.id) || sub.boxes[0]
+    const hasAnchor = typeof f.offsetX === 'number' || typeof f.offsetY === 'number'
+    const anchorX = (hasAnchor ? f.offsetX || 0 : fallbackX) + (draggingSelf ? dragMove!.dx : 0)
+    const anchorY = (hasAnchor ? f.offsetY || 0 : fallbackY) + (draggingSelf ? dragMove!.dy : 0)
+    const sx = anchorX - rootBox.x
+    const sy = anchorY - rootBox.y
+    const map = new Map<NodeBox, NodeBox>()
+    for (const b of sub.boxes) {
+      const nb: NodeBox = { ...b, x: b.x + sx, y: b.y + sy }
+      map.set(b, nb)
+      boxes.push(nb)
+    }
+    for (const e of sub.edges) {
+      const from = map.get(e.from)
+      const to = map.get(e.to)
+      if (from && to) edges.push({ from, to })
+    }
+    fallbackX = Math.max(fallbackX, ...sub.boxes.map((b) => b.x + sx + b.w)) + 70
+  }
+
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const b of boxes) {
+    minX = Math.min(minX, b.x)
+    minY = Math.min(minY, b.y)
+    maxX = Math.max(maxX, b.x + b.w)
+    maxY = Math.max(maxY, b.y + b.h)
+  }
+  if (!Number.isFinite(minX)) {
+    minX = 0
+    minY = 0
+    maxX = 0
+    maxY = 0
+  }
+  return {
+    boxes,
+    edges,
+    width: Math.max(0, maxX - minX),
+    height: Math.max(0, maxY - minY),
+    minX,
+    minY,
+    mode: sheet.structure,
+  }
 }

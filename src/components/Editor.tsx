@@ -274,20 +274,6 @@ export default function Editor() {
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault()
         handleDelete()
-      } else if (e.key.startsWith('Arrow')) {
-        if (document.querySelector('.context-menu')) return
-        const s = useStore.getState()
-        const t = selectedTopicOf(s)
-        if (!t) return
-        e.preventDefault()
-        const step = e.shiftKey ? 24 : e.altKey ? 1 : 8
-        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
-        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
-        if (dx || dy) {
-          const sheet = getActiveSheet(s.doc)
-          const ids = (s.selectedIds?.length ? s.selectedIds : [t.id]).filter((id) => !!findTopic(sheet.root, id))
-          if (ids.length) s.nudgeTopics(ids, dx, dy)
-        }
       }
     }
     window.addEventListener('keydown', onKey)

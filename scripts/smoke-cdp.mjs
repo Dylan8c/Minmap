@@ -94,7 +94,7 @@ async function findTarget() {
 async function main() {
   const env = {
     ...process.env,
-    MIND_XMIND_USER_DATA: userData,
+    MINMAP_USER_DATA: userData,
     MINMAP_TEST_DISABLE_SINGLE_INSTANCE: '1',
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   }
@@ -162,10 +162,10 @@ async function main() {
       await wait(180);
       const menu = titlebar.querySelector('.file-menu');
       const labels = menu ? [...menu.querySelectorAll('.file-menu-item')].map(b => b.textContent.replace(/\\s+/g, ' ').trim()) : [];
-      const menuOk = !!menu && labels.length === 5 &&
+      const menuOk = !!menu && labels.length === 6 &&
         labels.some(t => t.startsWith('新建')) && labels.some(t => t.includes('模板')) &&
         labels.some(t => t.startsWith('打开')) && labels.some(t => t.includes('导入大纲')) &&
-        labels.some(t => t.startsWith('另存为'));
+        labels.some(t => t.startsWith('另存为')) && labels.some(t => t.startsWith('历史快照'));
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await wait(180);
       const closed = !titlebar.querySelector('.file-menu');
@@ -199,14 +199,34 @@ async function main() {
       btn.click();
       await wait(260);
       const modal = document.querySelector('.mcp-modal');
+      const tabs = [...(modal?.querySelectorAll('.mcp-tabs button') || [])];
+      const toolsTab = tabs.find(b => (b.textContent || '').includes('可用工具'));
+      const logsTab = tabs.find(b => (b.textContent || '').includes('AI 连接与调用'));
+      const groups = [...(modal?.querySelectorAll('.mcp-tool-group') || [])];
+      const toggleAllBtn = () => modal?.querySelector('.mcp-toggle-all');
+      const collapsedByDefault = groups.length === 3 && (modal?.querySelectorAll('.mcp-tool-line').length || 0) === 0 && !!toolsTab && !!logsTab && (toggleAllBtn()?.textContent || '').includes('全部展开');
+      toggleAllBtn()?.click();
+      await wait(160);
+      const expandedAll = (modal?.querySelectorAll('.mcp-tool-line').length || 0) > 0 && (toggleAllBtn()?.textContent || '').includes('全部收起');
       const text = modal ? modal.textContent || '' : '';
+      logsTab?.click();
+      await wait(220);
       const config = modal?.querySelector('.mcp-config')?.textContent || '';
-      const toolsOk = text.includes('read_mindmap') && text.includes('list_sheets') && text.includes('create_topic') && text.includes('update_topic') && text.includes('move_topic') && text.includes('delete_topic');
+      const logsPanel = modal?.querySelector('.mcp-log-list, .mcp-log-empty');
+      const toolsOk = collapsedByDefault && expandedAll && text.includes('read_mindmap') && text.includes('list_sheets') && text.includes('search_topics') &&
+        text.includes('set_view') && text.includes('create_topic') && text.includes('update_topic') &&
+        text.includes('move_topic') && text.includes('delete_topic') && text.includes('create_outline') &&
+        text.includes('apply_template');
       const configOk = config.includes('"minmap"') && config.includes('--mcp') && config.includes('mcpServers');
       const copyBtn = modal?.querySelector('.mcp-copy');
       const writeSwitch = modal?.querySelector('.mcp-switch');
       const defaultOff = writeSwitch?.getAttribute('aria-checked') === 'false';
-      return adjacent && !!modal && toolsOk && configOk && !!copyBtn && !!writeSwitch && defaultOff ? 'ok' : JSON.stringify({ adjacent, modal: !!modal, toolsOk, configOk, copyBtn: !!copyBtn, writeSwitch: !!writeSwitch, defaultOff });
+      toolsTab?.click();
+      await wait(140);
+      toggleAllBtn()?.click();
+      await wait(140);
+      const collapsedAgain = (modal?.querySelectorAll('.mcp-tool-line').length || 0) === 0 && (toggleAllBtn()?.textContent || '').includes('全部展开');
+      return adjacent && !!modal && collapsedByDefault && expandedAll && collapsedAgain && toolsOk && configOk && !!logsPanel && !!copyBtn && !!writeSwitch && defaultOff ? 'ok' : JSON.stringify({ adjacent, modal: !!modal, collapsedByDefault, expandedAll, collapsedAgain, toolsOk, configOk, logsPanel: !!logsPanel, copyBtn: !!copyBtn, writeSwitch: !!writeSwitch, defaultOff });
     })()`)
     await sleep(150)
     await shot('1c-mcp-modal')
@@ -707,7 +727,7 @@ async function main() {
       return multiOk ? 'ok:multi-style-delete' : JSON.stringify({ selectedOk, multiLabel, styleOk, removed, restored, fallbackRoot });
     })()`)
 
-    // 6.4) 开发分支新功能：右键菜单、备注/链接/标签、节点形状、连线样式、支路配色、外框/概要/关系线、全部展开折叠、方向键微调、替换、属性面板
+    // 6.4) 开发分支新功能：右键菜单、备注/链接/标签、节点形状、连线样式、支路配色、外框/概要/关系线、全部展开折叠、鼠标拖动节点自由摆放（下级跟随）、替换、属性面板
     results.devFeatures = await js(`(async () => {
       const s = () => window.__xmindStore.getState();
       const wait = (ms) => new Promise(r => setTimeout(r, ms));
@@ -768,13 +788,57 @@ async function main() {
       if (comp && comp.children.length > 0 && !comp.collapsed) s().toggleCollapse(comp.id);
       await wait(180);
 
-      // 6) 方向键微调节点位置
-      s().selectTopic(child.id);
-      await wait(150);
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-      await wait(180);
-      c1 = find(rootOf(), child.id);
-      const nudgeOk = c1.offsetX === 8;
+      // 6) 鼠标拖动节点自由摆放：节点与下级子树一起跟随移动，方向键微调已移除
+      const hintText = document.querySelector('.map-hint')?.textContent || '';
+      const hintOk = !hintText.includes('方向键') && hintText.includes('拖动节点自由摆放');
+      document.querySelector('.canvas-controls button[title="适应画布"]')?.click();
+      await wait(350);
+      const dragTopic = child;
+      const descTopic = dragTopic.children && dragTopic.children[0];
+      const geo0 = window.__xmindLayout;
+      if (!geo0) return 'no-layout-hook';
+      const canvasRect = canvas.getBoundingClientRect();
+      const layout0 = geo0.layout;
+      const tr = geo0.transform;
+      const box0 = layout0.boxes.find(b => b.topic.id === dragTopic.id);
+      const descBox0 = descTopic ? layout0.boxes.find(b => b.topic.id === descTopic.id) : null;
+      if (!box0) return 'no-drag-box';
+      const startX = canvasRect.left + tr.x + (box0.x + box0.w / 2) * tr.k;
+      const startY = canvasRect.top + tr.y + (box0.y + box0.h / 2) * tr.k;
+      const isBlankPoint = (x, y) => !layout0.boxes.some(b => {
+        if (b.topic.id === dragTopic.id) return false;
+        const sx = canvasRect.left + tr.x + b.x * tr.k;
+        const sy = canvasRect.top + tr.y + b.y * tr.k;
+        return x >= sx - 12 && x <= sx + b.w * tr.k + 12 && y >= sy - 12 && y <= sy + b.h * tr.k + 12;
+      });
+      let dest = null;
+      for (let gy = canvasRect.top + 70; gy < canvasRect.bottom - 80 && !dest; gy += 36) {
+        for (let gx = canvasRect.left + 70; gx < canvasRect.right - 90; gx += 44) {
+          if (Math.hypot(gx - startX, gy - startY) < 100) continue;
+          if (isBlankPoint(gx, gy)) { dest = { x: gx, y: gy }; break; }
+        }
+      }
+      if (!dest) dest = { x: Math.min(canvasRect.right - 80, startX + 120), y: Math.min(canvasRect.bottom - 90, startY + 80) };
+      const mouse = (type, x, y) => canvas.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: x, clientY: y }));
+      mouse('mousedown', startX, startY);
+      await wait(40);
+      mouse('mousemove', (startX + dest.x) / 2, (startY + dest.y) / 2);
+      await wait(50);
+      mouse('mousemove', dest.x, dest.y);
+      await wait(120);
+      const previewBox = window.__xmindLayout.layout.boxes.find(b => b.topic.id === dragTopic.id);
+      const previewOk = !!previewBox && Math.hypot(previewBox.x - box0.x, previewBox.y - box0.y) > 40;
+      mouse('mouseup', dest.x, dest.y);
+      await wait(240);
+      const layoutAfter = window.__xmindLayout.layout;
+      const boxAfter = layoutAfter.boxes.find(b => b.topic.id === dragTopic.id);
+      const descBoxAfter = descTopic ? layoutAfter.boxes.find(b => b.topic.id === descTopic.id) : null;
+      const movedDx = boxAfter.x - box0.x;
+      const movedDy = boxAfter.y - box0.y;
+      const childFollow = !descBox0 || !descBoxAfter || (Math.abs((descBoxAfter.x - descBox0.x) - movedDx) < 1 && Math.abs((descBoxAfter.y - descBox0.y) - movedDy) < 1);
+      const draggedState = find(rootOf(), dragTopic.id);
+      const offsetMoved = Math.abs(draggedState.offsetX || 0) + Math.abs(draggedState.offsetY || 0) > 0;
+      const dragOk = hintOk && previewOk && Math.hypot(movedDx, movedDy) > 40 && offsetMoved && childFollow;
 
       // 7) 查找替换（替换当前命中节点的备注）
       const replaced = s().replaceText('smoke', 'replaced', child.id);
@@ -802,7 +866,7 @@ async function main() {
       await wait(120);
       const wheelOk = w1 !== w0 && s().wheelZoom === w0;
 
-      const summary = { menuOk, menuClosed, metaOk, styleOk, decorOk, collapsedOk, expandedOk, nudgeOk, replaceOk, panelOk, wheelOk };
+      const summary = { menuOk, menuClosed, metaOk, styleOk, decorOk, collapsedOk, expandedOk, hintOk, previewOk, offsetMoved, childFollow, dragOk, replaceOk, panelOk, wheelOk };
       const allOk = Object.values(summary).every(Boolean);
       return (allOk ? 'ok:' : 'bad:') + JSON.stringify(summary);
     })()`)
@@ -850,7 +914,7 @@ async function main() {
       const s0 = reopened.doc.sheets[0];
       const childRe = s0.root.children[0];
       const metaReOk = !!(childRe && childRe.note === 'replaced note' && childRe.href === 'https://example.com' && Array.isArray(childRe.labels) && childRe.labels.length === 2);
-      const styleReOk = !!(childRe && childRe.style && childRe.style.shape === 'pill' && childRe.offsetX === 8);
+      const styleReOk = !!(childRe && childRe.style && childRe.style.shape === 'pill' && ((childRe.offsetX || 0) !== 0 || (childRe.offsetY || 0) !== 0));
       const decorReOk = s0.edgeStyle === 'elbow' && (s0.relationships || []).length === 1 && (s0.boundaries || []).length === 1 && (s0.summaries || []).length === 1;
       const mindmapReOk = s0.structure === 'mindmap' && s0.edgeWidth === 3.2;
       const recent = await window.api.recentList();
@@ -1229,6 +1293,117 @@ async function main() {
       return (allOk ? 'ok:' : 'bad:') + JSON.stringify(out);
     })()`)
 
+    // 8.8) 预览批次功能：大纲/任务视图、筛选高亮、网格/专注、多选拖动、历史快照
+    results.previewFeatures = await js(`(async () => {
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const s = () => window.__xmindStore.getState();
+      const findId = (t, id) => { if (t.id === id) return t; for (const c of t.children || []) { const r = findId(c, id); if (r) return r; } return null; };
+      const rootOf = () => { const st = s(); return st.doc.sheets.find(x => x.id === st.doc.activeSheetId).root; };
+      const ctlButtons = () => [...document.querySelectorAll('.canvas-controls button')];
+      const ctlLabels = ctlButtons().map(b => (b.textContent || b.title || '').replace(/\\s+/g, ' ').trim());
+      const out = {};
+      out.controls = ['自动布局', '缩略图', '大纲', '专注'].every(t => ctlLabels.some(c => c.includes(t))) &&
+        !ctlLabels.some(c => c === '网格' || c.includes('筛选'));
+      out.minimap = !!document.querySelector('.minimap');
+
+      // 大纲 / 任务面板：大纲默认收起，可逐级展开/收起
+      ctlButtons().find(b => (b.textContent || '').trim() === '大纲')?.click();
+      await wait(260);
+      const panel = document.querySelector('.outline-panel');
+      out.outlinePanel = !!panel && !!panel.querySelector('.outline-row');
+      const collapsedRows = panel ? panel.querySelectorAll('.outline-row').length : 0;
+      panel?.querySelector('.outline-toggle:not(.placeholder)')?.click();
+      await wait(180);
+      const expandedRows = panel ? panel.querySelectorAll('.outline-row').length : 0;
+      panel?.querySelector('.outline-toggle:not(.placeholder)')?.click();
+      await wait(160);
+      const recollapsedRows = panel ? panel.querySelectorAll('.outline-row').length : 0;
+      out.outlineCollapse = collapsedRows === 1 && expandedRows > 1 && recollapsedRows === 1;
+      const tabs = panel ? [...panel.querySelectorAll('.outline-tabs button')] : [];
+      tabs.find(b => (b.textContent || '').includes('任务'))?.click();
+      await wait(220);
+      out.taskTab = !!panel && !!panel.querySelector('.task-summary') && !!panel.querySelector('.task-filters');
+      panel?.querySelector('.outline-close')?.click();
+      await wait(160);
+      out.outlineClosed = !document.querySelector('.outline-panel');
+
+      // 专注模式
+      const focusBtn = ctlButtons().find(b => (b.textContent || '').trim() === '专注');
+      focusBtn?.click(); await wait(160);
+      out.focusOn = s().focusMode && !!document.querySelector('.app.focus-mode');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(160);
+      out.focusOff = !s().focusMode && !document.querySelector('.app.focus-mode');
+
+      // 多选拖动（一次撤销）与恢复自动布局
+      const st0 = s();
+      const root0 = rootOf();
+      const ids = root0.children.slice(0, 2).map(c => c.id);
+      const offsetOf = (id) => { const t = findId(rootOf(), id); return t ? [t.offsetX || 0, t.offsetY || 0] : [0, 0]; };
+      const beforeOffsets = ids.map(id => offsetOf(id));
+      if (ids.length === 2) {
+        s().selectTopics(ids, ids[0]);
+        await wait(80);
+        s().moveTopicsOffset(ids, 44, 32);
+        await wait(160);
+        const movedState = s();
+        const moved = ids.every((id, i) => {
+          const cur = offsetOf(id);
+          return cur[0] === beforeOffsets[i][0] + 44 && cur[1] === beforeOffsets[i][1] + 32;
+        });
+        out.multiSelectDrag = movedState.selectedIds.length === 2 && moved;
+        s().undo();
+        await wait(160);
+        const undone = ids.every((id, i) => {
+          const cur = offsetOf(id);
+          return cur[0] === beforeOffsets[i][0] && cur[1] === beforeOffsets[i][1];
+        });
+        out.multiDragUndo = undone;
+        s().moveTopicsOffset(ids, 20, 20);
+        await wait(120);
+        s().resetAllOffsets();
+        await wait(160);
+        out.resetLayout = ids.every(id => { const t = findId(rootOf(), id); return !!t && !(t.offsetX || 0) && !(t.offsetY || 0); });
+      } else {
+        out.multiSelectDrag = false; out.multiDragUndo = false; out.resetLayout = false;
+      }
+
+      // 在中心主题外新建中心主题：独立渲染为 depth 0 且按指定坐标摆放，可撤销
+      const rootBoxCount = () => (window.__xmindLayout?.layout.boxes || []).filter(b => b.depth === 0).length;
+      const n0 = rootBoxCount();
+      const centerId = s().addCenterTopic(400, 120, '第二中心');
+      await wait(240);
+      const rootBoxes = (window.__xmindLayout?.layout.boxes || []).filter(b => b.depth === 0);
+      const nb = rootBoxes.find(b => b.topic.id === centerId);
+      out.centerTopic = !!centerId && rootBoxes.length === n0 + 1 && !!nb && !!nb.topic.floatingCenter && Math.abs(nb.x - 400) < 2 && Math.abs(nb.y - 120) < 2;
+      s().undo();
+      await wait(200);
+      out.centerTopicUndo = rootBoxCount() === n0;
+
+      // 历史快照：立即创建 -> 列表 -> 恢复为新标签页
+      await s().saveSnapshotNow();
+      await wait(400);
+      const snaps = await window.api.snapshotList();
+      const beforeTabIds = s().tabs.map(t => t.id);
+      out.snapshotSaved = snaps.length > 0 && s().snapshots.length > 0;
+      const restored = snaps.length > 0 ? await s().restoreSnapshot(snaps[0].id) : false;
+      await wait(360);
+      const afterRestore = s();
+      const addedTabs = afterRestore.tabs.filter(t => !beforeTabIds.includes(t.id));
+      out.snapshotRestore = restored && snaps.length > 0 &&
+        addedTabs.length === (snaps[0].tabCount || 1) && !!afterRestore.dirty;
+      for (const t of addedTabs) {
+        const cur = s();
+        const tabs2 = cur.tabs.map(x => x.id === t.id ? { ...x, dirty: false } : x);
+        window.__xmindStore.setState({ dirty: cur.activeTabId === t.id ? false : cur.dirty, tabs: tabs2 });
+        await s().closeTab(t.id);
+        await wait(240);
+      }
+      delete out._;
+      const allOk = Object.values(out).every(Boolean);
+      return (allOk ? 'ok:' : 'bad:') + JSON.stringify(out);
+    })()`)
+
     // 9.5) 在线更新检查（GitHub Releases Atom 源）与非法下载地址拦截
     results.checkUpdate = await js(`(async () => {
       const hasBtn = !!document.querySelector('.update-check-btn');
@@ -1566,7 +1741,7 @@ async function main() {
         const res = spawnSync(exePath, ['--mcp'], {
           input: lines.map((l) => JSON.stringify(l)).join('\n') + '\n',
           encoding: 'utf8',
-          env: { ...process.env, MIND_XMIND_USER_DATA: userData },
+          env: { ...process.env, MINMAP_USER_DATA: userData },
           timeout: 25000,
         })
         const out = (res.stdout || '')
@@ -1658,6 +1833,61 @@ async function main() {
       const ok = deniedOk && createdOk && updateOk && moveOk && stateOk && deleteOk && deniedAgainOk
       return ok ? 'ok' : JSON.stringify({ deniedOk, createdOk, updateOk, moveOk, stateOk, deleteOk, deniedAgainOk, si })
     })()
+
+    // MCP 面板「AI 连接与调用」Tab 能读取到持久化的调用记录
+    results.mcpPanelLogs = await js(`(async () => {
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      document.querySelector('.titlebar .mcp-btn')?.click();
+      await wait(260);
+      const logsTab = [...document.querySelectorAll('.mcp-tabs button')].find(b => (b.textContent || '').includes('AI 连接与调用'));
+      logsTab?.click();
+      await wait(450);
+      const modal = document.querySelector('.mcp-modal');
+      const rows = modal ? modal.querySelectorAll('.mcp-log-row').length : 0;
+      const text = modal?.textContent || '';
+      const ok = rows > 0 && text.includes('AI 连接') && text.includes('create_topic');
+      document.querySelector('.mcp-modal .mcp-close')?.click();
+      await wait(160);
+      return ok ? 'ok' : JSON.stringify({ rows, hasConnect: text.includes('AI 连接'), hasCreate: text.includes('create_topic') });
+    })()`)
+
+    // 标签页鼠标拖拽排序（WebView2 下用鼠标事件实现）
+    results.tabDragReorder = await js(`(async () => {
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const s = () => window.__xmindStore.getState();
+      if (!s().hasDoc) { await s().newDoc(); await wait(300); }
+      await s().newDoc(); await wait(260);
+      await s().newDoc(); await wait(260);
+      const before = s().tabs.map(t => t.id);
+      const els = [...document.querySelectorAll('.doc-tabs .doc-tab')];
+      if (els.length < 3) return 'few-tabs:' + els.length;
+      const from = els[0], to = els[els.length - 1];
+      const fr = from.getBoundingClientRect(), tr = to.getBoundingClientRect();
+      const sx = fr.left + fr.width / 2, sy = fr.top + fr.height / 2;
+      const tx = tr.left + tr.width - 4, ty = tr.top + tr.height / 2;
+      from.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: sx, clientY: sy }));
+      await wait(50);
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, button: 0, clientX: sx + 15, clientY: sy }));
+      await wait(80);
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, button: 0, clientX: tx, clientY: ty }));
+      await wait(120);
+      const targetShown = !!document.querySelector('.doc-tab.tab-drop-target');
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: tx, clientY: ty }));
+      await wait(300);
+      const after = s().tabs.map(t => t.id);
+      const expected = [...before.slice(1), before[0]];
+      const reordered = JSON.stringify(after) === JSON.stringify(expected);
+      for (const t of s().tabs) {
+        if (!t.path) {
+          const cur = s();
+          const tabs2 = cur.tabs.map(x => x.id === t.id ? { ...x, dirty: false } : x);
+          window.__xmindStore.setState({ dirty: cur.activeTabId === t.id ? false : cur.dirty, tabs: tabs2 });
+          await s().closeTab(t.id);
+          await wait(220);
+        }
+      }
+      return reordered && targetShown ? 'ok' : JSON.stringify({ before, after, expected, targetShown });
+    })()`)
 
     console.log('SMOKE_RESULTS ' + JSON.stringify(results, null, 2))
     const failed = Object.entries(results).filter(([, v]) => {

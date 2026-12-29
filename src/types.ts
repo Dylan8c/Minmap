@@ -78,9 +78,11 @@ export interface Topic {
   attachments?: TopicAttachment[]
   /** 手动调整的节点宽度（px），缺省按内容自动 */
   width?: number
-  /** 手动位置偏移（方向键微调），单位 px */
+  /** 手动拖动后的位置偏移（px），其下级节点会随布局一起跟随 */
   offsetX?: number
   offsetY?: number
+  /** 独立的中心主题（可自由摆放在主中心主题之外）；此时 offsetX/offsetY 为其根节点左上角的世界坐标 */
+  floatingCenter?: boolean
 }
 
 export interface Relationship {
@@ -220,6 +222,14 @@ export interface McpSettings {
   allowWrite: boolean
 }
 
+/** MCP 调用记录（AI 连接 / 工具调用详情，由 --mcp 进程写入本地） */
+export interface McpCallLog {
+  time: number
+  tool: string
+  ok: boolean
+  detail: string
+}
+
 /** 单个已打开文档的标签页状态 */
 export interface DocTab {
   id: string
@@ -247,6 +257,46 @@ export interface Draft {
   activeTabId?: string | null
 }
 
+/** 本地自动保存的历史快照元信息 */
+export interface SnapshotMeta {
+  id: string
+  time: number
+  label: string
+  tabCount: number
+  sheetCount: number
+  nodeCount: number
+}
+
+/** 快照中保存的单个标签页内容 */
+export interface SnapshotTab {
+  id?: string
+  path: string | null
+  fileLabel: string
+  dirty?: boolean
+  doc: MapDoc
+}
+
+/** 快照写入 payload */
+export interface SnapshotPayload {
+  tabs: SnapshotTab[]
+  activeTabId: string | null
+}
+
+/** 读取到的完整快照内容 */
+export interface SnapshotData extends SnapshotPayload, SnapshotMeta {}
+
+/** 历史快照存储位置设置 */
+export interface SnapshotSettings {
+  /** 用户自定义目录；null 表示使用默认目录 */
+  snapshotDir: string | null
+  /** 当前实际生效的快照目录 */
+  effectiveDir: string
+  /** 默认目录（应用数据目录下 snapshots） */
+  defaultDir: string
+  /** 是否使用自定义目录 */
+  custom: boolean
+}
+
 declare global {
   interface Window {
     api: {
@@ -272,6 +322,15 @@ declare global {
       recentRemove(filePath: string): Promise<RecentItem[]>
       draftGet(): Promise<Draft | null>
       draftSave(draft: Draft): Promise<boolean>
+      /** 保存一条自动历史快照 */
+      snapshotSave(payload: SnapshotPayload): Promise<SnapshotMeta | null>
+      /** 列出本地历史快照（按时间倒序） */
+      snapshotList(): Promise<SnapshotMeta[]>
+      /** 读取指定快照的完整内容 */
+      snapshotGet(id: string): Promise<SnapshotData | null>
+      snapshotSettings(): Promise<SnapshotSettings | null>
+      snapshotChooseDir(): Promise<SnapshotSettings | null>
+      snapshotResetDir(): Promise<SnapshotSettings | null>
       openUrl(url: string): Promise<boolean>
       takeLaunchFile(): Promise<string | null>
       legacyFolderInfo(): Promise<LegacyFolderInfo | null>
@@ -289,6 +348,8 @@ declare global {
       mcpGetSettings(): Promise<McpSettings>
       /** 设置 MCP 写入权限开关（持久化到本地，命令行 MCP 进程即时生效） */
       mcpSetSettings(allowWrite: boolean): Promise<McpSettings>
+      /** 读取最近 MCP 连接与工具调用记录 */
+      mcpCallLog(): Promise<McpCallLog[]>
       /** 回传应用侧执行写工具的结果 */
       mcpRespond(id: string, ok: boolean, text: string | null, error: string | null): Promise<void>
     }

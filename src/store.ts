@@ -8,6 +8,7 @@ import type {
   MapDoc,
   RecentItem,
   Sheet,
+  SnapshotMeta,
   ThemeName,
   Topic,
   TopicAttachment,
@@ -39,6 +40,8 @@ import { parseMarkdownOutline, parseOpmlOutline } from './lib/markdown'
 const PREFS_KEY = 'minmap-prefs'
 const HISTORY_LIMIT = 80
 const AUTOSAVE_INTERVAL = 45000
+/** 自动历史快照最短间隔：文档有变化时最多每分钟生成一份本地快照 */
+const SNAPSHOT_INTERVAL = 60000
 
 interface Prefs {
   theme: ThemeName
@@ -127,6 +130,8 @@ let autoSaving = false
 let autoSaveRequested = false
 let lastAutoSaveError: string | null = null
 let saveQueue: Promise<void> = Promise.resolve()
+let lastSnapshotAt = 0
+let lastSnapshotSig = ''
 
 /** 所有写回 .xmind 的操作串行执行，避免自动保存与手动保存同时覆盖同一文件 */
 function enqueueSave<T>(task: () => Promise<T>): Promise<T> {
@@ -231,6 +236,9 @@ interface AppState {
   theme: ThemeName
   wheelZoom: boolean
   autoSave: boolean
+  focusMode: boolean
+  /** 本地自动保存的历史快照列表 */
+  snapshots: SnapshotMeta[]
   lastAutoSave: number | null
   /** 最近一次自动保存失败原因（成功后清空） */
   autoSaveError: string | null
@@ -260,6 +268,10 @@ interface AppState {
   setTheme(theme: ThemeName): void
   setWheelZoom(on: boolean): void
   setAutoSave(on: boolean): void
+  toggleFocusMode(on?: boolean): void
+  refreshSnapshots(): Promise<void>
+  saveSnapshotNow(): Promise<void>
+  restoreSnapshot(id: string): Promise<boolean>
   dismissNotice(): void
   toggleSidebar(): void
 
@@ -276,6 +288,7 @@ interface AppState {
   closeDoc(): Promise<void>
   closeTab(id: string): Promise<void>
   switchTab(id: string): void
+  reorderTabs(fromId: string, toId: string): void
   openFromDialog(): Promise<void>
   openPath(filePath: string): Promise<void>
   save(saveAs?: boolean): Promise<boolean>
@@ -286,6 +299,8 @@ interface AppState {
   redo(): void
 
   selectTopic(id: string): void
+  /** 直接设置多选节点集合（框选使用） */
+  selectTopics(ids: string[], primary?: string): void
   /** Ctrl/Cmd+点击：切换节点是否加入多选 */
   toggleTopicSelection(id: string): void
   /** 批量设置节点样式（支持按节点深度动态计算补丁） */
@@ -297,8 +312,12 @@ interface AppState {
   setTopicsIcon(ids: string[], icon: string | null): void
   /** 批量删除节点（自动过滤根节点与已被祖先覆盖的节点，并清理相关装饰） */
   deleteTopics(ids: string[]): void
-  /** 批量微调节点位置 */
-  nudgeTopics(ids: string[], dx: number, dy: number): void
+  /** 设置节点的手动位置偏移（px，用于拖动节点自由摆放，下级一起跟随） */
+  setTopicOffset(id: string, x: number, y: number): void
+  /** 批量按位移量移动节点（多选拖动，一次撤销） */
+  moveTopicsOffset(ids: string[], dx: number, dy: number): void
+  /** 清除整张画布所有手动位置，恢复自动布局 */
+  resetAllOffsets(): void
   /** 展开目标节点的所有折叠祖先并选中它（搜索定位用，不标记文档为已修改） */
   revealTopic(id: string): void
   requestEdit(id: string): void
@@ -320,14 +339,19 @@ interface AppState {
   collapseAll(): void
   addChild(parentId: string | null, title: string): string | null
   addSibling(id: string, title: string): string | null
+  /** 在主中心主题之外新建一个独立中心主题（offsetX/offsetY 为其根节点左上角世界坐标） */
+  addCenterTopic(offsetX: number, offsetY: number, title?: string): string | null
   renameTopic(id: string, title: string): void
+  /** 在指定父节点下插入整棵子树（MCP 批量大纲写入，一次撤销） */
+  insertSubtree(parentId: string, root: Topic): string | null
+  /** 把模板作为一个新画布加入当前文档 */
+  addSheetFromTemplate(templateId: string): string | null
   deleteTopic(id: string): void
   toggleCollapse(id: string): void
   setTopicStyle(id: string, patch: Partial<TopicStyle> | null): void
   /** 提交节点宽度；传 null 恢复按内容自动 */
   setTopicWidth(id: string, width: number | null): void
   setBranchColor(topicId: string, color: string | undefined): void
-  nudgeTopic(id: string, dx: number, dy: number): void
   resetTopicOffset(id: string): void
   moveTopic(id: string, newParentId: string): boolean
   moveTopicTo(id: string, targetId: string, position: DropPosition): boolean
@@ -467,6 +491,37 @@ export const useStore = create<AppState>((set, get) => {
     }
   }
 
+  const buildSnapshotPayload = () => {
+    const s = get()
+    return {
+      tabs: s.tabs.map((t) => ({
+        id: t.id,
+        path: t.path,
+        fileLabel: t.fileLabel,
+        dirty: t.dirty,
+        doc: t.doc,
+      })),
+      activeTabId: s.activeTabId,
+    }
+  }
+
+  /** 文档有变化时按固定间隔写入一条本地历史快照 */
+  const maybeSnapshot = () => {
+    const s = get()
+    if (!s.hasDoc || s.tabs.length === 0) return
+    const now = Date.now()
+    if (now - lastSnapshotAt < SNAPSHOT_INTERVAL) return
+    const payload = buildSnapshotPayload()
+    const sig = JSON.stringify(payload)
+    if (sig === lastSnapshotSig) return
+    lastSnapshotAt = now
+    lastSnapshotSig = sig
+    void window.api.snapshotSave(payload).then((meta) => {
+      if (!meta) return
+      set((cur) => ({ snapshots: [meta, ...cur.snapshots.filter((x) => x.id !== meta.id)].slice(0, 20) }))
+    })
+  }
+
   const scheduleDraft = () => {
     if (draftTimer) clearTimeout(draftTimer)
     draftTimer = setTimeout(() => {
@@ -484,6 +539,7 @@ export const useStore = create<AppState>((set, get) => {
         activeTabId: s.activeTabId,
       }
       window.api.draftSave(draft)
+      maybeSnapshot()
     }, 300)
     const s = get()
     if (s.autoSave && s.tabs.some((t) => t.dirty && t.path)) scheduleAutoSaveSoon()
@@ -621,6 +677,8 @@ export const useStore = create<AppState>((set, get) => {
     theme: 'classic',
     wheelZoom: false,
     autoSave: true,
+    focusMode: false,
+    snapshots: [],
     lastAutoSave: null,
     autoSaveError: null,
     notice: null,
@@ -727,6 +785,63 @@ export const useStore = create<AppState>((set, get) => {
       configureAutoSave(on)
       savePrefs()
       if (on && get().tabs.some((t) => t.dirty && t.path)) scheduleAutoSaveSoon()
+    },
+
+    toggleFocusMode(on) {
+      set((s) => ({ focusMode: on === undefined ? !s.focusMode : on }))
+    },
+
+    async refreshSnapshots() {
+      const snapshots = await window.api.snapshotList()
+      set({ snapshots })
+    },
+
+    async saveSnapshotNow() {
+      const s = get()
+      if (!s.hasDoc || s.tabs.length === 0) return
+      const payload = buildSnapshotPayload()
+      const sig = JSON.stringify(payload)
+      if (sig === lastSnapshotSig) return
+      const meta = await window.api.snapshotSave(payload)
+      if (!meta) return
+      lastSnapshotAt = Date.now()
+      lastSnapshotSig = sig
+      const snapshots = await window.api.snapshotList()
+      set({ snapshots })
+    },
+
+    async restoreSnapshot(id) {
+      const data = await window.api.snapshotGet(id)
+      if (!data || !Array.isArray(data.tabs) || data.tabs.length === 0) return false
+      let activeRestored: DocTab | null = null
+      const restored: DocTab[] = []
+      for (const t of data.tabs) {
+        if (!t || !t.doc) continue
+        const doc = normalizeDoc(structuredClone(t.doc))
+        const sel = normalizeSelection(doc, undefined, null)
+        const tab: DocTab = {
+          id: newTabId(),
+          doc,
+          path: t.path ?? null,
+          fileLabel: t.fileLabel || '未命名',
+          // 快照内容可能未写入原文件，恢复后标记为已修改，避免误以为已保存
+          dirty: true,
+          selectedId: sel.selectedId,
+          selectedIds: sel.selectedIds,
+          past: [],
+          future: [],
+        }
+        restored.push(tab)
+        if (t.id && t.id === data.activeTabId) activeRestored = tab
+      }
+      if (!restored.length) return false
+      const cur = get()
+      const tabs = cur.hasDoc && cur.tabs.length > 0 ? [...cur.tabs, ...restored] : restored
+      activateTab(activeRestored || restored[0], tabs, {
+        notice: `已从历史快照恢复 ${restored.length} 个标签页（标记为未保存，确认后请手动保存）`,
+        viewNonce: Date.now(),
+      })
+      return true
     },
 
     dismissNotice() {
@@ -852,6 +967,19 @@ export const useStore = create<AppState>((set, get) => {
       scheduleDraft()
     },
 
+    reorderTabs(fromId, toId) {
+      const cur = get()
+      if (fromId === toId) return
+      const from = cur.tabs.findIndex((t) => t.id === fromId)
+      const to = cur.tabs.findIndex((t) => t.id === toId)
+      if (from < 0 || to < 0) return
+      const next = [...cur.tabs]
+      const [moved] = next.splice(from, 1)
+      next.splice(to, 0, moved)
+      set({ tabs: next })
+      scheduleDraft()
+    },
+
     async openFromDialog() {
       if (!(await ensureSaved())) return
       const res = await window.api.openXmindDialog()
@@ -965,6 +1093,16 @@ export const useStore = create<AppState>((set, get) => {
 
     selectTopic(id) {
       patchActive({ selectedId: id, selectedIds: [id] })
+    },
+
+    selectTopics(ids, primary) {
+      const cur = get()
+      if (!cur.hasDoc) return
+      const sheet = getActiveSheet(cur.doc)
+      const valid = Array.from(new Set(ids)).filter((id) => !!findTopic(sheet.root, id))
+      if (!valid.length) return
+      const p = primary && valid.includes(primary) ? primary : valid[0]
+      patchActive({ selectedId: p, selectedIds: valid })
     },
 
     toggleTopicSelection(id) {
@@ -1273,7 +1411,19 @@ export const useStore = create<AppState>((set, get) => {
       const doc = cloneDoc(get().doc)
       const sheet = getActiveSheet(doc)
       const parent = findParent(sheet.root, id)
-      const topic = createTopic(title.trim() || '新主题')
+      const target = findTopic(sheet.root, id)
+      // 额外中心主题的同级节点也应是中心主题，放在其下方并略微错开
+      const makeCenter = !!target?.floatingCenter
+      const topic = createTopic(
+        title.trim() || (makeCenter ? '中心主题' : '新主题'),
+        makeCenter
+          ? {
+              floatingCenter: true,
+              offsetX: target?.offsetX || 0,
+              offsetY: (target?.offsetY || 0) + 160,
+            }
+          : {},
+      )
       if (!parent) {
         sheet.root.children.push(topic)
         sheet.root.collapsed = false
@@ -1282,6 +1432,21 @@ export const useStore = create<AppState>((set, get) => {
       }
       const idx = parent.children.findIndex((c) => c.id === id)
       parent.children.splice(idx + 1, 0, topic)
+      commit(doc, topic.id)
+      return topic.id
+    },
+
+    addCenterTopic(offsetX, offsetY, title) {
+      if (!get().hasDoc) return null
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const topic = createTopic(title?.trim() || '中心主题', {
+        floatingCenter: true,
+        offsetX: Math.round(offsetX),
+        offsetY: Math.round(offsetY),
+      })
+      sheet.root.children.push(topic)
+      sheet.root.collapsed = false
       commit(doc, topic.id)
       return topic.id
     },
@@ -1295,6 +1460,43 @@ export const useStore = create<AppState>((set, get) => {
       if (!topic) return
       topic.title = text
       commit(doc, id)
+    },
+
+    insertSubtree(parentId, root) {
+      const cur = get()
+      if (!cur.hasDoc || !root) return null
+      const doc = cloneDoc(cur.doc)
+      const sheet = getActiveSheet(doc)
+      const parent = findTopic(sheet.root, parentId) || sheet.root
+      const subtree = structuredClone(root)
+      parent.children.push(subtree)
+      parent.collapsed = false
+      commit(doc, subtree.id)
+      return subtree.id
+    },
+
+    addSheetFromTemplate(templateId) {
+      const cur = get()
+      if (!cur.hasDoc) return null
+      const built = buildDocFromTemplate(templateId)
+      const source = built.sheets[0]
+      if (!source) return null
+      const doc = cloneDoc(cur.doc)
+      const sheet = structuredClone(source)
+      sheet.id = uid()
+      const baseTitle = sheet.title || '画布'
+      let title = baseTitle
+      let seq = 2
+      while (doc.sheets.some((s) => s.title === title)) {
+        title = `${baseTitle} ${seq}`
+        seq++
+      }
+      sheet.title = title
+      doc.sheets.push(sheet)
+      doc.activeSheetId = sheet.id
+      commit(doc, sheet.root.id)
+      set({ viewNonce: Date.now() })
+      return title
     },
 
     deleteTopic(id) {
@@ -1440,14 +1642,15 @@ export const useStore = create<AppState>((set, get) => {
       commit(doc, topicId)
     },
 
-    nudgeTopic(id, dx, dy) {
+    setTopicOffset(id, x, y) {
       if (!get().hasDoc) return
       const doc = cloneDoc(get().doc)
       const sheet = getActiveSheet(doc)
       const topic = findTopic(sheet.root, id)
       if (!topic) return
-      const ox = Math.round((topic.offsetX || 0) + dx)
-      const oy = Math.round((topic.offsetY || 0) + dy)
+      const ox = Math.round(x)
+      const oy = Math.round(y)
+      if ((topic.offsetX || 0) === ox && (topic.offsetY || 0) === oy) return
       if (ox === 0) delete topic.offsetX
       else topic.offsetX = ox
       if (oy === 0) delete topic.offsetY
@@ -1455,26 +1658,35 @@ export const useStore = create<AppState>((set, get) => {
       commit(doc, id)
     },
 
-    nudgeTopics(ids, dx, dy) {
+    moveTopicsOffset(ids, dx, dy) {
       const cur = get()
       if (!cur.hasDoc) return
       const doc = cloneDoc(cur.doc)
       const sheet = getActiveSheet(doc)
-      const targetSet = new Set(ids)
-      let changed = false
-      const apply = (t: Topic) => {
-        if (targetSet.has(t.id)) {
-          const ox = Math.round((t.offsetX || 0) + dx)
-          const oy = Math.round((t.offsetY || 0) + dy)
-          if (ox === 0) delete t.offsetX
-          else t.offsetX = ox
-          if (oy === 0) delete t.offsetY
-          else t.offsetY = oy
-          changed = true
+      const topics: Topic[] = []
+      const seen = new Set<string>()
+      for (const id of ids) {
+        if (id === sheet.root.id || seen.has(id)) continue
+        const t = findTopic(sheet.root, id)
+        if (t) {
+          seen.add(id)
+          topics.push(t)
         }
-        t.children.forEach(apply)
       }
-      apply(sheet.root)
+      if (!topics.length) return
+      // 同时选中父节点和子节点时，只移动最上层节点，避免位移叠加
+      const top = topics.filter((t) => !topics.some((other) => other !== t && isDescendant(other, t.id)))
+      let changed = false
+      for (const t of top) {
+        const ox = Math.round((t.offsetX || 0) + dx)
+        const oy = Math.round((t.offsetY || 0) + dy)
+        if (ox === (t.offsetX || 0) && oy === (t.offsetY || 0)) continue
+        changed = true
+        if (ox === 0) delete t.offsetX
+        else t.offsetX = ox
+        if (oy === 0) delete t.offsetY
+        else t.offsetY = oy
+      }
       if (!changed) return
       const sel = normalizeSelection(doc, cur.selectedIds, cur.selectedId)
       commit(doc, sel.selectedId, true, sel.selectedIds)
@@ -1485,9 +1697,34 @@ export const useStore = create<AppState>((set, get) => {
       const sheet = getActiveSheet(doc)
       const topic = findTopic(sheet.root, id)
       if (!topic) return
-      delete topic.offsetX
-      delete topic.offsetY
+      let changed = false
+      const clear = (t: Topic) => {
+        if (t.offsetX !== undefined || t.offsetY !== undefined) changed = true
+        delete t.offsetX
+        delete t.offsetY
+        t.children.forEach(clear)
+      }
+      clear(topic)
+      if (!changed) return
       commit(doc, id)
+    },
+
+    resetAllOffsets() {
+      const cur = get()
+      if (!cur.hasDoc) return
+      const doc = cloneDoc(cur.doc)
+      const sheet = getActiveSheet(doc)
+      let changed = false
+      const clear = (t: Topic) => {
+        if (t.offsetX !== undefined || t.offsetY !== undefined) changed = true
+        delete t.offsetX
+        delete t.offsetY
+        t.children.forEach(clear)
+      }
+      clear(sheet.root)
+      if (!changed) return
+      commit(doc, cur.selectedId, true, cur.selectedIds)
+      set({ viewNonce: Date.now() })
     },
 
     moveTopic(id, newParentId) {
@@ -1507,7 +1744,13 @@ export const useStore = create<AppState>((set, get) => {
       const isRootTarget = target.id === sheet.root.id
       const pos: DropPosition = isRootTarget ? 'child' : position
 
+      const wasFloating = !!topic.floatingCenter
       if (pos === 'child') {
+        if (wasFloating) {
+          delete topic.floatingCenter
+          delete topic.offsetX
+          delete topic.offsetY
+        }
         oldParent.children = oldParent.children.filter((c) => c.id !== id)
         target.children.push(topic)
         target.collapsed = false
@@ -1521,6 +1764,13 @@ export const useStore = create<AppState>((set, get) => {
       oldParent.children = oldParent.children.filter((c) => c.id !== id)
       const idx = parent.children.findIndex((c) => c.id === targetId)
       if (idx < 0) return false
+      // 在额外中心主题前后同级排序时保持中心主题身份；否则视为普通节点并清除自由坐标
+      const keepCenter = wasFloating && parent.id === sheet.root.id && !!target.floatingCenter
+      if (wasFloating && !keepCenter) {
+        delete topic.floatingCenter
+        delete topic.offsetX
+        delete topic.offsetY
+      }
       parent.children.splice(pos === 'before' ? idx : idx + 1, 0, topic)
       commit(doc, id)
       set({ focusNonce: Date.now() })

@@ -337,6 +337,119 @@ fn draft_save(state: State<'_, AppStore>, draft: Value) -> Result<(), String> {
     Ok(())
 }
 
+fn store_dir(state: &State<'_, AppStore>) -> PathBuf {
+    state.path.parent().map(Path::to_path_buf).unwrap_or_default()
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir_recursive(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// 旧版本应用标识符；首次启动新版时自动迁移本地数据到 com.minmap.desktop
+const LEGACY_APP_IDENTIFIER: &str = "com.xmindeditor.desktop";
+
+fn migrate_legacy_data_dir(new_dir: &Path, old_dir: &Path) {
+    if new_dir == old_dir || !old_dir.is_dir() {
+        return;
+    }
+    let marker = new_dir.join(".migrated-legacy-data");
+    if marker.exists() || new_dir.join("store.json").exists() {
+        return;
+    }
+    if std::fs::create_dir_all(new_dir).is_err() {
+        return;
+    }
+    for name in [
+        "store.json",
+        "mcp-settings.json",
+        "storage-settings.json",
+        "mcp-calls.json",
+    ] {
+        let src = old_dir.join(name);
+        let dst = new_dir.join(name);
+        if src.is_file() && !dst.exists() {
+            let _ = std::fs::copy(&src, &dst);
+        }
+    }
+    let old_snaps = old_dir.join("snapshots");
+    let new_snaps = new_dir.join("snapshots");
+    if old_snaps.is_dir() && !new_snaps.exists() {
+        let _ = copy_dir_recursive(&old_snaps, &new_snaps);
+    }
+    let _ = std::fs::write(&marker, "migrated");
+}
+
+/// 保存一条自动历史快照（payload 含 tabs 与 activeTabId）
+#[tauri::command]
+fn snapshot_save(
+    state: State<'_, AppStore>,
+    payload: Value,
+) -> Result<store::SnapshotMeta, String> {
+    let suffix = uuid::Uuid::new_v4().to_string();
+    store::save_snapshot(&store_dir(&state), &payload, now_ms(), &suffix[..8])
+}
+
+#[tauri::command]
+fn snapshot_list(state: State<'_, AppStore>) -> Vec<store::SnapshotMeta> {
+    store::list_snapshots(&store_dir(&state))
+}
+
+#[tauri::command]
+fn snapshot_get(state: State<'_, AppStore>, id: String) -> Result<Value, String> {
+    store::read_snapshot(&store_dir(&state), &id)
+}
+
+#[tauri::command]
+fn snapshot_settings(state: State<'_, AppStore>) -> store::SnapshotSettingsInfo {
+    store::snapshot_settings_info(&store_dir(&state))
+}
+
+fn pick_folder_blocking(app: &tauri::AppHandle, start: Option<PathBuf>) -> Option<PathBuf> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut builder = app.dialog().file();
+    if let Some(dir) = start {
+        if dir.exists() {
+            builder = builder.set_directory(dir);
+        }
+    }
+    builder.pick_folder(move |fp| {
+        let _ = tx.send(fp);
+    });
+    let picked = rx.recv().ok().flatten()?;
+    picked.into_path().ok()
+}
+
+/// 让用户选择新的历史快照存储目录（选择后立即持久化并生效）
+#[tauri::command]
+async fn snapshot_choose_dir(
+    app: tauri::AppHandle,
+    state: State<'_, AppStore>,
+) -> Result<Option<store::SnapshotSettingsInfo>, String> {
+    let base = store_dir(&state);
+    let start = store::snapshot_settings_info(&base).effective_dir;
+    let Some(dir) = pick_folder_blocking(&app, Some(PathBuf::from(start))) else {
+        return Ok(None);
+    };
+    let info = store::set_snapshot_dir(&base, Some(dir.to_string_lossy().to_string()))?;
+    Ok(Some(info))
+}
+
+#[tauri::command]
+fn snapshot_reset_dir(state: State<'_, AppStore>) -> Result<store::SnapshotSettingsInfo, String> {
+    store::set_snapshot_dir(&store_dir(&state), None)
+}
+
 /// 检查 GitHub Latest Release 是否有新版本
 /// 记录最近一次确认到的最新 Release 版本（只升不降，回退安装不会把缓存版本降级）
 fn remember_latest_version(state: &State<'_, AppStore>, version: &str) {
@@ -594,6 +707,12 @@ fn mcp_set_settings(
 }
 
 #[tauri::command]
+fn mcp_call_log(state: State<'_, AppStore>) -> Vec<mcp::McpCallLog> {
+    let dir = state.path.parent().map(Path::to_path_buf).unwrap_or_default();
+    mcp::load_call_logs(&dir)
+}
+
+#[tauri::command]
 fn mcp_respond(
     mcp_state: State<'_, std::sync::Arc<mcp::McpState>>,
     id: String,
@@ -633,18 +752,28 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let data_env = std::env::var_os("MIND_XMIND_USER_DATA");
+            let data_env = std::env::var_os("MINMAP_USER_DATA");
             let isolate_webview = data_env.is_some() || cfg!(debug_assertions);
             let dir = match &data_env {
                 Some(v) => PathBuf::from(v),
                 None => {
                     let base = app.path().app_data_dir()?;
                     // Debug 构建使用独立数据目录，避免与正式版争用草稿/设置和 WebView2 目录
-                    if cfg!(debug_assertions) {
+                    let new_dir = if cfg!(debug_assertions) {
                         base.join("debug")
                     } else {
-                        base
+                        base.clone()
+                    };
+                    if let Some(root) = base.parent() {
+                        let old_base = root.join(LEGACY_APP_IDENTIFIER);
+                        let old_dir = if cfg!(debug_assertions) {
+                            old_base.join("debug")
+                        } else {
+                            old_base
+                        };
+                        migrate_legacy_data_dir(&new_dir, &old_dir);
                     }
+                    new_dir
                 }
             };
             std::fs::create_dir_all(&dir).ok();
@@ -657,7 +786,7 @@ pub fn run() {
                 set_pending_launch_file(path);
             }
 
-            // 手动创建主窗口：指定 MIND_XMIND_USER_DATA 时让 WebView2 使用独立数据目录，
+            // 手动创建主窗口：指定 MINMAP_USER_DATA 时让 WebView2 使用独立数据目录，
             // 避免测试/隔离运行与已打开的应用实例争用同一个 EBWebView 目录
             let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Minmap")
@@ -681,6 +810,12 @@ pub fn run() {
             recent_remove,
             draft_get,
             draft_save,
+            snapshot_save,
+            snapshot_list,
+            snapshot_get,
+            snapshot_settings,
+            snapshot_choose_dir,
+            snapshot_reset_dir,
             open_url,
             take_launch_file,
             legacy_folder_info,
@@ -695,6 +830,7 @@ pub fn run() {
             mcp_info,
             mcp_get_settings,
             mcp_set_settings,
+            mcp_call_log,
             mcp_respond
         ])
         .build(tauri::generate_context!())

@@ -101,6 +101,9 @@ pub struct Topic {
     pub offset_x: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offset_y: Option<f64>,
+    /// 是否为主中心主题之外的独立中心主题（画布自由摆放）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floating_center: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -399,6 +402,11 @@ fn parse_json_topic(v: &Value) -> Topic {
     let offset_y = custom_value(v, "minmapOffsetY", "minmap:offsetY")
         .and_then(|x| x.as_f64())
         .filter(|n| n.is_finite() && *n != 0.0);
+    let floating_center = custom_value(v, "minmapFloatingCenter", "minmap:floatingCenter")
+        .and_then(|x| x.as_bool())
+        .or_else(|| v.get("floatingCenter").and_then(|x| x.as_bool()))
+        .filter(|x| *x)
+        .map(|_| true);
     let icon = v
         .get("icon")
         .and_then(|x| x.as_str())
@@ -460,6 +468,7 @@ fn parse_json_topic(v: &Value) -> Topic {
         attachments,
         offset_x,
         offset_y,
+        floating_center,
     }
 }
 
@@ -718,6 +727,7 @@ fn parse_xml_topic(el: &XmlNode) -> Topic {
         attachments: None,
         offset_x: None,
         offset_y: None,
+        floating_center: None,
     }
 }
 
@@ -963,6 +973,9 @@ fn topic_to_json(t: &Topic, root_structure: Option<&str>) -> Value {
         if oy != 0.0 {
             obj.insert("minmapOffsetY".to_string(), json!(oy));
         }
+    }
+    if t.floating_center == Some(true) {
+        obj.insert("minmapFloatingCenter".to_string(), json!(true));
     }
     if let Some(style) = &t.style {
         let mut props = serde_json::Map::new();

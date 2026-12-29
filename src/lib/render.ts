@@ -26,6 +26,8 @@ export interface DrawOptions {
   sheet?: Sheet
   /** 鼠标悬停在宽度手柄上的节点 id（仅此时显示细线提示） */
   resizeHintId?: string | null
+  /** 拖动对齐参考线（世界坐标） */
+  guides?: { x?: number; y?: number } | null
 }
 
 export const TOGGLE_RADIUS = 7.5
@@ -807,7 +809,8 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
     const color = branchColor(palette, box)
 
     ctx.save()
-    if (isDragging) ctx.globalAlpha = 0.4
+    // 拖动自由摆放时节点跟随鼠标移动，保持较高不透明度便于观察落点
+    if (isDragging) ctx.globalAlpha = 0.9
 
     if (shape !== 'underline') {
       // 填充 + 阴影
@@ -1060,6 +1063,33 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
       ctx.restore()
     }
   }
+
+  // 6. 自由拖动对齐参考线
+  if (!exportMode && opts.guides) {
+    const { x: gx, y: gy } = opts.guides
+    const minX = layout.minX - 40
+    const minY = layout.minY - 40
+    const maxX = layout.minX + layout.width + 40
+    const maxY = layout.minY + layout.height + 40
+    ctx.save()
+    ctx.strokeStyle = palette.selection
+    ctx.globalAlpha = 0.75
+    ctx.lineWidth = 1
+    ctx.setLineDash([4, 4])
+    if (typeof gx === 'number') {
+      ctx.beginPath()
+      ctx.moveTo(gx, minY)
+      ctx.lineTo(gx, maxY)
+      ctx.stroke()
+    }
+    if (typeof gy === 'number') {
+      ctx.beginPath()
+      ctx.moveTo(minX, gy)
+      ctx.lineTo(maxX, gy)
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
 }
 
 /** 将脑图渲染到离屏 canvas（导出 PNG / JPEG(用于 PDF) 共用） */
@@ -1079,7 +1109,7 @@ export function renderToCanvas(
   ctx.setTransform(scale, 0, 0, scale, 0, 0)
   ctx.fillStyle = palette.canvasBg
   ctx.fillRect(0, 0, w, h)
-  ctx.translate(padding, padding)
+  ctx.translate(padding - layout.minX, padding - layout.minY)
   drawScene(ctx, layout, palette, { selectedId: null, exportMode: true, sheet })
   return canvas
 }

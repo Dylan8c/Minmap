@@ -98,6 +98,7 @@ export function normalizeTopic(topic: Topic): Topic {
     offsetX: ox !== 0 ? ox : undefined,
     offsetY: oy !== 0 ? oy : undefined,
     width: tw || undefined,
+    floatingCenter: topic.floatingCenter ? true : undefined,
   }
 }
 

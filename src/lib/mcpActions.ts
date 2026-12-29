@@ -1,6 +1,8 @@
 import { useStore } from '../store'
-import type { DropPosition, TopicStyle, TopicTask } from '../types'
+import type { DropPosition, Topic, TopicStyle, TopicTask } from '../types'
 import { findTopic, getActiveSheet } from './tree'
+import { parseMarkdownOutline } from './markdown'
+import { TEMPLATES } from './templates'
 
 export interface McpActionResult {
   ok: boolean
@@ -206,7 +208,71 @@ function moveTopic(args: unknown): McpActionResult {
   return { ok: true, text: `已将节点 ${id} 移动到 ${targetId} ${posLabel}` }
 }
 
-/** 应用侧执行 MCP 写入工具 */
+function createOutline(args: unknown): McpActionResult {
+  if (!isRecord(args)) return { ok: false, error: '参数必须是对象' }
+  const outline = typeof args.outline === 'string' ? args.outline : ''
+  if (!outline.trim()) return { ok: false, error: '缺少必填参数 outline（Markdown 大纲文本）' }
+  const state = useStore.getState()
+  if (!state.hasDoc) return { ok: false, error: 'Minmap 当前没有打开的思维导图' }
+  const sheet = getActiveSheet(state.doc)
+  const parentId = typeof args.parent_id === 'string' && args.parent_id.trim() ? args.parent_id.trim() : sheet.root.id
+  if (!findTopic(sheet.root, parentId)) return { ok: false, error: `未找到父节点：${parentId}` }
+  const fallbackTitle = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : '大纲'
+  const parsed = parseMarkdownOutline(outline, fallbackTitle)
+  const rootTopic: Topic = parsed.root
+  const id = state.insertSubtree(parentId, rootTopic)
+  if (!id) return { ok: false, error: '创建大纲失败' }
+  const count = (t: Topic): number => 1 + t.children.reduce((acc, c) => acc + count(c), 0)
+  const hint = parsed.hints.length ? `（${parsed.hints[0]}）` : ''
+  return {
+    ok: true,
+    text: `已在父节点 ${parentId} 下创建大纲「${rootTopic.title}」，根节点 id=${id}，共 ${count(rootTopic)} 个节点${hint}`,
+  }
+}
+
+function applyTemplate(args: unknown): McpActionResult {
+  if (!isRecord(args)) return { ok: false, error: '参数必须是对象' }
+  const raw = typeof args.template_id === 'string' ? args.template_id.trim() : ''
+  if (!raw) return { ok: false, error: '缺少必填参数 template_id' }
+  const tpl = TEMPLATES.find((t) => t.id === raw)
+  if (!tpl) {
+    return { ok: false, error: `未找到模板：${raw}（可用：${TEMPLATES.map((t) => t.id).join('、')}）` }
+  }
+  const state = useStore.getState()
+  if (!state.hasDoc) return { ok: false, error: 'Minmap 当前没有打开的思维导图' }
+  const title = state.addSheetFromTemplate(raw)
+  if (!title) return { ok: false, error: '应用模板失败' }
+  return { ok: true, text: `已根据模板「${tpl.name}」(${raw}) 新建画布「${title}」并切换到该画布` }
+}
+
+function setView(args: unknown): McpActionResult {
+  if (!isRecord(args)) return { ok: false, error: '参数必须是对象' }
+  const state = useStore.getState()
+  if (!state.hasDoc) return { ok: false, error: 'Minmap 当前没有打开的思维导图' }
+  const sheet = getActiveSheet(state.doc)
+  const id = typeof args.topic_id === 'string' ? args.topic_id.trim() : typeof args.id === 'string' ? args.id.trim() : ''
+  let target: Topic | null = id ? findTopic(sheet.root, id) : null
+  if (!target) {
+    const title = typeof args.title === 'string' ? args.title.trim().toLowerCase() : ''
+    if (title) {
+      const find = (t: Topic): Topic | null => {
+        if ((t.title || '').toLowerCase() === title) return t
+        for (const c of t.children) {
+          const r = find(c)
+          if (r) return r
+        }
+        return null
+      }
+      target = find(sheet.root)
+    }
+  }
+  if (!target) return { ok: false, error: '未找到要定位的节点（请提供 topic_id 或 title）' }
+  state.revealTopic(target.id)
+  state.selectTopic(target.id)
+  return { ok: true, text: `已定位并选中节点：${target.title}（id=${target.id}）` }
+}
+
+/** 应用侧执行 MCP 写入 / 界面定位工具 */
 export function applyMcpWrite(tool: string, args: unknown): McpActionResult {
   switch (tool) {
     case 'create_topic':
@@ -217,7 +283,13 @@ export function applyMcpWrite(tool: string, args: unknown): McpActionResult {
       return deleteTopic(args)
     case 'move_topic':
       return moveTopic(args)
+    case 'create_outline':
+      return createOutline(args)
+    case 'apply_template':
+      return applyTemplate(args)
+    case 'set_view':
+      return setView(args)
     default:
-      return { ok: false, error: `未知写入工具：${tool}` }
+      return { ok: false, error: `未知工具：${tool}` }
   }
 }

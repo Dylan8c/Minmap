@@ -5,9 +5,11 @@ import { useStore } from '../store'
 import { getActiveSheet, findTopic, isDescendant } from '../lib/tree'
 import { THEMES } from '../lib/themes'
 import { shortcutLabel } from '../lib/platform'
-import { computeLayout, type NodeBox } from '../lib/layout'
+import { computeSheetLayout, type NodeBox } from '../lib/layout'
 import {
   drawScene,
+  hexToRgba,
+  contrastText,
   renderToPngDataUrl,
   togglePosition,
   TOGGLE_RADIUS,
@@ -25,6 +27,7 @@ import { exportDoc, type ExportKind } from '../lib/exporters'
 import { renderNoteHtml } from '../lib/richtext'
 import { onImageLoaded } from '../lib/images'
 import Icon from './Icons'
+import OutlinePanel from './OutlinePanel'
 
 interface Transform {
   x: number
@@ -32,9 +35,38 @@ interface Transform {
   k: number
 }
 
+const MINIMAP_W = 220
+const MINIMAP_H = 150
+
 type DragState =
   | { kind: 'pan'; startX: number; startY: number; origX: number; origY: number; moved: boolean }
-  | { kind: 'node'; id: string; startX: number; startY: number; moved: boolean; lastX: number; lastY: number }
+  | {
+      kind: 'node'
+      id: string
+      /** 本次一起拖动的节点（多选时为最上层选中节点，不含根节点） */
+      ids: string[]
+      /** 被拖节点及其所有后代 id（对齐吸附时排除） */
+      excludeIds: Set<string>
+      /** 主拖拽节点按下时的布局框（对齐参考线用） */
+      primaryBox: { x: number; y: number; w: number; h: number }
+      /** 按下时点击的节点原本已在多选区中（未移动时收拢为该节点） */
+      keepSelection: boolean
+      /** 本次拖动是否启用对齐/网格吸附（按住 Alt 临时关闭） */
+      snapEnabled: boolean
+      gridSnap: boolean
+      startX: number
+      startY: number
+      /** 按下时指针的世界坐标（用于计算自由拖动位移） */
+      startWX: number
+      startWY: number
+      /** 本次拖动的世界坐标位移 */
+      dx: number
+      dy: number
+      moved: boolean
+      lastX: number
+      lastY: number
+    }
+  | { kind: 'marquee'; startX: number; startY: number; startWX: number; startWY: number; moved: boolean }
   | { kind: 'resize'; id: string; startX: number; startW: number; moved: boolean; lastW: number }
   | null
 
@@ -42,6 +74,9 @@ interface ContextMenuState {
   x: number
   y: number
   topicId: string | null
+  /** 右键位置对应的世界坐标（用于在画布该处新建中心主题） */
+  wx: number
+  wy: number
 }
 
 // 点阵网格缓存：按间距与颜色复用离屏 tile，避免每帧绘制上千个圆点
@@ -94,23 +129,36 @@ export default function MindMap() {
   const wheelZoom = useStore((s) => s.wheelZoom)
   const selectTopic = useStore((s) => s.selectTopic)
   const setTopicWidth = useStore((s) => s.setTopicWidth)
+  const moveTopicsOffset = useStore((s) => s.moveTopicsOffset)
+  const resetAllOffsets = useStore((s) => s.resetAllOffsets)
   const toggleCollapse = useStore((s) => s.toggleCollapse)
   const moveTopicTo = useStore((s) => s.moveTopicTo)
   const exportPng = useStore((s) => s.exportPng)
   const renameTopic = useStore((s) => s.renameTopic)
   const setWheelZoom = useStore((s) => s.setWheelZoom)
+  const focusMode = useStore((s) => s.focusMode)
+  const toggleFocusMode = useStore((s) => s.toggleFocusMode)
 
   const sheet = getActiveSheet(doc)
   const palette = THEMES[theme]
   /** 拖动宽度手柄时的临时宽度（仅影响布局预览，松手才写入文档） */
   const [liveResize, setLiveResize] = useState<{ id: string; w: number } | null>(null)
+  /** 拖动节点自由摆放时的临时位移（仅预览，松手才写入节点偏移） */
+  const [freeDrag, setFreeDrag] = useState<{ ids: string[]; dx: number; dy: number } | null>(null)
+  /** 拖动对齐参考线 */
+  const [snapGuides, setSnapGuides] = useState<{ x?: number; y?: number } | null>(null)
+  /** 框选矩形（画布内屏幕坐标） */
+  const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const [minimapOpen, setMinimapOpen] = useState(true)
+  const [outlineOpen, setOutlineOpen] = useState(false)
   const layout = useMemo(
     () =>
-      computeLayout(sheet.root, sheet.structure, {
+      computeSheetLayout(sheet, {
         fontFamily: sheet.fontFamily,
         ...(liveResize ? { widthOverride: { [liveResize.id]: liveResize.w } } : {}),
+        ...(freeDrag ? { dragMove: freeDrag } : {}),
       }),
-    [sheet.root, sheet.structure, sheet.fontFamily, liveResize],
+    [sheet, sheet.root, sheet.structure, sheet.fontFamily, liveResize, freeDrag],
   )
   const layoutRef = useRef(layout)
   layoutRef.current = layout
@@ -123,6 +171,14 @@ export default function MindMap() {
   const [transform, setTransform] = useState<Transform>({ x: 0, y: 0, k: 1 })
   const transformRef = useRef(transform)
   transformRef.current = transform
+
+  // 供冒烟测试读取当前布局与视图变换，用于验证节点拖动与子树跟随
+  useEffect(() => {
+    ;(window as unknown as { __xmindLayout?: { layout: typeof layout; transform: Transform } }).__xmindLayout = {
+      layout,
+      transform: transformRef.current,
+    }
+  }, [layout, transform])
 
   const [dragId, setDragId] = useState<string | null>(null)
   /** 鼠标悬停在宽度手柄上的节点：仅此时在右边缘显示细线 */
@@ -197,8 +253,8 @@ export default function MindMap() {
     const pad = 64
     const k = Math.max(0.2, Math.min(1.05, Math.min((rect.width - pad) / lay.width, (rect.height - pad) / lay.height)))
     setTransform({
-      x: (rect.width - lay.width * k) / 2,
-      y: Math.max(24, (rect.height - lay.height * k) / 2),
+      x: (rect.width - lay.width * k) / 2 - lay.minX * k,
+      y: Math.max(24, (rect.height - lay.height * k) / 2) - lay.minY * k,
       k,
     })
   }, [])
@@ -357,9 +413,134 @@ export default function MindMap() {
       viewport,
       sheet,
       resizeHintId,
+      guides: snapGuides,
     })
     ctx.restore()
-  }, [layout, transform, selectedId, selectedIds, dragId, dropTargetId, dropPos, palette, size, matchIds, sheet, imgNonce, resizeHintId])
+  }, [layout, transform, selectedId, selectedIds, dragId, dropTargetId, dropPos, palette, size, matchIds, sheet, imgNonce, resizeHintId, snapGuides])
+
+  // 缩略图：绘制整张导图缩略与当前视口框
+  const miniRef = useRef<HTMLCanvasElement>(null)
+  const miniGeometry = () => {
+    const w = MINIMAP_W
+    const h = MINIMAP_H
+    const pad = 10
+    const scale = Math.min(
+      (w - pad * 2) / Math.max(1, layout.width),
+      (h - pad * 2) / Math.max(1, layout.height),
+    )
+    const offX = (w - layout.width * scale) / 2 - layout.minX * scale
+    const offY = (h - layout.height * scale) / 2 - layout.minY * scale
+    return { w, h, scale, offX, offY }
+  }
+
+  useEffect(() => {
+    if (!minimapOpen) return
+    const canvas = miniRef.current
+    if (!canvas) return
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    canvas.width = Math.floor(MINIMAP_W * dpr)
+    canvas.height = Math.floor(MINIMAP_H * dpr)
+    canvas.style.width = `${MINIMAP_W}px`
+    canvas.style.height = `${MINIMAP_H}px`
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    const { w, h, scale, offX, offY } = miniGeometry()
+    ctx.clearRect(0, 0, w, h)
+    ctx.fillStyle = palette.canvasBg
+    ctx.fillRect(0, 0, w, h)
+
+    const colorOf = (b: NodeBox) =>
+      b.depth === 0
+        ? palette.rootFill
+        : b.branchColor || palette.branchColors[Math.max(0, b.branchIndex) % palette.branchColors.length]
+
+    // 连线
+    ctx.lineWidth = 1
+    for (const e of layout.edges) {
+      const from = e.from
+      const to = e.to
+      const x1 = offX + (from.x + from.w) * scale
+      const y1 = offY + (from.y + from.h / 2) * scale
+      const x2 = offX + to.x * scale
+      const y2 = offY + (to.y + to.h / 2) * scale
+      ctx.strokeStyle = hexToRgba(colorOf(to), 0.45)
+      ctx.beginPath()
+      ctx.moveTo(x1, y1)
+      ctx.lineTo(x2, y2)
+      ctx.stroke()
+    }
+
+    // 节点（圆角矩形 + 能放下时绘制标题，缩略图更接近真实导图）
+    for (const b of layout.boxes) {
+      const color = colorOf(b)
+      const x = offX + b.x * scale
+      const y = offY + b.y * scale
+      const bw = Math.max(2, b.w * scale)
+      const bh = Math.max(1.8, b.h * scale)
+      const radius = Math.min(3, bh / 2)
+      ctx.beginPath()
+      ctx.roundRect(x, y, bw, bh, radius)
+      ctx.fillStyle = color
+      ctx.fill()
+      if (b.depth === 0 || bw >= 16) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)'
+        ctx.lineWidth = 0.6
+        ctx.stroke()
+      }
+      if (bw >= 20 && bh >= 7.5) {
+        const label = (b.topic.title || '').trim() || '未命名'
+        const fontSize = Math.max(6, Math.min(9, bh * 0.6))
+        ctx.font = `600 ${fontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`
+        ctx.fillStyle = contrastText(color, '#1f2937', '#ffffff')
+        ctx.textBaseline = 'middle'
+        ctx.save()
+        ctx.beginPath()
+        ctx.rect(x + 1, y, Math.max(1, bw - 2), bh)
+        ctx.clip()
+        let text = label
+        const maxWidth = bw - 4
+        if (ctx.measureText(text).width > maxWidth) {
+          while (text.length > 1 && ctx.measureText(text + '…').width > maxWidth) text = text.slice(0, -1)
+          text += '…'
+        }
+        ctx.fillText(text, x + 2, y + bh / 2 + 0.3)
+        ctx.restore()
+      }
+    }
+
+    // 当前视口框
+    if (size.w > 0 && size.h > 0) {
+      const t = transform
+      const vx = -t.x / t.k
+      const vy = -t.y / t.k
+      const vw = size.w / t.k
+      const vh = size.h / t.k
+      const rx = offX + vx * scale
+      const ry = offY + vy * scale
+      const rw = vw * scale
+      const rh = vh * scale
+      ctx.fillStyle = hexToRgba(palette.selection, 0.08)
+      ctx.strokeStyle = palette.selection
+      ctx.lineWidth = 1.4
+      ctx.beginPath()
+      ctx.roundRect(rx, ry, Math.max(2, rw), Math.max(2, rh), 2)
+      ctx.fill()
+      ctx.stroke()
+    }
+  }, [layout, transform, size, palette, minimapOpen])
+
+  const centerMinimap = (e: ReactMouseEvent) => {
+    const canvas = miniRef.current
+    if (!canvas) return
+    const rect = canvas.getBoundingClientRect()
+    const mx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * MINIMAP_W
+    const my = ((e.clientY - rect.top) / Math.max(1, rect.height)) * MINIMAP_H
+    const { scale, offX, offY } = miniGeometry()
+    const wx = (mx - offX) / Math.max(0.0001, scale)
+    const wy = (my - offY) / Math.max(0.0001, scale)
+    setTransform((t) => ({ ...t, x: size.w / 2 - wx * t.k, y: size.h / 2 - wy * t.k }))
+  }
 
   const closeFind = useCallback(() => {
     setFindOpen(false)
@@ -384,11 +565,12 @@ export default function MindMap() {
         if (findOpen) closeFind()
         if (relationFrom) setRelationFrom(null)
         if (ctxMenu) setCtxMenu(null)
+        if (focusMode) toggleFocusMode(false)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [findOpen, relationFrom, ctxMenu, closeFind])
+  }, [findOpen, relationFrom, ctxMenu, closeFind, focusMode, toggleFocusMode])
 
   // 右键菜单点击外部 / Escape 关闭
   useEffect(() => {
@@ -446,6 +628,7 @@ export default function MindMap() {
   const hitTest = (
     clientX: number,
     clientY: number,
+    ignoreId?: string,
   ): { box: NodeBox | null; toggle: NodeBox | null; link: boolean; note: boolean; task: boolean; resize: NodeBox | null } => {
     const canvas = canvasRef.current
     if (!canvas) return { box: null, toggle: null, link: false, note: false, task: false, resize: null }
@@ -458,6 +641,7 @@ export default function MindMap() {
     // 折叠按钮优先
     for (let i = boxes.length - 1; i >= 0; i--) {
       const b = boxes[i]
+      if (ignoreId && b.topic.id === ignoreId) continue
       if (!b.hasChildren) continue
       const p = togglePosition(b, mode)
       if (Math.hypot(wx - p.x, wy - p.y) <= TOGGLE_RADIUS + 3 / t.k) {
@@ -475,6 +659,7 @@ export default function MindMap() {
     }
     for (let i = boxes.length - 1; i >= 0; i--) {
       const b = boxes[i]
+      if (ignoreId && b.topic.id === ignoreId) continue
       if (wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h) {
         let link = false
         let note = false
@@ -565,20 +750,48 @@ export default function MindMap() {
     return null
   }
 
-  const updateDropTarget = (clientX: number, clientY: number, draggedId: string) => {    const hit = hitTest(clientX, clientY)
-    if (hit.box && hit.box.topic.id !== draggedId) {
-      const root = sheetRef.current.root
-      const dragged = findTopic(root, draggedId)
-      if (dragged && !isDescendant(dragged, hit.box.topic.id)) {
-        const pos = dropPositionAt(clientX, clientY, hit.box)
-        const cur = dropRef.current
-        if (cur?.id !== hit.box.topic.id || cur?.pos !== pos) {
-          dropRef.current = { id: hit.box.topic.id, pos }
-          setDropTargetId(hit.box.topic.id)
-          setDropPos(pos)
-        }
-        return
+  // 拖动时查找指针附近可落点的节点：命中区域比点击略宽松，避免离节点边缘差一点就变成自由摆放
+  const findDropTarget = (
+    clientX: number,
+    clientY: number,
+    d: Extract<DragState, { kind: 'node' }>,
+  ): { id: string; pos: DropPosition } | null => {
+    const canvas = canvasRef.current
+    if (!canvas) return null
+    const rect = canvas.getBoundingClientRect()
+    const t = transformRef.current
+    const wx = (clientX - rect.left - t.x) / t.k
+    const wy = (clientY - rect.top - t.y) / t.k
+    const margin = 10 / t.k
+    let best: { box: NodeBox; dist: number } | null = null
+    for (const b of layoutRef.current.boxes) {
+      if (d.excludeIds.has(b.topic.id)) continue
+      const dx = wx < b.x ? b.x - wx : wx > b.x + b.w ? wx - (b.x + b.w) : 0
+      const dy = wy < b.y ? b.y - wy : wy > b.y + b.h ? wy - (b.y + b.h) : 0
+      if (dx > margin || dy > margin) continue
+      const dist = Math.hypot(dx, dy)
+      if (
+        !best ||
+        dist < best.dist - 0.01 ||
+        (Math.abs(dist - best.dist) <= 0.01 && b.w * b.h < best.box.w * best.box.h)
+      ) {
+        best = { box: b, dist }
       }
+    }
+    if (!best) return null
+    return { id: best.box.topic.id, pos: dropPositionAt(clientX, clientY, best.box) }
+  }
+
+  const updateDropTarget = (clientX: number, clientY: number, d: Extract<DragState, { kind: 'node' }>) => {
+    const next = findDropTarget(clientX, clientY, d)
+    if (next) {
+      const cur = dropRef.current
+      if (cur?.id !== next.id || cur?.pos !== next.pos) {
+        dropRef.current = next
+        setDropTargetId(next.id)
+        setDropPos(next.pos)
+      }
+      return
     }
     if (dropRef.current) {
       dropRef.current = null
@@ -592,6 +805,69 @@ export default function MindMap() {
       cancelAnimationFrame(autoPanRaf.current)
       autoPanRaf.current = null
     }
+  }
+
+  /** 根据指针世界坐标计算节点自由拖动位移、对齐吸附并更新布局预览 */
+  const updateNodeDragPreview = (d: Extract<DragState, { kind: 'node' }>) => {
+    if (!d.ids.length) return
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const rect = canvas.getBoundingClientRect()
+    const t = transformRef.current
+    const curWX = (d.lastX - rect.left - t.x) / t.k
+    const curWY = (d.lastY - rect.top - t.y) / t.k
+    let dx = curWX - d.startWX
+    let dy = curWY - d.startWY
+    let guideX: number | undefined
+    let guideY: number | undefined
+    if (d.snapEnabled) {
+      const threshold = 6 / t.k
+      const pb = d.primaryBox
+      const bx = pb.x + dx
+      const by = pb.y + dy
+      const draggedX = [bx, bx + pb.w / 2, bx + pb.w]
+      const draggedY = [by, by + pb.h / 2, by + pb.h]
+      let bestX: { diff: number; guide: number } | null = null
+      let bestY: { diff: number; guide: number } | null = null
+      for (const b of layoutRef.current.boxes) {
+        if (d.excludeIds.has(b.topic.id)) continue
+        const otherX = [b.x, b.x + b.w / 2, b.x + b.w]
+        const otherY = [b.y, b.y + b.h / 2, b.y + b.h]
+        for (const a of draggedX) {
+          for (const o of otherX) {
+            const diff = o - a
+            if (Math.abs(diff) <= threshold && (!bestX || Math.abs(diff) < Math.abs(bestX.diff))) {
+              bestX = { diff, guide: o }
+            }
+          }
+        }
+        for (const a of draggedY) {
+          for (const o of otherY) {
+            const diff = o - a
+            if (Math.abs(diff) <= threshold && (!bestY || Math.abs(diff) < Math.abs(bestY.diff))) {
+              bestY = { diff, guide: o }
+            }
+          }
+        }
+      }
+      if (bestX) {
+        dx += bestX.diff
+        guideX = bestX.guide
+      } else if (d.gridSnap) {
+        // 网格吸附：节点左上角对齐到 26px 点阵网格
+        dx += Math.round(bx / 26) * 26 - bx
+      }
+      if (bestY) {
+        dy += bestY.diff
+        guideY = bestY.guide
+      } else if (d.gridSnap) {
+        dy += Math.round(by / 26) * 26 - by
+      }
+    }
+    d.dx = dx
+    d.dy = dy
+    setFreeDrag({ ids: d.ids, dx, dy })
+    setSnapGuides(guideX !== undefined || guideY !== undefined ? { x: guideX, y: guideY } : null)
   }
 
   const ensureAutoPan = () => {
@@ -620,7 +896,13 @@ export default function MindMap() {
         const t = { ...transformRef.current, x: transformRef.current.x + vx, y: transformRef.current.y + vy }
         transformRef.current = t
         setTransform(t)
-        updateDropTarget(d.lastX, d.lastY, d.id)
+        updateNodeDragPreview(d)
+        if (!d.keepSelection && d.ids.length === 1 && d.ids[0] === d.id) updateDropTarget(d.lastX, d.lastY, d)
+        else {
+          dropRef.current = null
+          setDropTargetId(null)
+          setDropPos('child')
+        }
       }
       autoPanRaf.current = requestAnimationFrame(step)
     }
@@ -685,12 +967,42 @@ export default function MindMap() {
         useStore.getState().toggleTopicSelection(hit.box.topic.id)
         return
       }
-      selectTopic(hit.box.topic.id)
+      const rootTopic = sheetRef.current.root
+      const multiHit = selectedIds.length > 1 && selectedIds.includes(hit.box.topic.id)
+      if (!multiHit) selectTopic(hit.box.topic.id)
+      const baseIds = multiHit ? selectedIds : [hit.box.topic.id]
+      const selTopics = baseIds
+        .map((id) => findTopic(rootTopic, id))
+        .filter((t): t is Topic => !!t)
+      const topTopics = selTopics.filter(
+        (t) => t.id !== rootTopic.id && !selTopics.some((o) => o !== t && isDescendant(o, t.id)),
+      )
+      const excludeIds = new Set<string>()
+      const collect = (t: Topic) => {
+        excludeIds.add(t.id)
+        t.children.forEach(collect)
+      }
+      topTopics.forEach(collect)
+      const canvas = canvasRef.current
+      const rect = canvas?.getBoundingClientRect()
+      const t = transformRef.current
+      const startWX = rect ? (e.clientX - rect.left - t.x) / t.k : 0
+      const startWY = rect ? (e.clientY - rect.top - t.y) / t.k : 0
       dragRef.current = {
         kind: 'node',
         id: hit.box.topic.id,
+        ids: topTopics.map((t) => t.id),
+        excludeIds,
+        primaryBox: { x: hit.box.x, y: hit.box.y, w: hit.box.w, h: hit.box.h },
+        keepSelection: multiHit,
+        snapEnabled: true,
+        gridSnap: true,
         startX: e.clientX,
         startY: e.clientY,
+        startWX,
+        startWY,
+        dx: 0,
+        dy: 0,
         moved: false,
         lastX: e.clientX,
         lastY: e.clientY,
@@ -698,13 +1010,20 @@ export default function MindMap() {
       return
     }
     const t = transformRef.current
+    if (e.shiftKey) {
+      const canvas = canvasRef.current
+      const rect = canvas?.getBoundingClientRect()
+      const startWX = rect ? (e.clientX - rect.left - t.x) / t.k : 0
+      const startWY = rect ? (e.clientY - rect.top - t.y) / t.k : 0
+      dragRef.current = { kind: 'marquee', startX: e.clientX, startY: e.clientY, startWX, startWY, moved: false }
+      return
+    }
     dragRef.current = { kind: 'pan', startX: e.clientX, startY: e.clientY, origX: t.x, origY: t.y, moved: false }
   }
 
   // 根据指针在目标节点内的相对位置判断落点：边缘=之前/之后（同级排序），中间=作为子节点
   const dropPositionAt = (clientX: number, clientY: number, box: NodeBox): DropPosition => {
-    const root = sheetRef.current.root
-    if (box.topic.id === root.id) return 'child'
+    if (box.depth === 0) return 'child'
     const canvas = canvasRef.current
     if (!canvas) return 'child'
     const rect = canvas.getBoundingClientRect()
@@ -770,13 +1089,30 @@ export default function MindMap() {
       setTransform((t) => ({ ...t, x: d.origX + dx, y: d.origY + dy }))
       return
     }
-    // 拖拽节点
+    if (d.kind === 'marquee') {
+      if (!d.moved && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 4) return
+      d.moved = true
+      const rect = canvasRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const x1 = Math.min(d.startX, e.clientX) - rect.left
+      const y1 = Math.min(d.startY, e.clientY) - rect.top
+      setMarquee({ x: x1, y: y1, w: Math.abs(e.clientX - d.startX), h: Math.abs(e.clientY - d.startY) })
+      return
+    }
+    // 拖拽节点：节点及下级子树跟随鼠标实时移动；按住 Alt 临时关闭吸附
     d.lastX = e.clientX
     d.lastY = e.clientY
+    d.snapEnabled = !e.altKey
     if (!d.moved && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 6) return
     d.moved = true
     setDragId(d.id)
-    updateDropTarget(e.clientX, e.clientY, d.id)
+    updateNodeDragPreview(d)
+    if (!d.keepSelection && d.ids.length === 1 && d.ids[0] === d.id) updateDropTarget(e.clientX, e.clientY, d)
+    else {
+      dropRef.current = null
+      setDropTargetId(null)
+      setDropPos('child')
+    }
     ensureAutoPan()
   }
 
@@ -784,9 +1120,29 @@ export default function MindMap() {
     stopAutoPan()
     const d = dragRef.current
     dragRef.current = null
+    setFreeDrag(null)
+    setSnapGuides(null)
     if (!d) return
     if (d.kind === 'pan') {
       setPanning(false)
+      return
+    }
+    if (d.kind === 'marquee') {
+      setMarquee(null)
+      if (!e || !d.moved) return
+      const rect = canvasRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const t = transformRef.current
+      const endWX = (e.clientX - rect.left - t.x) / t.k
+      const endWY = (e.clientY - rect.top - t.y) / t.k
+      const x1 = Math.min(d.startWX, endWX)
+      const x2 = Math.max(d.startWX, endWX)
+      const y1 = Math.min(d.startWY, endWY)
+      const y2 = Math.max(d.startWY, endWY)
+      const ids = layoutRef.current.boxes
+        .filter((b) => b.x < x2 && b.x + b.w > x1 && b.y < y2 && b.y + b.h > y1)
+        .map((b) => b.topic.id)
+      if (ids.length) useStore.getState().selectTopics(ids)
       return
     }
     if (d.kind === 'resize') {
@@ -801,9 +1157,22 @@ export default function MindMap() {
     setDragId(null)
     setDropTargetId(null)
     setDropPos('child')
-    if (d.moved && e && drop) {
-      const hit = hitTest(e.clientX, e.clientY)
-      if (hit.box && hit.box.topic.id === drop.id) moveTopicTo(d.id, drop.id, drop.pos)
+    if (!d.moved) {
+      if (d.keepSelection) selectTopic(d.id)
+      return
+    }
+    if (!e) return
+    if (d.ids.length === 1 && !d.keepSelection && d.ids[0] === d.id) {
+      // 优先使用拖动过程中已确认的落点；若没有则按松开位置重新宽松判定
+      const target = drop || findDropTarget(e.clientX, e.clientY, d)
+      if (target) {
+        moveTopicTo(d.id, target.id, target.pos)
+        return
+      }
+    }
+    // 没有落在其他节点上：自由摆放到画板当前位置（下级通过布局累计偏移一起跟随）
+    if (d.ids.length && (Math.abs(d.dx) >= 0.5 || Math.abs(d.dy) >= 0.5)) {
+      moveTopicsOffset(d.ids, d.dx, d.dy)
     }
   }
 
@@ -948,10 +1317,14 @@ export default function MindMap() {
       // 右键多选中的某个节点时保留多选，便于批量删除/复制
       if (!inMulti) selectTopic(hit.box.topic.id)
     }
+    const canvasRect = canvasRef.current?.getBoundingClientRect()
+    const t = transformRef.current
     setCtxMenu({
       x: e.clientX - rect.left,
       y: e.clientY - rect.top,
       topicId: hit.box ? hit.box.topic.id : null,
+      wx: canvasRect ? (e.clientX - canvasRect.left - t.x) / t.k : 0,
+      wy: canvasRect ? (e.clientY - canvasRect.top - t.y) / t.k : 0,
     })
   }
 
@@ -1073,6 +1446,15 @@ export default function MindMap() {
     const newId = useStore.getState().addSibling(id, '新主题')
     if (newId) useStore.getState().requestEdit(newId)
   }
+  const menuNewCenter = () => {
+    const cm = ctxMenu
+    closeMenu()
+    // 点击处大致作为新中心主题的中心，扣掉中心主题默认尺寸的一半
+    const x = cm ? cm.wx - 50 : layoutRef.current.minX + layoutRef.current.width + 60
+    const y = cm ? cm.wy - 20 : layoutRef.current.minY
+    const newId = useStore.getState().addCenterTopic(x, y, '中心主题')
+    if (newId) useStore.getState().requestEdit(newId)
+  }
   const menuDelete = (id: string) => {
     closeMenu()
     const st = useStore.getState()
@@ -1125,6 +1507,32 @@ export default function MindMap() {
         onDoubleClick={onDoubleClick}
         onContextMenu={onContextMenu}
       />
+
+      {marquee && (
+        <div
+          className="marquee-box"
+          style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }}
+        />
+      )}
+
+      {minimapOpen && (
+        <canvas
+          ref={miniRef}
+          className="minimap"
+          width={MINIMAP_W}
+          height={MINIMAP_H}
+          onMouseDown={(e) => {
+            e.stopPropagation()
+            centerMinimap(e)
+          }}
+          onMouseMove={(e) => {
+            if (e.buttons === 1) centerMinimap(e)
+          }}
+          title="缩略图：点击或拖动快速定位画布"
+        />
+      )}
+
+      {outlineOpen && <OutlinePanel onClose={() => setOutlineOpen(false)} />}
 
       {editing && editingBox && (
         <textarea
@@ -1540,6 +1948,9 @@ export default function MindMap() {
             </>
           ) : (
             <>
+              <button className="ctx-item" onClick={menuNewCenter}>
+                <span>新建中心主题</span>
+              </button>
               <button className="ctx-item" onClick={() => menuNewChild(sheet.root.id)}>
                 <span>在中心主题下新建节点</span>
               </button>
@@ -1632,6 +2043,35 @@ export default function MindMap() {
         </button>
         <span className="ctl-divider" />
         <button
+          className="ctl ctl-text"
+          onClick={() => resetAllOffsets()}
+          title="恢复自动布局（清除所有手动拖动位置）"
+        >
+          自动布局
+        </button>
+        <button
+          className={`ctl ctl-text${minimapOpen ? ' on' : ''}`}
+          onClick={() => setMinimapOpen((v) => !v)}
+          title="显示/隐藏缩略图"
+        >
+          缩略图
+        </button>
+        <button
+          className={`ctl ctl-text${outlineOpen ? ' on' : ''}`}
+          onClick={() => setOutlineOpen((v) => !v)}
+          title="大纲 / 任务视图"
+        >
+          大纲
+        </button>
+        <button
+          className={`ctl ctl-text${focusMode ? ' on' : ''}`}
+          onClick={() => toggleFocusMode()}
+          title="专注模式：隐藏界面元素，Esc 退出"
+        >
+          专注
+        </button>
+        <span className="ctl-divider" />
+        <button
           className="ctl"
           onClick={() => {
             setFindOpen(true)
@@ -1647,7 +2087,7 @@ export default function MindMap() {
         </div>
 
         <div className="map-hint">
-          右键节点更多操作 · 悬停/点击 ≡ 查看备注 · 双击空白新建 · 方向键微调节点 · 双指滑动平移 · {shortcutLabel('Ctrl+F')} 查找替换
+          右键节点更多操作 · 悬停/点击 ≡ 查看备注 · 双击空白新建 · 拖动节点自由摆放 · Shift+拖动空白框选 · {shortcutLabel('Ctrl+F')} 查找替换
         </div>
       </div>
 
@@ -1659,7 +2099,7 @@ export default function MindMap() {
               : dropPos === 'before'
                 ? '松开：移动到该节点之前'
                 : '松开：移动到该节点之后'
-            : '拖到目标节点上调整层级/顺序（边缘自动平移画布）'}
+            : '拖到空白处自由摆放（下级跟随）· 拖到节点上调整层级/顺序'}
         </div>
       )}
     </div>

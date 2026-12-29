@@ -4,21 +4,24 @@ import type { LayoutMode, Topic, TopicAttachment } from '../types'
 import { useStore, selectedTopicOf } from '../store'
 import { countTopics, findTopic, getActiveSheet } from '../lib/tree'
 import { renderNoteHtml } from '../lib/richtext'
+import { useT } from '../lib/i18n'
 import MindMap from './MindMap'
 import Icon from './Icons'
+import DatePicker from './DatePicker'
 
 type ModalState = { kind: 'rename-sheet'; sheetId: string; text: string }
 
-const STRUCTURE_LABELS: Record<LayoutMode, string> = {
-  'logical-right': '逻辑图（向右）',
-  'logical-left': '逻辑图（向左）',
-  mindmap: '思维导图',
-  org: '组织结构图',
-  timeline: '时间轴',
-  fishbone: '鱼骨图',
+const STRUCTURE_LABELS: Record<LayoutMode, [zh: string, en: string]> = {
+  'logical-right': ['逻辑图（向右）', 'Logic chart (right)'],
+  'logical-left': ['逻辑图（向左）', 'Logic chart (left)'],
+  mindmap: ['思维导图', 'Mind map'],
+  org: ['组织结构图', 'Org chart'],
+  timeline: ['时间轴', 'Timeline'],
+  fishbone: ['鱼骨图', 'Fishbone'],
 }
 
 export default function Editor() {
+  const t = useT()
   const doc = useStore((s) => s.doc)
   const selectedId = useStore((s) => s.selectedId)
   const expandAll = useStore((s) => s.expandAll)
@@ -65,6 +68,8 @@ export default function Editor() {
     if (!metaOpen) return
     const onDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null
+      // 点击样式面板（含开关按钮与弹层）不关闭备注面板，两个浮层可同时保留
+      if (target?.closest('.style-picker-wrap')) return
       if (metaRef.current && !metaRef.current.contains(e.target as Node)) setMetaOpen(false)
     }
     document.addEventListener('mousedown', onDown)
@@ -107,17 +112,17 @@ export default function Editor() {
   /** Tab / Enter 直接新增节点并进入内联编辑（不弹窗） */
   const addChildInline = () => {
     const s = useStore.getState()
-    const t = selectedTopicOf(s)
-    if (!t) return
-    const id = s.addChild(t.id, '新主题')
+    const topic = selectedTopicOf(s)
+    if (!topic) return
+    const id = s.addChild(topic.id, t('新主题', 'New Topic'))
     if (id) s.requestEdit(id)
   }
 
   const addSiblingInline = () => {
     const s = useStore.getState()
-    const t = selectedTopicOf(s)
-    if (!t) return
-    const id = s.addSibling(t.id, '新主题')
+    const topic = selectedTopicOf(s)
+    if (!topic) return
+    const id = s.addSibling(topic.id, t('新主题', 'New Topic'))
     if (id) s.requestEdit(id)
   }
 
@@ -157,8 +162,14 @@ export default function Editor() {
       const first = findTopic(curSheet.root, ids[0])
       const msg =
         topCount > 1
-          ? `删除选中的 ${topCount} 个节点及其 ${children} 个子节点？可通过撤销恢复。`
-          : `删除「${first?.title || ''}」及其 ${children} 个子节点？可通过撤销恢复。`
+          ? t(
+              `删除选中的 ${topCount} 个节点及其 ${children} 个子节点？可通过撤销恢复。`,
+              `Delete ${topCount} selected topics and their ${children} subtopics? You can undo this.`,
+            )
+          : t(
+              `删除「${first?.title || ''}」及其 ${children} 个子节点？可通过撤销恢复。`,
+              `Delete "${first?.title || ''}" and its ${children} subtopics? You can undo this.`,
+            )
       if (!window.confirm(msg)) return
     }
     s.deleteTopics(ids)
@@ -177,8 +188,11 @@ export default function Editor() {
       const store = useStore.getState()
       const mod = e.ctrlKey || e.metaKey
       const key = e.key.toLowerCase()
+      // 页面内有选中的文本（如 MCP 记录、提示文案）时，复制 / 剪切交给浏览器原生行为
+      const hasTextSelection = !!window.getSelection()?.toString()
       if (mod) {
         if (typing && (key === 'z' || key === 'y' || key === 'c' || key === 'x' || key === 'v' || key === 'a')) return
+        if ((key === 'c' || key === 'x') && !e.shiftKey && hasTextSelection) return
         if (e.shiftKey && key === 'e') {
           e.preventDefault()
           store.expandAll()
@@ -284,7 +298,7 @@ export default function Editor() {
     new Promise<string>((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () => resolve(String(reader.result || ''))
-      reader.onerror = () => reject(new Error('读取文件失败'))
+      reader.onerror = () => reject(new Error(t('读取文件失败', 'Failed to read file')))
       reader.readAsDataURL(file)
     })
 
@@ -293,18 +307,18 @@ export default function Editor() {
     e.target.value = ''
     if (!file || !selected) return
     if (!/^image\/(png|jpeg|gif|webp)$/i.test(file.type)) {
-      window.alert('仅支持 PNG / JPEG / GIF / WebP 格式的图片')
+      window.alert(t('仅支持 PNG / JPEG / GIF / WebP 格式的图片', 'Only PNG / JPEG / GIF / WebP images are supported'))
       return
     }
     if (file.size > MAX_FILE) {
-      window.alert('图片超过 8 MB，请压缩后再插入')
+      window.alert(t('图片超过 8 MB，请压缩后再插入', 'Image exceeds 8 MB, please compress it before inserting'))
       return
     }
     try {
       const src = await readAsDataUrl(file)
       if (src) useStore.getState().setTopicImage(selected.id, { src })
     } catch {
-      window.alert('读取图片失败')
+      window.alert(t('读取图片失败', 'Failed to read image'))
     }
   }
 
@@ -315,7 +329,7 @@ export default function Editor() {
     const list: TopicAttachment[] = []
     for (const file of files) {
       if (file.size > MAX_FILE) {
-        window.alert(`「${file.name}」超过 8 MB，已跳过`)
+        window.alert(t(`「${file.name}」超过 8 MB，已跳过`, `"${file.name}" exceeds 8 MB and was skipped`))
         continue
       }
       try {
@@ -328,7 +342,7 @@ export default function Editor() {
           size: file.size,
         })
       } catch {
-        window.alert(`读取「${file.name}」失败`)
+        window.alert(t(`读取「${file.name}」失败`, `Failed to read "${file.name}"`))
       }
     }
     if (list.length) useStore.getState().addAttachments(selected.id, list)
@@ -337,13 +351,13 @@ export default function Editor() {
   const saveAttachment = async (att: TopicAttachment) => {
     const b64 = (att.data || '').split(',')[1]
     if (!b64) {
-      window.alert('该附件没有可保存的内容')
+      window.alert(t('该附件没有可保存的内容', 'This attachment has no content to save'))
       return
     }
     const ext = (att.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'bin'
     const name = att.name.replace(/\.[^.]+$/, '')
-    const res = await window.api.exportFile({ base64: b64, name, ext, filterLabel: '附件' })
-    if (!res.ok && !res.canceled) window.alert(res.error || '保存附件失败')
+    const res = await window.api.exportFile({ base64: b64, name, ext, filterLabel: t('附件', 'Attachment') })
+    if (!res.ok && !res.canceled) window.alert(res.error || t('保存附件失败', 'Failed to save attachment'))
   }
 
   const formatSize = (size?: number) => {
@@ -380,25 +394,29 @@ export default function Editor() {
       {metaOpen && selected && (
         <div className="meta-panel" ref={metaRef} onMouseDown={(e) => e.stopPropagation()}>
           <div className="meta-head">
-            <span>节点属性</span>
+            <span>{t('节点属性', 'Topic properties')}</span>
             <span className="meta-topic" title={selected.title}>
-              {selected.title || '未命名'}
+              {selected.title || t('未命名', 'Untitled')}
             </span>
-            <button className="meta-close" onClick={() => setMetaOpen(false)} title="关闭">
+            <button className="meta-close" onClick={() => setMetaOpen(false)} title={t('关闭', 'Close')}>
               <Icon name="close" size={12} />
             </button>
           </div>
+          <div className="meta-body">
           <div className="meta-field">
             <div className="meta-field-head">
-              <span>备注</span>
+              <span>{t('备注', 'Notes')}</span>
               <button
                 type="button"
                 className="link-btn"
                 onClick={() => setMetaNotePreview((v) => !v)}
                 disabled={!metaNote.trim()}
-                title="支持 **粗体**、*斜体*、`代码`、- 列表、# 标题、[链接](url)"
+                title={t(
+                  '支持 **粗体**、*斜体*、`代码`、- 列表、# 标题、[链接](url)',
+                  'Supports **bold**, *italic*, `code`, - lists, # headings, [link](url)',
+                )}
               >
-                {metaNotePreview ? '编辑' : '预览'}
+                {metaNotePreview ? t('编辑', 'Edit') : t('预览', 'Preview')}
               </button>
             </div>
             {metaNotePreview ? (
@@ -410,7 +428,10 @@ export default function Editor() {
             ) : (
               <textarea
                 value={metaNote}
-                placeholder="记录补充说明，支持 Markdown 语法，会随文件保存并参与搜索"
+                placeholder={t(
+                  '记录补充说明，支持 Markdown 语法，会随文件保存并参与搜索',
+                  'Add extra notes. Markdown is supported; saved with the file and included in search',
+                )}
                 spellCheck={false}
                 rows={4}
                 onChange={(e) => setMetaNote(e.target.value)}
@@ -418,7 +439,7 @@ export default function Editor() {
             )}
           </div>
           <label className="meta-field">
-            <span>超链接</span>
+            <span>{t('超链接', 'Hyperlink')}</span>
             <div className="meta-href-row">
               <input
                 type="text"
@@ -434,19 +455,24 @@ export default function Editor() {
                   const u = metaHref.trim()
                   if (u) void window.api.openUrl(u)
                 }}
-                title="用系统浏览器打开该链接"
+                title={t('用系统浏览器打开该链接', 'Open this link in the system browser')}
               >
-                打开
+                {t('打开', 'Open')}
               </button>
             </div>
-            <span className="meta-hint">保存后：悬停 ≡ 徽标预览备注，点击 ≡ 重新编辑；双击 ↗ 徽标打开链接</span>
+            <span className="meta-hint">
+              {t(
+                '保存后：悬停 ≡ 徽标预览备注，点击 ≡ 重新编辑；双击 ↗ 徽标打开链接',
+                'After saving: hover the ≡ badge to preview the note, click ≡ to edit again; double-click the ↗ badge to open the link',
+              )}
+            </span>
           </label>
           <label className="meta-field">
-            <span>标签</span>
+            <span>{t('标签', 'Labels')}</span>
             <input
               type="text"
               value={metaLabels}
-              placeholder="多个标签用逗号分隔，例如：重点, 待办"
+              placeholder={t('多个标签用逗号分隔，例如：重点, 待办', 'Separate multiple labels with commas, e.g. Important, To-do')}
               spellCheck={false}
               onChange={(e) => setMetaLabels(e.target.value)}
             />
@@ -454,12 +480,14 @@ export default function Editor() {
           <div className="meta-section">
             <label className="meta-check">
               <input type="checkbox" checked={metaTaskOn} onChange={(e) => setMetaTaskOn(e.target.checked)} />
-              <span>任务型节点</span>
+              <span>{t('任务型节点', 'Task topic')}</span>
             </label>
             {metaTaskOn && (
               <div className="meta-task">
                 <label className="meta-field">
-                  <span>进度 {metaProgress}%</span>
+                  <span>
+                    {t('进度', 'Progress')} {metaProgress}%
+                  </span>
                   <input
                     type="range"
                     min={0}
@@ -475,19 +503,19 @@ export default function Editor() {
                 </label>
                 <div className="meta-row">
                   <label className="meta-field">
-                    <span>负责人</span>
+                    <span>{t('负责人', 'Assignee')}</span>
                     <input
                       type="text"
                       value={metaAssignee}
-                      placeholder="例如：张三"
+                      placeholder={t('例如：张三', 'e.g. John Doe')}
                       spellCheck={false}
                       onChange={(e) => setMetaAssignee(e.target.value)}
                     />
                   </label>
-                  <label className="meta-field">
-                    <span>截止日期</span>
-                    <input type="date" value={metaDue} onChange={(e) => setMetaDue(e.target.value)} />
-                  </label>
+                  <div className="meta-field">
+                    <span>{t('截止日期', 'Due date')}</span>
+                    <DatePicker value={metaDue} onChange={setMetaDue} />
+                  </div>
                 </div>
                 <label className="meta-check">
                   <input
@@ -500,34 +528,39 @@ export default function Editor() {
                       setMetaProgress((p) => (checked ? 100 : p >= 100 ? 90 : p))
                     }}
                   />
-                  <span>已完成（节点上勾选框可快速切换）</span>
+                  <span>{t('已完成（节点上勾选框可快速切换）', 'Completed (you can also toggle the checkbox on the topic)')}</span>
                 </label>
               </div>
             )}
           </div>
           <div className="meta-section">
             <div className="meta-field-head">
-              <span>图片</span>
+              <span>{t('图片', 'Image')}</span>
               <div className="meta-inline-actions">
                 <button className="link-btn" onClick={() => imageInputRef.current?.click()}>
-                  {selected.image ? '更换图片' : '插入图片'}
+                  {selected.image ? t('更换图片', 'Replace image') : t('插入图片', 'Insert image')}
                 </button>
                 {selected.image && (
                   <button
                     className="link-btn danger"
                     onClick={() => useStore.getState().setTopicImage(selected.id, null)}
                   >
-                    移除
+                    {t('移除', 'Remove')}
                   </button>
                 )}
               </div>
             </div>
             {selected.image ? (
               <div className="meta-image-preview">
-                <img src={selected.image.src} alt="节点图片" />
+                <img src={selected.image.src} alt={t('节点图片', 'Topic image')} />
               </div>
             ) : (
-              <span className="meta-hint">支持 PNG / JPEG / GIF / WebP，单张不超过 8 MB，会随 .xmind 一起保存</span>
+              <span className="meta-hint">
+                {t(
+                  '支持 PNG / JPEG / GIF / WebP，单张不超过 8 MB，会随 .xmind 一起保存',
+                  'Supports PNG / JPEG / GIF / WebP, up to 8 MB each; saved with the .xmind file',
+                )}
+              </span>
             )}
             <input
               ref={imageInputRef}
@@ -540,9 +573,14 @@ export default function Editor() {
 
           <div className="meta-section">
             <div className="meta-field-head">
-              <span>附件（{selected.attachments?.length || 0}）</span>
+              <span>
+                {t(
+                  `附件（${selected.attachments?.length || 0}）`,
+                  `Attachments (${selected.attachments?.length || 0})`,
+                )}
+              </span>
               <button className="link-btn" onClick={() => attachInputRef.current?.click()}>
-                添加附件
+                {t('添加附件', 'Add attachment')}
               </button>
             </div>
             {selected.attachments?.length ? (
@@ -554,27 +592,33 @@ export default function Editor() {
                     </span>
                     <span className="meta-attach-size">{formatSize(att.size)}</span>
                     <button className="link-btn" onClick={() => void saveAttachment(att)}>
-                      另存为
+                      {t('另存为', 'Save as')}
                     </button>
                     <button
                       className="link-btn danger"
                       onClick={() => useStore.getState().removeAttachment(selected.id, att.id)}
                     >
-                      移除
+                      {t('移除', 'Remove')}
                     </button>
                   </div>
                 ))}
               </div>
             ) : (
-              <span className="meta-hint">附件会随 .xmind 文件一起保存，可随时另存到本地</span>
+              <span className="meta-hint">
+                {t(
+                  '附件会随 .xmind 文件一起保存，可随时另存到本地',
+                  'Attachments are saved with the .xmind file and can be saved locally anytime',
+                )}
+              </span>
             )}
             <input ref={attachInputRef} type="file" multiple hidden onChange={(e) => void onAttachFiles(e)} />
           </div>
+          </div>
 
           <div className="meta-actions">
-            <button onClick={() => setMetaOpen(false)}>取消</button>
+            <button onClick={() => setMetaOpen(false)}>{t('取消', 'Cancel')}</button>
             <button className="primary" onClick={saveMeta}>
-              保存
+              {t('保存', 'Save')}
             </button>
           </div>
         </div>
@@ -589,7 +633,7 @@ export default function Editor() {
             className={`sheet-tab${s.id === doc.activeSheetId ? ' active' : ''}`}
             onClick={() => useStore.getState().setActiveSheet(s.id)}
             onDoubleClick={() => setModal({ kind: 'rename-sheet', sheetId: s.id, text: s.title })}
-            title="单击切换 · 双击重命名"
+            title={t('单击切换 · 双击重命名', 'Click to switch · Double-click to rename')}
           >
             <span className="tab-title">{s.title}</span>
             {doc.sheets.length > 1 && (
@@ -599,34 +643,44 @@ export default function Editor() {
                   e.stopPropagation()
                   useStore.getState().deleteSheet(s.id)
                 }}
-                title="删除画布"
+                title={t('删除画布', 'Delete canvas')}
               >
                 <Icon name="close" size={11} />
               </button>
             )}
           </div>
         ))}
-        <button className="sheet-add" onClick={() => useStore.getState().addSheet()} title="新建画布">
+        <button className="sheet-add" onClick={() => useStore.getState().addSheet()} title={t('新建画布', 'New canvas')}>
           <Icon name="plus" size={13} />
         </button>
         <div className="status-info">
           <span>
-            {countTopics(sheet.root)} 个主题 · {STRUCTURE_LABELS[sheet.structure]}
+            {t(
+              `${countTopics(sheet.root)} 个主题`,
+              `${countTopics(sheet.root)} ${countTopics(sheet.root) === 1 ? 'topic' : 'topics'}`,
+            )}{' '}
+            · {t(...STRUCTURE_LABELS[sheet.structure])}
           </span>
           <span
             className="autosave-info"
-            title="已保存过的文件在停止编辑约 1.5 秒后自动写回原文件，另有 45 秒兜底；覆盖前自动生成 .xmind.bak 备份"
+            title={t(
+              '已保存过的文件在停止编辑约 1.5 秒后自动写回原文件，另有 45 秒兜底；覆盖前自动生成 .xmind.bak 备份',
+              'Saved files are written back automatically about 1.5 seconds after you stop editing (with a 45-second fallback); an .xmind.bak backup is created before overwriting',
+            )}
           >
             {autoSaveError
-              ? '自动保存失败，请手动保存'
+              ? t('自动保存失败，请手动保存', 'Auto-save failed, please save manually')
               : autoSave
                 ? lastAutoSave
-                  ? `已自动保存 ${new Date(lastAutoSave).toLocaleTimeString('zh-CN', { hour12: false })}`
-                  : '自动保存已开启'
-                : '自动保存已关闭'}
+                  ? t(
+                      `已自动保存 ${new Date(lastAutoSave).toLocaleTimeString('zh-CN', { hour12: false })}`,
+                      `Auto-saved ${new Date(lastAutoSave).toLocaleTimeString('zh-CN', { hour12: false })}`,
+                    )
+                  : t('自动保存已开启', 'Auto-save enabled')
+                : t('自动保存已关闭', 'Auto-save disabled')}
           </span>
           <button className="link-btn autosave-toggle" onClick={() => setAutoSave(!autoSave)}>
-            {autoSave ? '关闭自动保存' : '开启自动保存'}
+            {autoSave ? t('关闭自动保存', 'Disable auto-save') : t('开启自动保存', 'Enable auto-save')}
           </button>
         </div>
       </div>
@@ -634,23 +688,23 @@ export default function Editor() {
       {modal && (
         <div className="modal-mask" onMouseDown={(e) => e.target === e.currentTarget && setModal(null)}>
           <div className="modal">
-            <h3>重命名画布</h3>
+            <h3>{t('重命名画布', 'Rename canvas')}</h3>
             <input
               type="text"
               autoFocus
               value={modal.text}
-              placeholder="输入画布名称"
+              placeholder={t('输入画布名称', 'Enter canvas name')}
               onChange={(e) => setModal({ ...modal, text: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') submitModal()
                 if (e.key === 'Escape') setModal(null)
               }}
             />
-            <div className="modal-hint">Enter 确认 · Esc 取消</div>
+            <div className="modal-hint">{t('Enter 确认 · Esc 取消', 'Enter to confirm · Esc to cancel')}</div>
             <div className="actions">
-              <button onClick={() => setModal(null)}>取消</button>
+              <button onClick={() => setModal(null)}>{t('取消', 'Cancel')}</button>
               <button className="primary" onClick={submitModal} disabled={!modal.text.trim()}>
-                保存
+                {t('保存', 'Save')}
               </button>
             </div>
           </div>

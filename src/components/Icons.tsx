@@ -161,6 +161,12 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M7 10h.01M10 10h.01M13 10h.01M16 10h.01M8 14h8" />
     </>
   ),
+  calendar: (
+    <>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M3 10h18M8 3v4M16 3v4" />
+    </>
+  ),
 }
 
 /** GitHub 官方 Octocat 标志（16x16 填充路径） */

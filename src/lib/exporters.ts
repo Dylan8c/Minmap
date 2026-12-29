@@ -5,6 +5,7 @@ import { renderToSvg } from './svg'
 import { renderToJpegDataUrl } from './render'
 import { toMarkdown, toOpml } from './markdown'
 import { bytesToBase64, jpegToPdf } from './pdf'
+import { t } from './lang'
 
 export type ExportKind = 'svg' | 'pdf' | 'md' | 'opml'
 
@@ -20,7 +21,7 @@ function textToBase64(text: string): string {
 
 function baseName(name: string): string {
   const trimmed = name.replace(/\.(xmind|md|markdown|svg|pdf|opml|txt)$/i, '').trim()
-  return trimmed || '脑图'
+  return trimmed || t('脑图', 'Mind Map')
 }
 
 /** 导出当前画布为 SVG / PDF / Markdown / OPML（弹系统保存对话框） */
@@ -37,7 +38,7 @@ export async function exportDoc(
       base64: textToBase64(toMarkdown(sheet.root)),
       name: base,
       ext: 'md',
-      filterLabel: 'Markdown 大纲',
+      filterLabel: t('Markdown 大纲', 'Markdown Outline'),
     })
   }
   if (kind === 'opml') {
@@ -45,7 +46,7 @@ export async function exportDoc(
       base64: textToBase64(toOpml(sheet.root, base)),
       name: base,
       ext: 'opml',
-      filterLabel: 'OPML 大纲',
+      filterLabel: t('OPML 大纲', 'OPML Outline'),
     })
   }
   const layout = computeSheetLayout(sheet, { fontFamily: sheet.fontFamily })
@@ -54,7 +55,7 @@ export async function exportDoc(
       base64: textToBase64(renderToSvg(layout, palette, sheet)),
       name: base,
       ext: 'svg',
-      filterLabel: 'SVG 矢量图',
+      filterLabel: t('SVG 矢量图', 'SVG Vector Image'),
     })
   }
   const jpeg = renderToJpegDataUrl(layout, palette, sheet)
@@ -65,6 +66,6 @@ export async function exportDoc(
     base64: bytesToBase64(bytes),
     name: base,
     ext: 'pdf',
-    filterLabel: 'PDF 文档',
+    filterLabel: t('PDF 文档', 'PDF Document'),
   })
 }

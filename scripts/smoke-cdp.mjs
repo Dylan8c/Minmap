@@ -1304,7 +1304,14 @@ async function main() {
       const out = {};
       out.controls = ['自动布局', '缩略图', '大纲', '专注'].every(t => ctlLabels.some(c => c.includes(t))) &&
         !ctlLabels.some(c => c === '网格' || c.includes('筛选'));
+      // 缩略图默认不展示，点击「缩略图」按钮后才显示
+      const minimapBtn = () => ctlButtons().find(b => (b.textContent || '').trim() === '缩略图');
+      out.minimapHiddenByDefault = !document.querySelector('.minimap');
+      minimapBtn()?.click();
+      await wait(220);
       out.minimap = !!document.querySelector('.minimap');
+      minimapBtn()?.click();
+      await wait(160);
 
       // 大纲 / 任务面板：大纲默认收起，可逐级展开/收起
       ctlButtons().find(b => (b.textContent || '').trim() === '大纲')?.click();

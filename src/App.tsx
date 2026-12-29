@@ -15,46 +15,51 @@ import { applyMcpWrite } from './lib/mcpActions'
 import { isMac, shortcutLabel } from './lib/platform'
 import { renderReleaseNotesHtml } from './lib/richtext'
 import Icon from './components/Icons'
+import { useT } from './lib/i18n'
 
-const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
+const SHORTCUT_GROUPS: { title: string; titleEn: string; items: [string, string, string][] }[] = [
   {
     title: '节点编辑',
+    titleEn: 'Node Editing',
     items: [
-      ['Tab', '添加子节点'],
-      ['Enter', '添加同级节点'],
-      ['F2 / 双击', '编辑节点'],
-      ['Shift + 拖动空白', '框选多个节点'],
-      ['Delete', '删除节点'],
-      ['右键节点', '打开节点菜单'],
+      ['Tab', '添加子节点', 'Add child node'],
+      ['Enter', '添加同级节点', 'Add sibling node'],
+      ['F2 / 双击', '编辑节点', 'Edit node'],
+      ['Shift + 拖动空白', '框选多个节点', 'Box-select multiple nodes'],
+      ['Delete', '删除节点', 'Delete node'],
+      ['右键节点', '打开节点菜单', 'Open node menu'],
     ],
   },
   {
     title: '复制与查找',
+    titleEn: 'Copy & Find',
     items: [
-      ['Ctrl + C', '复制节点'],
-      ['Ctrl + X', '剪切节点'],
-      ['Ctrl + V', '粘贴节点'],
-      ['Ctrl + F', '查找 / 替换'],
+      ['Ctrl + C', '复制节点', 'Copy node'],
+      ['Ctrl + X', '剪切节点', 'Cut node'],
+      ['Ctrl + V', '粘贴节点', 'Paste node'],
+      ['Ctrl + F', '查找 / 替换', 'Find / Replace'],
     ],
   },
   {
     title: '布局与位置',
+    titleEn: 'Layout & Position',
     items: [
-      ['拖动节点', '自由摆放位置（下级跟随，多选可一起拖动）'],
-      ['Alt + 拖动', '临时关闭对齐 / 网格吸附'],
-      ['Ctrl + Shift + E', '全部展开'],
-      ['Ctrl + Shift + C', '全部折叠'],
+      ['拖动节点', '自由摆放位置（下级跟随，多选可一起拖动）', 'Place nodes freely (children follow; multi-select moves together)'],
+      ['Alt + 拖动', '临时关闭对齐 / 网格吸附', 'Temporarily disable alignment / grid snapping'],
+      ['Ctrl + Shift + E', '全部展开', 'Expand all'],
+      ['Ctrl + Shift + C', '全部折叠', 'Collapse all'],
     ],
   },
   {
     title: '文件与历史',
+    titleEn: 'File & History',
     items: [
-      ['Ctrl + Z / Y', '撤销 / 重做'],
-      ['Ctrl + S', '保存'],
-      ['Ctrl + Shift + S', '另存为'],
-      ['Ctrl + O / N', '打开 / 新建'],
-      ['Ctrl + W', '关闭当前标签页'],
-      ['Ctrl + Tab', '切换标签页'],
+      ['Ctrl + Z / Y', '撤销 / 重做', 'Undo / Redo'],
+      ['Ctrl + S', '保存', 'Save'],
+      ['Ctrl + Shift + S', '另存为', 'Save as'],
+      ['Ctrl + O / N', '打开 / 新建', 'Open / New'],
+      ['Ctrl + W', '关闭当前标签页', 'Close current tab'],
+      ['Ctrl + Tab', '切换标签页', 'Switch tabs'],
     ],
   },
 ]
@@ -75,6 +80,7 @@ function compareVersions(a: string, b: string): number {
 }
 
 export default function App() {
+  const t = useT()
   const init = useStore((s) => s.init)
   const ready = useStore((s) => s.ready)
   const hasDoc = useStore((s) => s.hasDoc)
@@ -186,7 +192,8 @@ export default function App() {
     const list = await window.api.listVersions()
     setUpdateChecking(false)
     if (list.error || !list.releases || list.releases.length === 0) {
-      if (manual) useStore.setState({ notice: `检查更新失败：${list.error || '未获取到版本信息'}` })
+      const errMsg = list.error || t('未获取到版本信息', 'No version information available')
+      if (manual) useStore.setState({ notice: t(`检查更新失败：${errMsg}`, `Failed to check for updates: ${errMsg}`) })
       return
     }
     const cur = list.currentVersion || '0.1.0'
@@ -217,8 +224,8 @@ export default function App() {
       setUpdateModalOpen(true)
       useStore.setState({
         notice: list.offlineCheck
-          ? `当前已是最新版本 v${cur}（网络不可用，基于上次检查结果）`
-          : `当前已是最新版本 v${cur}，可在弹窗中回退到历史版本`,
+          ? t(`当前已是最新版本 v${cur}（网络不可用，基于上次检查结果）`, `You are already on the latest version v${cur} (network unavailable, based on the last check)`)
+          : t(`当前已是最新版本 v${cur}，可在弹窗中回退到历史版本`, `You are already on the latest version v${cur}; you can roll back to a previous version in the dialog`),
       })
     }
   }
@@ -244,13 +251,16 @@ export default function App() {
         if (!info) return
         const newName = info.newDir.split(/[\\/]/).pop() || 'Minmap-win-x64'
         const ok = window.confirm(
-          `检测到程序所在文件夹仍为旧名称：\n${info.oldDir}\n\n是否重命名为 ${newName} 并自动重启应用？\n（重命名后，指向旧路径的快捷方式需要重新创建）`,
+          t(
+            `检测到程序所在文件夹仍为旧名称：\n${info.oldDir}\n\n是否重命名为 ${newName} 并自动重启应用？\n（重命名后，指向旧路径的快捷方式需要重新创建）`,
+            `The program folder still uses the old name:\n${info.oldDir}\n\nRename it to ${newName} and restart the app automatically?\n(Shortcuts pointing to the old path will need to be recreated)`,
+          ),
         )
         if (!ok) return
         await window.api.migrateLegacyFolder()
         await window.api.quitApp()
       } catch (err) {
-        useStore.setState({ notice: `重命名程序文件夹失败：${String(err)}` })
+        useStore.setState({ notice: t(`重命名程序文件夹失败：${String(err)}`, `Failed to rename the program folder: ${String(err)}`) })
       }
     }, 600)
     return () => clearTimeout(timer)
@@ -267,17 +277,21 @@ export default function App() {
     const isRollback = selectedCmp < 0
     setUpdateError('')
     setUpdateInstalling(true)
-    setUpdateProgress('正在保存当前文档…')
+    setUpdateProgress(t('正在保存当前文档…', 'Saving current document…'))
     const saved = await useStore.getState().ensureAllSaved()
     if (!saved) {
       setUpdateInstalling(false)
       setUpdateProgress('')
       return
     }
-    setUpdateProgress(isRollback ? `正在下载 v${target} 并准备回退…` : `正在下载 v${target} 并准备更新…`)
+    setUpdateProgress(
+      isRollback
+        ? t(`正在下载 v${target} 并准备回退…`, `Downloading v${target} and preparing rollback…`)
+        : t(`正在下载 v${target} 并准备更新…`, `Downloading v${target} and preparing update…`),
+    )
     try {
       await window.api.installVersion(selectedRelease.tag || `v${target}`)
-      setUpdateProgress('更新已就绪，正在重启应用…')
+      setUpdateProgress(t('更新已就绪，正在重启应用…', 'Update ready, restarting app…'))
       await new Promise((r) => setTimeout(r, 600))
       await window.api.quitApp()
     } catch (err) {
@@ -506,7 +520,7 @@ export default function App() {
         <button
           className={`icon-text ghost${sidebarOpen ? ' on' : ''}`}
           onClick={toggleSidebar}
-          title={sidebarOpen ? '隐藏侧栏' : '显示侧栏'}
+          title={sidebarOpen ? t('隐藏侧栏', 'Hide sidebar') : t('显示侧栏', 'Show sidebar')}
         >
           <Icon name="sidebar" />
         </button>
@@ -519,10 +533,10 @@ export default function App() {
             onClick={() => setFileMenuOpen((v) => !v)}
             aria-haspopup="menu"
             aria-expanded={fileMenuOpen}
-            title="文件操作：新建 / 模板 / 打开 / 导入大纲 / 另存为"
+            title={t('文件操作：新建 / 模板 / 打开 / 导入大纲 / 另存为', 'File actions: New / Templates / Open / Import outline / Save as')}
           >
             <Icon name="folderOpen" />
-            文件
+            {t('文件', 'File')}
             <Icon name="chevronDown" size={12} style={{ opacity: 0.55 }} />
           </button>
           {fileMenuOpen && (
@@ -536,7 +550,7 @@ export default function App() {
                 }}
               >
                 <Icon name="filePlus" />
-                <span className="file-menu-label">新建</span>
+                <span className="file-menu-label">{t('新建', 'New')}</span>
                 <kbd>{shortcutLabel('Ctrl+N')}</kbd>
               </button>
               <button
@@ -546,10 +560,10 @@ export default function App() {
                   setFileMenuOpen(false)
                   setTemplateOpen(true)
                 }}
-                title="从模板新建（周报 / 读书笔记 / 项目拆解 / OKR / 会议纪要）"
+                title={t('从模板新建（周报 / 读书笔记 / 项目拆解 / OKR / 会议纪要）', 'New from template (Weekly Report / Reading Notes / Project Breakdown / OKR / Meeting Minutes)')}
               >
                 <Icon name="layers" />
-                <span className="file-menu-label">从模板新建</span>
+                <span className="file-menu-label">{t('从模板新建', 'New from Template')}</span>
               </button>
               <button
                 className="file-menu-item"
@@ -560,7 +574,7 @@ export default function App() {
                 }}
               >
                 <Icon name="folderOpen" />
-                <span className="file-menu-label">打开</span>
+                <span className="file-menu-label">{t('打开', 'Open')}</span>
                 <kbd>{shortcutLabel('Ctrl+O')}</kbd>
               </button>
               <button
@@ -572,7 +586,7 @@ export default function App() {
                 }}
               >
                 <Icon name="fileText" />
-                <span className="file-menu-label">导入大纲</span>
+                <span className="file-menu-label">{t('导入大纲', 'Import Outline')}</span>
                 <span className="file-menu-hint">Markdown / OPML</span>
               </button>
               <div className="file-menu-sep" />
@@ -586,7 +600,7 @@ export default function App() {
                 }}
               >
                 <Icon name="saveAs" />
-                <span className="file-menu-label">另存为</span>
+                <span className="file-menu-label">{t('另存为', 'Save As')}</span>
                 <kbd>{shortcutLabel('Ctrl+Shift+S')}</kbd>
               </button>
               <div className="file-menu-sep" />
@@ -597,11 +611,11 @@ export default function App() {
                   setFileMenuOpen(false)
                   setSnapshotOpen(true)
                 }}
-                title="查看并恢复本地自动保存的历史快照"
+                title={t('查看并恢复本地自动保存的历史快照', 'View and restore local autosaved snapshots')}
               >
                 <Icon name="refresh" />
-                <span className="file-menu-label">历史快照</span>
-                <span className="file-menu-hint">自动保存</span>
+                <span className="file-menu-label">{t('历史快照', 'Snapshots')}</span>
+                <span className="file-menu-hint">{t('自动保存', 'Autosaved')}</span>
               </button>
             </div>
           )}
@@ -611,22 +625,22 @@ export default function App() {
           className="primary topbar-save"
           onClick={() => save(false)}
           disabled={!hasDoc}
-          title={`保存（${shortcutLabel('Ctrl+S')}）`}
+          title={t(`保存（${shortcutLabel('Ctrl+S')}）`, `Save (${shortcutLabel('Ctrl+S')})`)}
         >
           <Icon name="save" />
-          保存
+          {t('保存', 'Save')}
         </button>
 
         <span className="topbar-divider" />
 
         <div className="history-actions">
-          <button className="icon-btn" onClick={undo} disabled={past.length === 0} title={`撤销（${shortcutLabel('Ctrl+Z')}）`}>
+          <button className="icon-btn" onClick={undo} disabled={past.length === 0} title={t(`撤销（${shortcutLabel('Ctrl+Z')}）`, `Undo (${shortcutLabel('Ctrl+Z')})`)}>
             <Icon name="undo" />
           </button>
-          <button className="icon-btn" onClick={redo} disabled={future.length === 0} title={`重做（${shortcutLabel('Ctrl+Y')}）`}>
+          <button className="icon-btn" onClick={redo} disabled={future.length === 0} title={t(`重做（${shortcutLabel('Ctrl+Y')}）`, `Redo (${shortcutLabel('Ctrl+Y')})`)}>
             <Icon name="redo" />
           </button>
-          <button className="icon-btn" onClick={() => setShortcutsOpen(true)} title="快捷键一览（?）">
+          <button className="icon-btn" onClick={() => setShortcutsOpen(true)} title={t('快捷键一览（?）', 'Keyboard shortcuts (?)')}>
             <Icon name="shortcut" />
           </button>
         </div>
@@ -637,19 +651,19 @@ export default function App() {
           className={`update-check-btn${updateInfo?.available ? ' has-update' : ''}`}
           onClick={() => void runUpdateCheck(true)}
           disabled={updateChecking || updateInstalling}
-          title="查看版本并检查更新 / 回退到历史版本"
+          title={t('查看版本并检查更新 / 回退到历史版本', 'View versions, check for updates / roll back to a previous version')}
         >
           {updateChecking
-            ? '检查中…'
+            ? t('检查中…', 'Checking…')
             : updateInfo?.available
-              ? `发现 v${updateInfo.version}`
-              : '检查更新'}
+              ? t(`发现 v${updateInfo.version}`, `v${updateInfo.version} available`)
+              : t('检查更新', 'Check for Updates')}
         </button>
 
         <button
           className="icon-btn github-btn"
           onClick={() => void window.api.openUrl(GITHUB_REPO_URL)}
-          title="打开 GitHub 仓库"
+          title={t('打开 GitHub 仓库', 'Open GitHub repository')}
         >
           <Icon name="github" size={16} />
         </button>
@@ -657,7 +671,7 @@ export default function App() {
         <button
           className={`icon-btn mcp-btn${mcpOpen ? ' on' : ''}`}
           onClick={() => setMcpOpen(true)}
-          title="MCP 服务：让 AI 模型读取当前思维导图内容"
+          title={t('MCP 服务：让 AI 模型读取当前思维导图内容', 'MCP service: let AI models read the current mind map')}
         >
           <Icon name="mcp" size={16} />
         </button>
@@ -671,7 +685,7 @@ export default function App() {
             <Icon name="info" size={13} />
           </span>
           <span className="notice-text">{notice}</span>
-          <button onClick={() => dismissNotice()} title="关闭提示（10 秒后自动关闭）" aria-label="关闭提示">
+          <button onClick={() => dismissNotice()} title={t('关闭提示（10 秒后自动关闭）', 'Dismiss notice (auto-closes after 10 seconds)')} aria-label={t('关闭提示', 'Dismiss notice')}>
             <Icon name="close" size={11} />
           </button>
         </div>
@@ -679,41 +693,41 @@ export default function App() {
 
       {hasDoc && tabs.length > 0 && (
         <div className="doc-tabs" role="tablist">
-          {tabs.map((t) => {
-            const active = t.id === activeTabId
-            const label = active ? fileLabel : t.fileLabel
-            const isDirty = active ? dirty : t.dirty
+          {tabs.map((tab) => {
+            const active = tab.id === activeTabId
+            const label = active ? fileLabel : tab.fileLabel
+            const isDirty = active ? dirty : tab.dirty
             return (
               <div
-                key={t.id}
-                data-tab-id={t.id}
-                className={`doc-tab${active ? ' active' : ''}${tabDrag?.id === t.id ? ' dragging' : ''}${tabDrag && tabDrag.id !== t.id && tabDrag.targetId === t.id ? ' tab-drop-target' : ''}`}
+                key={tab.id}
+                data-tab-id={tab.id}
+                className={`doc-tab${active ? ' active' : ''}${tabDrag?.id === tab.id ? ' dragging' : ''}${tabDrag && tabDrag.id !== tab.id && tabDrag.targetId === tab.id ? ' tab-drop-target' : ''}`}
                 role="tab"
                 aria-selected={active}
-                title={`${t.path || label}（按住拖动可调整标签页顺序）`}
-                onMouseDown={(e) => beginTabDrag(e, t.id)}
+                title={t(`${tab.path || label}（按住拖动可调整标签页顺序）`, `${tab.path || label} (drag to reorder tabs)`)}
+                onMouseDown={(e) => beginTabDrag(e, tab.id)}
                 onClick={() => {
                   if (tabDragSuppressClickRef.current) return
-                  switchTab(t.id)
+                  switchTab(tab.id)
                 }}
               >
                 <Icon name="map" size={13} />
                 <span className="doc-tab-name">{label}</span>
-                {isDirty && <span className="dirty-dot" title="有未保存的修改" />}
+                {isDirty && <span className="dirty-dot" title={t('有未保存的修改', 'Unsaved changes')} />}
                 <button
                   className="tab-close"
                   onClick={(e) => {
                     e.stopPropagation()
-                    closeTab(t.id)
+                    closeTab(tab.id)
                   }}
-                  title="关闭标签页（有修改会先询问是否保存）"
+                  title={t('关闭标签页（有修改会先询问是否保存）', 'Close tab (you will be asked to save changes first)')}
                 >
                   <Icon name="close" size={11} />
                 </button>
               </div>
             )
           })}
-          <button className="doc-tab-add" onClick={() => newDoc()} title={`新建标签页（${shortcutLabel('Ctrl+N')}）`}>
+          <button className="doc-tab-add" onClick={() => newDoc()} title={t(`新建标签页（${shortcutLabel('Ctrl+N')}）`, `New tab (${shortcutLabel('Ctrl+N')})`)}>
             <Icon name="plus" size={13} />
           </button>
         </div>
@@ -723,7 +737,7 @@ export default function App() {
         {sidebarOpen && <Sidebar />}
         <div className="workspace">
           {!ready ? (
-            <div className="loading">正在加载…</div>
+            <div className="loading">{t('正在加载…', 'Loading…')}</div>
           ) : hasDoc ? (
             <Editor />
           ) : (
@@ -736,8 +750,8 @@ export default function App() {
         <div className="drop-overlay">
           <div className="drop-box">
             <Icon name="folderOpen" size={30} />
-            <div>松开以打开 .xmind 文件</div>
-            <span>支持 XMind 8 与 XMind 2020+ 格式</span>
+            <div>{t('松开以打开 .xmind 文件', 'Drop to open the .xmind file')}</div>
+            <span>{t('支持 XMind 8 与 XMind 2020+ 格式', 'Supports XMind 8 and XMind 2020+ formats')}</span>
           </div>
         </div>
       )}
@@ -746,16 +760,16 @@ export default function App() {
         <div className="modal-mask" role="dialog" aria-modal="true" onMouseDown={(e) => e.target === e.currentTarget && setShortcutsOpen(false)}>
           <div className="modal shortcuts-modal">
             <div className="shortcuts-head">
-              <h3>快捷键一览</h3>
-              <button className="shortcuts-close" onClick={() => setShortcutsOpen(false)} title="关闭（Esc）">
+              <h3>{t('快捷键一览', 'Keyboard Shortcuts')}</h3>
+              <button className="shortcuts-close" onClick={() => setShortcutsOpen(false)} title={t('关闭（Esc）', 'Close (Esc)')}>
                 <Icon name="close" size={14} />
               </button>
             </div>
             <div className="shortcuts-grid">
               {SHORTCUT_GROUPS.map((group) => (
                 <div key={group.title} className="shortcut-group">
-                  <div className="shortcut-group-title">{group.title}</div>
-                  {group.items.map(([keys, desc]) => (
+                  <div className="shortcut-group-title">{t(group.title, group.titleEn)}</div>
+                  {group.items.map(([keys, desc, descEn]) => (
                     <div key={desc} className="shortcut-row">
                       <span className="shortcut-keys">
                         {isMac ? (
@@ -769,13 +783,13 @@ export default function App() {
                           ))
                         )}
                       </span>
-                      <span className="shortcut-desc">{desc}</span>
+                      <span className="shortcut-desc">{t(desc, descEn)}</span>
                     </div>
                   ))}
                 </div>
               ))}
             </div>
-            <div className="shortcuts-foot">按 Esc 或点击空白处关闭</div>
+            <div className="shortcuts-foot">{t('按 Esc 或点击空白处关闭', 'Press Esc or click outside to close')}</div>
           </div>
         </div>
       )}
@@ -790,12 +804,12 @@ export default function App() {
           }}
         >
           <div className="modal update-modal">
-            <h3>版本管理</h3>
+            <h3>{t('版本管理', 'Version Management')}</h3>
             <div className="update-versions">
-              当前版本 v{versionList.currentVersion}
-              {versionList.offlineCheck ? ' · 离线检查结果' : ' · 最多可回退 5 个版本'}
+              {t('当前版本', 'Current version')} v{versionList.currentVersion}
+              {versionList.offlineCheck ? t(' · 离线检查结果', ' · Offline check result') : t(' · 最多可回退 5 个版本', ' · Up to 5 versions available for rollback')}
             </div>
-            <div className="version-list" role="listbox" aria-label="可选版本">
+            <div className="version-list" role="listbox" aria-label={t('可选版本', 'Available versions')}>
               {versionList.releases.map((r, idx) => {
                 const cmp = compareVersions(r.version, versionList.currentVersion)
                 const active = r.version === selectedVersion
@@ -813,11 +827,11 @@ export default function App() {
                   >
                     <span className="version-number">
                       v{r.version}
-                      {idx === 0 ? ' · 最新' : ''}
+                      {idx === 0 ? t(' · 最新', ' · Latest') : ''}
                     </span>
                     {r.publishedAt && <span className="version-date">{r.publishedAt.slice(0, 10)}</span>}
                     <span className={`version-tag ${cmp > 0 ? 'up' : cmp < 0 ? 'down' : 'current'}`}>
-                      {cmp === 0 ? '当前版本' : cmp > 0 ? '升级' : '回退'}
+                      {cmp === 0 ? t('当前版本', 'Current') : cmp > 0 ? t('升级', 'Upgrade') : t('回退', 'Rollback')}
                     </span>
                   </button>
                 )
@@ -831,8 +845,10 @@ export default function App() {
             )}
             {selectedRelease && selectedCmp !== 0 && (
               <div className="update-meta">
-                {selectedCmp > 0 ? `将升级到 v${selectedRelease.version}` : `将回退到 v${selectedRelease.version}`}
-                ，点击下方按钮会自动保存文档、下载并重启应用。
+                {t(
+                  `${selectedCmp > 0 ? `将升级到 v${selectedRelease.version}` : `将回退到 v${selectedRelease.version}`}，点击下方按钮会自动保存文档、下载并重启应用。`,
+                  `Will ${selectedCmp > 0 ? 'upgrade to' : 'roll back to'} v${selectedRelease.version}. Clicking the button below will automatically save the document, download, and restart the app.`,
+                )}
               </div>
             )}
             {updateError && <div className="update-error">{updateError}</div>}
@@ -844,7 +860,7 @@ export default function App() {
             )}
             <div className="actions">
               <button onClick={() => setUpdateModalOpen(false)} disabled={updateInstalling}>
-                关闭
+                {t('关闭', 'Close')}
               </button>
               <button
                 className="primary"
@@ -853,13 +869,13 @@ export default function App() {
               >
                 {updateInstalling
                   ? selectedCmp < 0
-                    ? '正在回退…'
-                    : '正在更新…'
+                    ? t('正在回退…', 'Rolling back…')
+                    : t('正在更新…', 'Updating…')
                   : selectedCmp < 0
-                    ? `回退到 v${selectedVersion}`
+                    ? t(`回退到 v${selectedVersion}`, `Roll back to v${selectedVersion}`)
                     : selectedCmp > 0
-                      ? `升级到 v${selectedVersion}`
-                      : '当前版本'}
+                      ? t(`升级到 v${selectedVersion}`, `Upgrade to v${selectedVersion}`)
+                      : t('当前版本', 'Current version')}
               </button>
             </div>
           </div>
@@ -875,15 +891,15 @@ export default function App() {
       {savePrompt && (
         <div className="modal-mask" role="dialog" aria-modal="true">
           <div className="modal save-prompt">
-            <h3>未保存的修改</h3>
+            <h3>{t('未保存的修改', 'Unsaved Changes')}</h3>
             <p className="save-prompt-text">{savePrompt}</p>
             <div className="actions">
-              <button onClick={() => answerSavePrompt('cancel')}>取消</button>
+              <button onClick={() => answerSavePrompt('cancel')}>{t('取消', 'Cancel')}</button>
               <button className="danger" onClick={() => answerSavePrompt('discard')}>
-                不保存
+                {t('不保存', "Don't Save")}
               </button>
               <button className="primary" onClick={() => answerSavePrompt('save')}>
-                保存
+                {t('保存', 'Save')}
               </button>
             </div>
           </div>
@@ -902,6 +918,7 @@ function Welcome({
   onNew: () => void
   onTemplate: () => void
 }) {
+  const t = useT()
   const recent = useStore((s) => s.recent)
   const openPath = useStore((s) => s.openPath)
   const quickRecent = recent.slice(0, 5)
@@ -912,26 +929,26 @@ function Welcome({
         <div className="welcome-mark">
           <Icon name="map" size={28} />
         </div>
-        <div className="welcome-title">打开或新建一个 XMind 脑图</div>
+        <div className="welcome-title">{t('打开或新建一个 XMind 脑图', 'Open or create an XMind mind map')}</div>
         <div className="welcome-actions">
           <button className="primary" onClick={onOpen}>
             <Icon name="folderOpen" />
-            打开 XMind
+            {t('打开 XMind', 'Open XMind')}
           </button>
           <button onClick={onNew}>
             <Icon name="filePlus" />
-            新建脑图
+            {t('新建脑图', 'New Mind Map')}
           </button>
           <button onClick={onTemplate}>
             <Icon name="layers" />
-            从模板开始
+            {t('从模板开始', 'Start from Template')}
           </button>
         </div>
-        <div className="welcome-tip">{shortcutLabel('Ctrl + O')} 打开 · {shortcutLabel('Ctrl + N')} 新建 · 也可直接把 .xmind 拖进窗口</div>
+        <div className="welcome-tip">{t(`${shortcutLabel('Ctrl + O')} 打开 · ${shortcutLabel('Ctrl + N')} 新建 · 也可直接把 .xmind 拖进窗口`, `${shortcutLabel('Ctrl + O')} to open · ${shortcutLabel('Ctrl + N')} to create · or drag a .xmind file into the window`)}</div>
 
         {quickRecent.length > 0 && (
           <div className="welcome-recent">
-            <span className="welcome-section-label">最近文件</span>
+            <span className="welcome-section-label">{t('最近文件', 'Recent Files')}</span>
             <div className="welcome-recent-list">
               {quickRecent.map((r) => (
                 <button
@@ -940,7 +957,7 @@ function Welcome({
                   title={r.path}
                   onClick={() => {
                     if (r.exists === false) {
-                      useStore.setState({ notice: `文件不存在或已被移动，无法打开：${r.path}` })
+                      useStore.setState({ notice: t(`文件不存在或已被移动，无法打开：${r.path}`, `File does not exist or has been moved and cannot be opened: ${r.path}`) })
                       return
                     }
                     void openPath(r.path)

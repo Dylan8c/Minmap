@@ -6,37 +6,72 @@ import { COLOR_SWATCHES, ICON_CATEGORIES, ICON_CHOICES, THEMES, THEME_ORDER } fr
 import { contrastText } from '../lib/render'
 import { FONT_OPTIONS, fontLabel, resolveFontStack } from '../lib/fonts'
 import Icon from './Icons'
+import { useT } from '../lib/i18n'
 
-const STRUCT_OPTIONS: { value: LayoutMode; label: string }[] = [
-  { value: 'logical-right', label: '逻辑图（向右）' },
-  { value: 'logical-left', label: '逻辑图（向左）' },
-  { value: 'mindmap', label: '思维导图' },
-  { value: 'org', label: '组织结构图' },
-  { value: 'timeline', label: '时间轴' },
-  { value: 'fishbone', label: '鱼骨图' },
+const STRUCT_OPTIONS: { value: LayoutMode; label: string; labelEn: string }[] = [
+  { value: 'logical-right', label: '逻辑图（向右）', labelEn: 'Logic Chart (Right)' },
+  { value: 'logical-left', label: '逻辑图（向左）', labelEn: 'Logic Chart (Left)' },
+  { value: 'mindmap', label: '思维导图', labelEn: 'Mind Map' },
+  { value: 'org', label: '组织结构图', labelEn: 'Org Chart' },
+  { value: 'timeline', label: '时间轴', labelEn: 'Timeline' },
+  { value: 'fishbone', label: '鱼骨图', labelEn: 'Fishbone' },
 ]
 
-const EDGE_STYLE_OPTIONS: { value: EdgeStyle; label: string }[] = [
-  { value: 'curve', label: '曲线' },
-  { value: 'straight', label: '直线' },
-  { value: 'elbow', label: '折线' },
+const EDGE_STYLE_OPTIONS: { value: EdgeStyle; label: string; labelEn: string }[] = [
+  { value: 'curve', label: '曲线', labelEn: 'Curve' },
+  { value: 'straight', label: '直线', labelEn: 'Straight' },
+  { value: 'elbow', label: '折线', labelEn: 'Elbow' },
 ]
 
-const EDGE_WIDTH_OPTIONS: { value: number; label: string }[] = [
-  { value: 1.2, label: '细' },
-  { value: 1.6, label: '标准' },
-  { value: 2.4, label: '较粗' },
-  { value: 3.2, label: '粗' },
-  { value: 4.5, label: '特粗' },
+const EDGE_WIDTH_OPTIONS: { value: number; label: string; labelEn: string }[] = [
+  { value: 1.2, label: '细', labelEn: 'Thin' },
+  { value: 1.6, label: '标准', labelEn: 'Standard' },
+  { value: 2.4, label: '较粗', labelEn: 'Thick' },
+  { value: 3.2, label: '粗', labelEn: 'Heavy' },
+  { value: 4.5, label: '特粗', labelEn: 'Extra Heavy' },
 ]
 
-const SHAPE_OPTIONS: { value: NodeShape | ''; label: string }[] = [
-  { value: '', label: '默认' },
-  { value: 'rounded', label: '圆角' },
-  { value: 'rect', label: '矩形' },
-  { value: 'pill', label: '胶囊' },
-  { value: 'underline', label: '下划线' },
+const SHAPE_OPTIONS: { value: NodeShape | ''; label: string; labelEn: string }[] = [
+  { value: '', label: '默认', labelEn: 'Default' },
+  { value: 'rounded', label: '圆角', labelEn: 'Rounded' },
+  { value: 'rect', label: '矩形', labelEn: 'Rectangle' },
+  { value: 'pill', label: '胶囊', labelEn: 'Pill' },
+  { value: 'underline', label: '下划线', labelEn: 'Underline' },
 ]
+
+const FONT_LABELS_EN: Record<string, string> = {
+  default: 'Default Sans',
+  pingfang: 'PingFang',
+  yahei: 'Microsoft YaHei',
+  dengxian: 'DengXian',
+  simhei: 'SimHei',
+  simsun: 'SimSun',
+  kaiti: 'KaiTi',
+  fangsong: 'FangSong',
+  youyuan: 'YouYuan',
+  arial: 'Arial',
+  georgia: 'Georgia',
+}
+
+const FONT_HINTS_EN: Record<string, string> = {
+  跟随系统: 'Follow system',
+  'macOS 自带': 'Built into macOS',
+  'Windows 自带': 'Built into Windows',
+  西文字体: 'Latin font',
+  西文衬线: 'Latin serif',
+}
+
+const ICON_CATEGORY_LABELS_EN: Record<string, string> = {
+  常用: 'Common',
+  工作: 'Work',
+  标记: 'Markers',
+  学习: 'Study',
+  生活: 'Life',
+  自然: 'Nature',
+  符号: 'Symbols',
+  表情: 'Emoji',
+  健康: 'Health',
+}
 
 type StyleTab = 'style' | 'canvas'
 
@@ -105,6 +140,7 @@ function StructureGlyph({ mode }: { mode: LayoutMode }) {
 }
 
 export default function StylePicker() {
+  const t = useT()
   const doc = useStore((s) => s.doc)
   const hasDoc = useStore((s) => s.hasDoc)
   const selectedId = useStore((s) => s.selectedId)
@@ -117,6 +153,8 @@ export default function StylePicker() {
   const setEdgeStyle = useStore((s) => s.setEdgeStyle)
   const setEdgeWidth = useStore((s) => s.setEdgeWidth)
   const setAllFontFamily = useStore((s) => s.setAllFontFamily)
+  const langPref = useStore((s) => s.langPref)
+  const setLangPref = useStore((s) => s.setLangPref)
 
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<StyleTab>('style')
@@ -224,15 +262,15 @@ export default function StylePicker() {
           }
           setOpen((v) => !v)
         }}
-        title="样式与布局：节点样式、画布结构、配色主题"
+        title={t('样式与布局：节点样式、画布结构、配色主题', 'Style & layout: node style, canvas structure, color theme')}
       >
         <Icon name="edit" />
-        样式
+        {t('样式', 'Style')}
       </button>
       {open && (
         <div className="style-popover">
           <div className="style-head">
-            <div className="style-tabs" role="tablist" aria-label="样式分类">
+            <div className="style-tabs" role="tablist" aria-label={t('样式分类', 'Style categories')}>
               <button
                 type="button"
                 role="tab"
@@ -240,7 +278,7 @@ export default function StylePicker() {
                 className={tab === 'style' ? 'on' : ''}
                 onClick={() => setTab('style')}
               >
-                样式
+                {t('样式', 'Style')}
               </button>
               <button
                 type="button"
@@ -249,7 +287,7 @@ export default function StylePicker() {
                 className={tab === 'canvas' ? 'on' : ''}
                 onClick={() => setTab('canvas')}
               >
-                画布
+                {t('画布', 'Canvas')}
               </button>
             </div>
             <button
@@ -260,8 +298,8 @@ export default function StylePicker() {
                 setFontMenuOpen(false)
                 setOpen(false)
               }}
-              title="关闭样式面板"
-              aria-label="关闭样式面板"
+              title={t('关闭样式面板', 'Close style panel')}
+              aria-label={t('关闭样式面板', 'Close style panel')}
             >
               <Icon name="close" size={13} />
             </button>
@@ -274,10 +312,12 @@ export default function StylePicker() {
                 <div className="style-preview">
                   <div className="style-preview-head">
                     <span className="style-preview-label">
-                      {targetIds.length > 1 ? `实时预览（已选 ${targetIds.length} 个节点）` : '实时预览'}
+                      {targetIds.length > 1
+                        ? t(`实时预览（已选 ${targetIds.length} 个节点）`, `Live preview (${targetIds.length} nodes selected)`)
+                        : t('实时预览', 'Live Preview')}
                     </span>
                     <span className="style-preview-title" title={selected.title}>
-                      {selected.title || '未命名节点'}
+                      {selected.title || t('未命名节点', 'Untitled node')}
                     </span>
                   </div>
                   <div className="style-preview-stage">
@@ -302,13 +342,13 @@ export default function StylePicker() {
                       }}
                     >
                       {selected.icon && <span className="style-preview-icon">{selected.icon}</span>}
-                      {selected.title || '选中的节点'}
+                      {selected.title || t('选中的节点', 'Selected node')}
                     </span>
                   </div>
                 </div>
 
                 <div className="style-section">
-                  <div className="style-section-title">形状</div>
+                  <div className="style-section-title">{t('形状', 'Shape')}</div>
                   <div className="shape-grid">
                     {SHAPE_OPTIONS.map((o) => (
                       <button
@@ -316,19 +356,19 @@ export default function StylePicker() {
                         type="button"
                         className={`shape-choice${shapeValue === o.value ? ' on' : ''}`}
                         onClick={() => setTopicsStyle(targetIds, { shape: o.value || undefined })}
-                        title={`节点形状：${o.label}`}
+                        title={t(`节点形状：${o.label}`, `Node shape: ${o.labelEn}`)}
                       >
                         <span className={`shape-glyph shape-${o.value || 'default'}`} />
-                        <span>{o.label}</span>
+                        <span>{t(o.label, o.labelEn)}</span>
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <div className="style-section">
-                  <div className="style-section-title">填充与文字颜色</div>
+                  <div className="style-section-title">{t('填充与文字颜色', 'Fill & Text Color')}</div>
                   <div className="style-field">
-                    <span className="style-field-label">填充色</span>
+                    <span className="style-field-label">{t('填充色', 'Fill')}</span>
                     <div className="swatches">
                       {COLOR_SWATCHES.map((c) => (
                         <button
@@ -336,13 +376,13 @@ export default function StylePicker() {
                           className={`swatch${selected.style?.fill === c ? ' on' : ''}`}
                           style={{ background: c }}
                           onClick={() => setTopicsStyle(targetIds, { fill: c })}
-                          title="设置填充色"
+                          title={t('设置填充色', 'Set fill color')}
                         />
                       ))}
                       <button
                         className={`swatch swatch-default${!selected.style?.fill ? ' on' : ''}`}
                         onClick={() => setTopicsStyle(targetIds, { fill: undefined })}
-                        title="恢复主题默认配色"
+                        title={t('恢复主题默认配色', 'Restore theme default color')}
                       />
                       <label
                         className={`swatch swatch-pick${fillCustom ? ' on' : ''}`}
@@ -351,7 +391,7 @@ export default function StylePicker() {
                             ? { background: selected.style.fill, color: contrastText(selected.style.fill) }
                             : undefined
                         }
-                        title="自定义填充色（任意颜色）"
+                        title={t('自定义填充色（任意颜色）', 'Custom fill color (any color)')}
                       >
                         <span className="swatch-pick-plus">＋</span>
                         <input
@@ -364,7 +404,7 @@ export default function StylePicker() {
                     </div>
                   </div>
                   <div className="style-field">
-                    <span className="style-field-label">字体色</span>
+                    <span className="style-field-label">{t('字体色', 'Text Color')}</span>
                     <div className="swatches text-swatches">
                       {COLOR_SWATCHES.map((c) => (
                         <button
@@ -372,7 +412,7 @@ export default function StylePicker() {
                           className={`swatch text-swatch${selected.style?.color === c ? ' on' : ''}`}
                           style={{ color: c }}
                           onClick={() => setTopicsStyle(targetIds, { color: c })}
-                          title="设置字体颜色"
+                          title={t('设置字体颜色', 'Set text color')}
                         >
                           A
                         </button>
@@ -380,7 +420,7 @@ export default function StylePicker() {
                       <button
                         className={`swatch text-swatch text-swatch-default${!selected.style?.color ? ' on' : ''}`}
                         onClick={() => setTopicsStyle(targetIds, { color: undefined })}
-                        title="恢复默认字体颜色"
+                        title={t('恢复默认字体颜色', 'Restore default text color')}
                       >
                         A
                       </button>
@@ -391,7 +431,7 @@ export default function StylePicker() {
                             ? { background: selected.style.color, color: contrastText(selected.style.color) }
                             : undefined
                         }
-                        title="自定义字体色（任意颜色）"
+                        title={t('自定义字体色（任意颜色）', 'Custom text color (any color)')}
                       >
                         <span className="swatch-pick-a">A</span>
                         <input
@@ -406,7 +446,7 @@ export default function StylePicker() {
                 </div>
 
                 <div className="style-section">
-                  <div className="style-section-title">图标</div>
+                  <div className="style-section-title">{t('图标', 'Icon')}</div>
                   <div className="style-icons">
                     <div className="icon-grid">
                       {ICON_CHOICES.map((ic) => (
@@ -414,7 +454,7 @@ export default function StylePicker() {
                           key={ic}
                           className={`icon-choice${selected.icon === ic ? ' on' : ''}`}
                           onClick={() => setTopicsIcon(targetIds, ic)}
-                          title="设置图标"
+                          title={t('设置图标', 'Set icon')}
                         >
                           {ic}
                         </button>
@@ -424,63 +464,63 @@ export default function StylePicker() {
                       <button
                         className="icon-library-open"
                         onClick={() => setIconLibraryOpen(true)}
-                        title="打开完整图标库"
+                        title={t('打开完整图标库', 'Open full icon library')}
                       >
                         <Icon name="layers" size={13} />
-                        图标库（{ICON_CATEGORIES.reduce((n, c) => n + c.icons.length, 0)}+）
+                        {t(`图标库（${ICON_CATEGORIES.reduce((n, c) => n + c.icons.length, 0)}+）`, `Icon Library (${ICON_CATEGORIES.reduce((n, c) => n + c.icons.length, 0)}+)`)}
                       </button>
                       <button
                         className="icon-clear"
                         disabled={!hasAnyIcon}
                         onClick={() => setTopicsIcon(targetIds, null)}
                       >
-                        清除图标
+                        {t('清除图标', 'Clear Icon')}
                       </button>
                     </div>
                   </div>
                 </div>
 
                 <div className="style-section">
-                  <div className="style-section-title">文字</div>
+                  <div className="style-section-title">{t('文字', 'Text')}</div>
                   <div className="style-inline">
-                    <span className="style-field-label">字形</span>
+                    <span className="style-field-label">{t('字形', 'Font Style')}</span>
                     <div className="style-group">
                       <button
                         className={`fmt-btn${selected.style?.bold ? ' on' : ''}`}
                         onClick={() => toggleStyleFlag('bold')}
-                        title="加粗"
+                        title={t('加粗', 'Bold')}
                       >
                         <b>B</b>
                       </button>
                       <button
                         className={`fmt-btn${selected.style?.italic ? ' on' : ''}`}
                         onClick={() => toggleStyleFlag('italic')}
-                        title="斜体"
+                        title={t('斜体', 'Italic')}
                       >
                         <i>I</i>
                       </button>
-                      <button className="fmt-btn" onClick={() => changeFontSize(-1)} title="缩小字号">
+                      <button className="fmt-btn" onClick={() => changeFontSize(-1)} title={t('缩小字号', 'Decrease font size')}>
                         A－
                       </button>
-                      <button className="fmt-btn" onClick={() => changeFontSize(1)} title="增大字号">
+                      <button className="fmt-btn" onClick={() => changeFontSize(1)} title={t('增大字号', 'Increase font size')}>
                         A＋
                       </button>
                     </div>
-                    <span className="style-font-hint">字号 {previewFontSize}px</span>
+                    <span className="style-font-hint">{t(`字号 ${previewFontSize}px`, `Size ${previewFontSize}px`)}</span>
                   </div>
                   <div className="style-inline style-inline-top">
-                    <span className="style-field-label">字体</span>
+                    <span className="style-field-label">{t('字体', 'Font')}</span>
                     <div className="font-control">
                       <div className="font-row">
                         <button
                           type="button"
                           className={`font-picker-btn${fontMenuOpen ? ' on' : ''}`}
                           onClick={() => setFontMenuOpen((v) => !v)}
-                          title="选择免费字体（应用到选中节点）"
+                          title={t('选择免费字体（应用到选中节点）', 'Choose a free font (applies to selected nodes)')}
                           aria-expanded={fontMenuOpen}
                         >
                           <span className="font-picker-label" style={{ fontFamily: currentFontStack }}>
-                            {fontLabel(currentFontId)}
+                            {t(fontLabel(currentFontId), FONT_LABELS_EN[currentFontId] || fontLabel(currentFontId))}
                           </span>
                           <span className="font-picker-caret">▾</span>
                         </button>
@@ -488,13 +528,16 @@ export default function StylePicker() {
                           type="button"
                           className="font-all-btn"
                           onClick={() => setAllFontFamily(currentFontId)}
-                          title={`将「${fontLabel(currentFontId)}」应用到全部节点`}
+                          title={t(
+                            `将「${fontLabel(currentFontId)}」应用到全部节点`,
+                            `Apply "${FONT_LABELS_EN[currentFontId] || fontLabel(currentFontId)}" to all nodes`,
+                          )}
                         >
-                          应用全部
+                          {t('应用全部', 'Apply to All')}
                         </button>
                       </div>
                       {fontMenuOpen && (
-                        <div className="font-menu" role="listbox" aria-label="免费字体">
+                        <div className="font-menu" role="listbox" aria-label={t('免费字体', 'Free fonts')}>
                           {FONT_OPTIONS.map((f) => (
                             <button
                               key={f.id}
@@ -506,32 +549,64 @@ export default function StylePicker() {
                                 setTopicsStyle(targetIds, { fontFamily: f.id })
                                 setFontMenuOpen(false)
                               }}
-                              title={`${f.label} · ${f.hint}`}
+                              title={`${t(f.label, FONT_LABELS_EN[f.id] || f.label)} · ${t(f.hint, FONT_HINTS_EN[f.hint] || f.hint)}`}
                             >
                               <span className="font-option-sample" style={{ fontFamily: f.stack }}>
-                                {f.label}
+                                {t(f.label, FONT_LABELS_EN[f.id] || f.label)}
                               </span>
-                              <span className="font-option-hint">{f.hint}</span>
+                              <span className="font-option-hint">{t(f.hint, FONT_HINTS_EN[f.hint] || f.hint)}</span>
                             </button>
                           ))}
-                          <div className="font-menu-note">免费可用（系统自带 / 可商用），点击应用到选中节点</div>
+                          <div className="font-menu-note">{t('免费可用（系统自带 / 可商用），点击应用到选中节点', 'Free to use (built-in or commercially usable); click to apply to selected nodes')}</div>
                         </div>
                       )}
+                    </div>
+                  </div>
+                  <div className="style-inline">
+                    <span className="style-field-label">{t('界面语言', 'Interface Language')}</span>
+                    <div className="segmented-control">
+                      <button
+                        type="button"
+                        className={`segment-btn${langPref === 'system' ? ' on' : ''}`}
+                        data-lang="system"
+                        onClick={() => setLangPref('system')}
+                        title={t('跟随系统语言', 'Follow system language')}
+                      >
+                        {t('跟随系统', 'System')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`segment-btn${langPref === 'zh' ? ' on' : ''}`}
+                        data-lang="zh"
+                        onClick={() => setLangPref('zh')}
+                        title={t('简体中文', 'Simplified Chinese')}
+                      >
+                        中文
+                      </button>
+                      <button
+                        type="button"
+                        className={`segment-btn${langPref === 'en' ? ' on' : ''}`}
+                        data-lang="en"
+                        onClick={() => setLangPref('en')}
+                        title="English"
+                      >
+                        English
+                      </button>
                     </div>
                   </div>
                 </div>
               </>
             ) : (
-              <div className="style-empty">选择一个节点后可调整节点样式</div>
+              <div className="style-empty">{t('选择一个节点后可调整节点样式', 'Select a node to adjust its style')}</div>
             )}
           </div>
 
           {/* 画布：连线、层级、结构与主题合并在一起 */}
           <div className="style-tab-panel" role="tabpanel" hidden={tab !== 'canvas'}>
             <div className="style-section">
-              <div className="style-section-title">连线</div>
+              <div className="style-section-title">{t('连线', 'Connectors')}</div>
               <div className="style-inline">
-                <span className="style-field-label">样式</span>
+                <span className="style-field-label">{t('样式', 'Style')}</span>
                 <div className="segmented-control">
                   {EDGE_STYLE_OPTIONS.map((o) => (
                     <button
@@ -540,16 +615,16 @@ export default function StylePicker() {
                       className={`segment-btn edge-style-choice${edgeStyle === o.value ? ' on' : ''}`}
                       data-edge-style={o.value}
                       onClick={() => setEdgeStyle(o.value)}
-                      title={`连线样式：${o.label}`}
+                      title={t(`连线样式：${o.label}`, `Connector style: ${o.labelEn}`)}
                     >
                       <EdgeGlyph type={o.value} />
-                      <span>{o.label}</span>
+                      <span>{t(o.label, o.labelEn)}</span>
                     </button>
                   ))}
                 </div>
               </div>
               <div className="style-inline style-inline-top">
-                <span className="style-field-label">粗细</span>
+                <span className="style-field-label">{t('粗细', 'Thickness')}</span>
                 <div className="segmented-control width-control">
                   {EDGE_WIDTH_OPTIONS.map((o) => (
                     <button
@@ -558,10 +633,10 @@ export default function StylePicker() {
                       className={`segment-btn edge-width-choice${edgeWidth === o.value ? ' on' : ''}`}
                       data-width={o.value}
                       onClick={() => setEdgeWidth(o.value)}
-                      title={`连线粗细：${o.label}`}
+                      title={t(`连线粗细：${o.label}`, `Connector thickness: ${o.labelEn}`)}
                     >
                       <span className="edge-width-preview" style={{ height: Math.max(1.5, o.value * 0.8) }} />
-                      <span>{o.label}</span>
+                      <span>{t(o.label, o.labelEn)}</span>
                     </button>
                   ))}
                 </div>
@@ -570,7 +645,7 @@ export default function StylePicker() {
 
             {hasDoc && (
               <div className="style-section">
-                <div className="style-section-title">画布结构</div>
+                <div className="style-section-title">{t('画布结构', 'Canvas Structure')}</div>
                 <div className="structure-grid">
                   {STRUCT_OPTIONS.map((o) => (
                     <button
@@ -579,10 +654,10 @@ export default function StylePicker() {
                       className={`structure-choice${sheet.structure === o.value ? ' on' : ''}`}
                       data-structure={o.value}
                       onClick={() => setStructure(o.value)}
-                      title={`画布结构：${o.label}`}
+                      title={t(`画布结构：${o.label}`, `Canvas structure: ${o.labelEn}`)}
                     >
                       <StructureGlyph mode={o.value} />
-                      <span>{o.label}</span>
+                      <span>{t(o.label, o.labelEn)}</span>
                     </button>
                   ))}
                 </div>
@@ -590,24 +665,24 @@ export default function StylePicker() {
             )}
 
             <div className="style-section">
-              <div className="style-section-title">配色主题</div>
+              <div className="style-section-title">{t('配色主题', 'Color Theme')}</div>
               <div className="theme-grid">
-                {THEME_ORDER.map((t) => (
+                {THEME_ORDER.map((themeId) => (
                   <button
-                    key={t}
+                    key={themeId}
                     type="button"
-                    className={`theme-choice${theme === t ? ' on' : ''}`}
-                    data-theme={t}
-                    onClick={() => setTheme(t)}
-                    title={`配色主题：${THEMES[t].label}`}
+                    className={`theme-choice${theme === themeId ? ' on' : ''}`}
+                    data-theme={themeId}
+                    onClick={() => setTheme(themeId)}
+                    title={t(`配色主题：${THEMES[themeId].label}`, `Color theme: ${THEMES[themeId].labelEn || THEMES[themeId].label}`)}
                   >
                     <span
                       className="theme-dot"
                       style={{
-                        background: `linear-gradient(135deg, ${THEMES[t].rootFill} 50%, ${THEMES[t].branchColors[0]} 50%)`,
+                        background: `linear-gradient(135deg, ${THEMES[themeId].rootFill} 50%, ${THEMES[themeId].branchColors[0]} 50%)`,
                       }}
                     />
-                    <span>{THEMES[t].label}</span>
+                    <span>{t(THEMES[themeId].label, THEMES[themeId].labelEn || THEMES[themeId].label)}</span>
                   </button>
                 ))}
               </div>
@@ -620,9 +695,11 @@ export default function StylePicker() {
                 className="link-btn"
                 disabled={!hasAnyStyle}
                 onClick={() => setTopicsStyle(targetIds, null)}
-                title="清除所选节点的全部自定义样式"
+                title={t('清除所选节点的全部自定义样式', 'Clear all custom styles from selected nodes')}
               >
-                {targetIds.length > 1 ? '清除所选节点全部样式' : '清除该节点全部样式'}
+                {targetIds.length > 1
+                  ? t('清除所选节点全部样式', 'Clear All Styles from Selected Nodes')
+                  : t('清除该节点全部样式', 'Clear All Styles from This Node')}
               </button>
             </div>
           )}
@@ -632,24 +709,24 @@ export default function StylePicker() {
               className="icon-lib-mask"
               role="dialog"
               aria-modal="true"
-              aria-label="图标库"
+              aria-label={t('图标库', 'Icon Library')}
               onMouseDown={(e) => {
                 if (e.target === e.currentTarget) setIconLibraryOpen(false)
               }}
             >
               <div className="icon-lib-modal">
                 <div className="icon-lib-head">
-                  <h3>图标库</h3>
+                  <h3>{t('图标库', 'Icon Library')}</h3>
                   <button
                     className="icon-lib-close"
                     onClick={() => setIconLibraryOpen(false)}
-                    title="关闭（Esc）"
-                    aria-label="关闭图标库"
+                    title={t('关闭（Esc）', 'Close (Esc)')}
+                    aria-label={t('关闭图标库', 'Close icon library')}
                   >
                     <Icon name="close" size={13} />
                   </button>
                 </div>
-                <div className="icon-lib-tabs" role="tablist" aria-label="图标分类">
+                <div className="icon-lib-tabs" role="tablist" aria-label={t('图标分类', 'Icon categories')}>
                   {ICON_CATEGORIES.map((c) => (
                     <button
                       key={c.id}
@@ -659,7 +736,7 @@ export default function StylePicker() {
                       className={iconCategory === c.id ? 'on' : ''}
                       onClick={() => setIconCategory(c.id)}
                     >
-                      {c.label}
+                      {t(c.label, ICON_CATEGORY_LABELS_EN[c.label] || c.label)}
                     </button>
                   ))}
                 </div>
@@ -673,7 +750,7 @@ export default function StylePicker() {
                         setTopicsIcon(targetIds, ic)
                         setIconLibraryOpen(false)
                       }}
-                      title="选择该图标"
+                      title={t('选择该图标', 'Choose this icon')}
                     >
                       {ic}
                     </button>
@@ -689,10 +766,10 @@ export default function StylePicker() {
                       setIconLibraryOpen(false)
                     }}
                   >
-                    清除图标
+                    {t('清除图标', 'Clear Icon')}
                   </button>
                   <button type="button" onClick={() => setIconLibraryOpen(false)}>
-                    关闭
+                    {t('关闭', 'Close')}
                   </button>
                 </div>
               </div>

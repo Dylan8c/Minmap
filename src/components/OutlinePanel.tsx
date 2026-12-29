@@ -3,6 +3,7 @@ import { useStore } from '../store'
 import { getActiveSheet } from '../lib/tree'
 import type { Topic } from '../types'
 import Icon from './Icons'
+import { useT } from '../lib/i18n'
 
 interface TaskStats {
   total: number
@@ -36,6 +37,7 @@ function matchesSubtree(t: Topic, q: string): boolean {
 }
 
 export default function OutlinePanel({ onClose }: { onClose: () => void }) {
+  const t = useT()
   const doc = useStore((s) => s.doc)
   const selectedId = useStore((s) => s.selectedId)
   const revealTopic = useStore((s) => s.revealTopic)
@@ -73,23 +75,23 @@ export default function OutlinePanel({ onClose }: { onClose: () => void }) {
     return list
   }, [root, filter, query])
 
-  const renderOutline = (t: Topic, depth: number) => {
+  const renderOutline = (topic: Topic, depth: number) => {
     const q = query.trim()
-    if (q && !matchesSubtree(t, q)) return null
-    const st = taskStats(t)
-    const active = t.id === selectedId
-    const hasChildren = t.children.length > 0
-    const hasMatchingChild = !!q && t.children.some((c) => matchesSubtree(c, q))
+    if (q && !matchesSubtree(topic, q)) return null
+    const st = taskStats(topic)
+    const active = topic.id === selectedId
+    const hasChildren = topic.children.length > 0
+    const hasMatchingChild = !!q && topic.children.some((c) => matchesSubtree(c, q))
     // 搜索时自动展开包含命中项的分支；平时默认收起，仅展开用户点开的节点
-    const open = q ? hasMatchingChild : expanded.has(t.id)
-    const hasChildTasks = t.children.some((c) => taskStats(c).total > 0)
+    const open = q ? hasMatchingChild : expanded.has(topic.id)
+    const hasChildTasks = topic.children.some((c) => taskStats(c).total > 0)
     return (
-      <div key={t.id}>
+      <div key={topic.id}>
         <div
           className={`outline-row${active ? ' active' : ''}`}
           style={{ paddingLeft: 6 + depth * 14 }}
-          onClick={() => revealTopic(t.id)}
-          title={t.note || t.title}
+          onClick={() => revealTopic(topic.id)}
+          title={topic.note || topic.title}
           role="treeitem"
           aria-expanded={hasChildren ? open : undefined}
         >
@@ -99,42 +101,42 @@ export default function OutlinePanel({ onClose }: { onClose: () => void }) {
               disabled={!!q}
               onClick={(e) => {
                 e.stopPropagation()
-                toggleExpand(t.id)
+                toggleExpand(topic.id)
               }}
-              title={open ? '收起下级' : '展开下级'}
-              aria-label={open ? '收起下级' : '展开下级'}
+              title={open ? t('收起下级', 'Collapse children') : t('展开下级', 'Expand children')}
+              aria-label={open ? t('收起下级', 'Collapse children') : t('展开下级', 'Expand children')}
             >
               {open ? '▾' : '▸'}
             </button>
           ) : (
             <span className="outline-toggle placeholder" />
           )}
-          {t.task && <span className={`outline-check${t.task.done ? ' done' : ''}`}>{t.task.done ? '✓' : ''}</span>}
+          {topic.task && <span className={`outline-check${topic.task.done ? ' done' : ''}`}>{topic.task.done ? '✓' : ''}</span>}
           <span className="outline-title">
             {q ? (
               (() => {
-                const idx = t.title.toLowerCase().indexOf(q.toLowerCase())
-                if (idx < 0) return t.title || '未命名'
+                const idx = topic.title.toLowerCase().indexOf(q.toLowerCase())
+                if (idx < 0) return topic.title || t('未命名', 'Untitled')
                 return (
                   <>
-                    {t.title.slice(0, idx)}
-                    <mark>{t.title.slice(idx, idx + q.length)}</mark>
-                    {t.title.slice(idx + q.length)}
+                    {topic.title.slice(0, idx)}
+                    <mark>{topic.title.slice(idx, idx + q.length)}</mark>
+                    {topic.title.slice(idx + q.length)}
                   </>
                 )
               })()
             ) : (
-              t.title || '未命名'
+              topic.title || t('未命名', 'Untitled')
             )}
           </span>
-          {t.labels && t.labels.length > 0 && <span className="outline-label">{t.labels[0]}</span>}
+          {topic.labels && topic.labels.length > 0 && <span className="outline-label">{topic.labels[0]}</span>}
           {hasChildTasks && st.total > 0 && (
-            <span className="outline-progress" title={`下级任务完成 ${st.done}/${st.total}`}>
+            <span className="outline-progress" title={t(`下级任务完成 ${st.done}/${st.total}`, `Child tasks done ${st.done}/${st.total}`)}>
               {st.done}/{st.total}
             </span>
           )}
         </div>
-        {open && t.children.map((c) => renderOutline(c, depth + 1))}
+        {open && topic.children.map((c) => renderOutline(c, depth + 1))}
       </div>
     )
   }
@@ -144,13 +146,13 @@ export default function OutlinePanel({ onClose }: { onClose: () => void }) {
       <div className="outline-head">
         <div className="outline-tabs" role="tablist">
           <button className={tab === 'outline' ? 'on' : ''} onClick={() => setTab('outline')} role="tab">
-            大纲
+            {t('大纲', 'Outline')}
           </button>
           <button className={tab === 'tasks' ? 'on' : ''} onClick={() => setTab('tasks')} role="tab">
-            任务 {stats.total > 0 ? `${stats.done}/${stats.total}` : ''}
+            {t('任务', 'Tasks')} {stats.total > 0 ? `${stats.done}/${stats.total}` : ''}
           </button>
         </div>
-        <button className="outline-close" onClick={onClose} title="关闭" aria-label="关闭大纲任务面板">
+        <button className="outline-close" onClick={onClose} title={t('关闭', 'Close')} aria-label={t('关闭大纲任务面板', 'Close outline & tasks panel')}>
           <Icon name="close" size={13} />
         </button>
       </div>
@@ -159,9 +161,9 @@ export default function OutlinePanel({ onClose }: { onClose: () => void }) {
         <>
           <div className="outline-search">
             <Icon name="search" size={13} />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="筛选标题 / 备注 / 标签" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('筛选标题 / 备注 / 标签', 'Filter by title / note / label')} />
             {query && (
-              <button onClick={() => setQuery('')} title="清空">
+              <button onClick={() => setQuery('')} title={t('清空', 'Clear')}>
                 <Icon name="close" size={11} />
               </button>
             )}
@@ -172,7 +174,7 @@ export default function OutlinePanel({ onClose }: { onClose: () => void }) {
         <>
           <div className="task-summary">
             <div className="task-summary-top">
-              <span>任务进度</span>
+              <span>{t('任务进度', 'Task Progress')}</span>
               <strong>
                 {stats.done}/{stats.total}
                 {stats.total > 0 ? ` · ${Math.round((stats.done / stats.total) * 100)}%` : ''}
@@ -185,28 +187,28 @@ export default function OutlinePanel({ onClose }: { onClose: () => void }) {
           <div className="task-filters">
             {(
               [
-                ['all', '全部'],
-                ['todo', '未完成'],
-                ['done', '已完成'],
+                ['all', '全部', 'All'],
+                ['todo', '未完成', 'To Do'],
+                ['done', '已完成', 'Done'],
               ] as const
-            ).map(([key, label]) => (
+            ).map(([key, label, labelEn]) => (
               <button key={key} className={filter === key ? 'on' : ''} onClick={() => setFilter(key)}>
-                {label}
+                {t(label, labelEn)}
               </button>
             ))}
           </div>
           <div className="outline-search">
             <Icon name="search" size={13} />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="筛选任务 / 负责人 / 标签" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('筛选任务 / 负责人 / 标签', 'Filter by task / assignee / label')} />
             {query && (
-              <button onClick={() => setQuery('')} title="清空">
+              <button onClick={() => setQuery('')} title={t('清空', 'Clear')}>
                 <Icon name="close" size={11} />
               </button>
             )}
           </div>
           <div className="outline-body">
             {tasks.length === 0 ? (
-              <div className="task-empty">暂无任务节点</div>
+              <div className="task-empty">{t('暂无任务节点', 'No task topics')}</div>
             ) : (
               tasks.map(({ topic, depth }) => {
                 const task = topic.task || {}
@@ -216,12 +218,12 @@ export default function OutlinePanel({ onClose }: { onClose: () => void }) {
                     <button
                       className={`task-check${task.done ? ' done' : ''}`}
                       onClick={() => setTopicTask(topic.id, { done: !task.done })}
-                      title={task.done ? '标记为未完成' : '标记为已完成'}
+                      title={task.done ? t('标记为未完成', 'Mark as not done') : t('标记为已完成', 'Mark as done')}
                     >
                       {task.done && '✓'}
                     </button>
                     <button className="task-main" onClick={() => revealTopic(topic.id)} style={{ paddingLeft: depth * 6 }}>
-                      <span className="task-title">{topic.title || '未命名'}</span>
+                      <span className="task-title">{topic.title || t('未命名', 'Untitled')}</span>
                       <span className="task-meta">
                         {progress > 0 && <span className="task-pct">{progress}%</span>}
                         {task.assignee && <span className="task-person">@{task.assignee}</span>}

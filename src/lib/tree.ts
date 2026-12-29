@@ -9,6 +9,7 @@ import type {
   TopicStyle,
   TopicTask,
 } from '../types'
+import { t } from './lang'
 
 export function uid(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
@@ -20,15 +21,15 @@ export function createTopic(title: string, extra: Partial<Topic> = {}): Topic {
 }
 
 export function createSheet(title: string, structure: LayoutMode = 'logical-right', withHints = false): Sheet {
-  const root = createTopic('中心主题')
+  const root = createTopic(t('中心主题', 'Central Topic'))
   if (withHints) {
-    root.children = ['主题 1', '主题 2', '主题 3'].map((t) => createTopic(t))
+    root.children = ['主题 1', '主题 2', '主题 3'].map((title, i) => createTopic(t(title, `Topic ${i + 1}`)))
   }
   return { id: uid(), title, root, structure }
 }
 
 export function createBlankDoc(withHints = true): MapDoc {
-  const sheet = createSheet('画布 1', 'logical-right', withHints)
+  const sheet = createSheet(t('画布 1', 'Canvas 1'), 'logical-right', withHints)
   return { sheets: [sheet], activeSheetId: sheet.id }
 }
 

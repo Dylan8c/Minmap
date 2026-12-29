@@ -25,6 +25,7 @@ import {
 } from '../lib/render'
 import { exportDoc, type ExportKind } from '../lib/exporters'
 import { renderNoteHtml } from '../lib/richtext'
+import { useT } from '../lib/i18n'
 import { onImageLoaded } from '../lib/images'
 import Icon from './Icons'
 import OutlinePanel from './OutlinePanel'
@@ -119,6 +120,8 @@ function collectMatches(root: Topic, raw: string): Topic[] {
 }
 
 export default function MindMap() {
+  const t = useT()
+  const lang = useStore((s) => s.lang)
   const doc = useStore((s) => s.doc)
   const selectedId = useStore((s) => s.selectedId)
   const selectedIds = useStore((s) => s.selectedIds)
@@ -149,7 +152,7 @@ export default function MindMap() {
   const [snapGuides, setSnapGuides] = useState<{ x?: number; y?: number } | null>(null)
   /** 框选矩形（画布内屏幕坐标） */
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
-  const [minimapOpen, setMinimapOpen] = useState(true)
+  const [minimapOpen, setMinimapOpen] = useState(false)
   const [outlineOpen, setOutlineOpen] = useState(false)
   const layout = useMemo(
     () =>
@@ -416,7 +419,7 @@ export default function MindMap() {
       guides: snapGuides,
     })
     ctx.restore()
-  }, [layout, transform, selectedId, selectedIds, dragId, dropTargetId, dropPos, palette, size, matchIds, sheet, imgNonce, resizeHintId, snapGuides])
+  }, [layout, transform, selectedId, selectedIds, dragId, dropTargetId, dropPos, palette, size, matchIds, sheet, imgNonce, resizeHintId, snapGuides, lang])
 
   // 缩略图：绘制整张导图缩略与当前视口框
   const miniRef = useRef<HTMLCanvasElement>(null)
@@ -489,7 +492,7 @@ export default function MindMap() {
         ctx.stroke()
       }
       if (bw >= 20 && bh >= 7.5) {
-        const label = (b.topic.title || '').trim() || '未命名'
+        const label = (b.topic.title || '').trim() || t('未命名', 'Untitled')
         const fontSize = Math.max(6, Math.min(9, bh * 0.6))
         ctx.font = `600 ${fontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`
         ctx.fillStyle = contrastText(color, '#1f2937', '#ffffff')
@@ -528,7 +531,7 @@ export default function MindMap() {
       ctx.fill()
       ctx.stroke()
     }
-  }, [layout, transform, size, palette, minimapOpen])
+  }, [layout, transform, size, palette, minimapOpen, lang])
 
   const centerMinimap = (e: ReactMouseEvent) => {
     const canvas = miniRef.current
@@ -720,9 +723,9 @@ export default function MindMap() {
     const canvas = canvasRef.current
     if (!canvas) return null
     const rect = canvas.getBoundingClientRect()
-    const t = transformRef.current
-    const wx = (clientX - rect.left - t.x) / t.k
-    const wy = (clientY - rect.top - t.y) / t.k
+    const tr = transformRef.current
+    const wx = (clientX - rect.left - tr.x) / tr.k
+    const wy = (clientY - rect.top - tr.y) / tr.k
     const layout = layoutRef.current
     const byId = new Map<string, NodeBox>()
     for (const b of layout.boxes) byId.set(b.topic.id, b)
@@ -731,7 +734,7 @@ export default function MindMap() {
       const box = roots.map((id) => byId.get(id)).find(Boolean)
       if (!box) continue
       const r = subtreeBounds(roots, layout) || { x: box.x, y: box.y, w: box.w, h: box.h }
-      const title = s.title || '概要'
+      const title = s.title || t('概要', 'Summary')
       const w = Math.max(46, title.length * 11 + 14)
       let lx: number
       let ly: number
@@ -1301,7 +1304,7 @@ export default function MindMap() {
       return
     }
     // 双击空白处：在中心主题下新建子节点并进入编辑
-    const id = useStore.getState().addChild(sheetRef.current.root.id, '新主题')
+    const id = useStore.getState().addChild(sheetRef.current.root.id, t('新主题', 'New Topic'))
     if (id) {
       useStore.getState().requestEdit(id)
     }
@@ -1369,7 +1372,7 @@ export default function MindMap() {
     setExportOpen(false)
     const state = useStore.getState()
     const res = await exportDoc(kind, state.doc, palette, state.fileLabel)
-    if (!res.ok && !res.canceled) window.alert(res.error || '导出失败')
+    if (!res.ok && !res.canceled) window.alert(res.error || t('导出失败', 'Export failed'))
   }
 
   const doReplaceCurrent = () => {
@@ -1445,12 +1448,12 @@ export default function MindMap() {
   const closeMenu = () => setCtxMenu(null)
   const menuNewChild = (id: string) => {
     closeMenu()
-    const newId = useStore.getState().addChild(id, '新主题')
+    const newId = useStore.getState().addChild(id, t('新主题', 'New Topic'))
     if (newId) useStore.getState().requestEdit(newId)
   }
   const menuNewSibling = (id: string) => {
     closeMenu()
-    const newId = useStore.getState().addSibling(id, '新主题')
+    const newId = useStore.getState().addSibling(id, t('新主题', 'New Topic'))
     if (newId) useStore.getState().requestEdit(newId)
   }
   const menuNewCenter = () => {
@@ -1459,7 +1462,7 @@ export default function MindMap() {
     // 点击处大致作为新中心主题的中心，扣掉中心主题默认尺寸的一半
     const x = cm ? cm.wx - 50 : layoutRef.current.minX + layoutRef.current.width + 60
     const y = cm ? cm.wy - 20 : layoutRef.current.minY
-    const newId = useStore.getState().addCenterTopic(x, y, '中心主题')
+    const newId = useStore.getState().addCenterTopic(x, y, t('中心主题', 'Central Topic'))
     if (newId) useStore.getState().requestEdit(newId)
   }
   const menuDelete = (id: string) => {
@@ -1467,8 +1470,8 @@ export default function MindMap() {
     const st = useStore.getState()
     const curSheet = getActiveSheet(st.doc)
     if (id === curSheet.root.id) return
-    const t = findTopic(curSheet.root, id)
-    if (!t) return
+    const topic = findTopic(curSheet.root, id)
+    if (!topic) return
     const multi = (st.selectedIds?.length || 0) > 1 && st.selectedIds!.includes(id)
     const ids = (multi ? st.selectedIds! : [id]).filter((x) => x !== curSheet.root.id)
     if (!ids.length) return
@@ -1492,8 +1495,14 @@ export default function MindMap() {
     if (children > 0) {
       const msg =
         topCount > 1
-          ? `删除选中的 ${topCount} 个节点及其 ${children} 个子节点？可通过撤销恢复。`
-          : `删除「${t.title}」及其 ${children} 个子节点？可通过撤销恢复。`
+          ? t(
+              `删除选中的 ${topCount} 个节点及其 ${children} 个子节点？可通过撤销恢复。`,
+              `Delete ${topCount} selected topics and their ${children} subtopics? You can undo this.`,
+            )
+          : t(
+              `删除「${topic.title}」及其 ${children} 个子节点？可通过撤销恢复。`,
+              `Delete "${topic.title}" and its ${children} subtopics? You can undo this.`,
+            )
       if (!window.confirm(msg)) return
     }
     st.deleteTopics(ids)
@@ -1535,7 +1544,7 @@ export default function MindMap() {
           onMouseMove={(e) => {
             if (e.buttons === 1) centerMinimap(e)
           }}
-          title="缩略图：点击或拖动快速定位画布"
+          title={t('缩略图：点击或拖动快速定位画布', 'Minimap: click or drag to navigate the canvas')}
         />
       )}
 
@@ -1597,7 +1606,7 @@ export default function MindMap() {
           className="rel-label-input"
           style={{ left: relEdit.sx, top: relEdit.sy }}
           value={relEdit.text}
-          placeholder="关系说明（回车确认）"
+          placeholder={t('关系说明（回车确认）', 'Relationship label (Enter to confirm)')}
           spellCheck={false}
           onChange={(e) => setRelEdit({ ...relEdit, text: e.target.value })}
           onBlur={commitRelEdit}
@@ -1620,7 +1629,11 @@ export default function MindMap() {
           className="rel-label-input"
           style={{ left: labelEdit.sx, top: labelEdit.sy }}
           value={labelEdit.text}
-          placeholder={labelEdit.kind === 'summary' ? '概要文字（回车确认，留空恢复默认）' : '外框标题（回车确认，留空不显示）'}
+          placeholder={
+            labelEdit.kind === 'summary'
+              ? t('概要文字（回车确认，留空恢复默认）', 'Summary text (Enter to confirm, leave empty for default)')
+              : t('外框标题（回车确认，留空不显示）', 'Boundary title (Enter to confirm, leave empty to hide)')
+          }
           spellCheck={false}
           onChange={(e) => setLabelEdit({ ...labelEdit, text: e.target.value })}
           onBlur={commitLabelEdit}
@@ -1663,17 +1676,19 @@ export default function MindMap() {
       )}
 
       {relationFrom && (
-        <div className="link-mode-tip">点击目标节点创建关系线 · 点击空白或按 Esc 取消</div>
+        <div className="link-mode-tip">
+          {t('点击目标节点创建关系线 · 点击空白或按 Esc 取消', 'Click a target topic to create the relationship · Click blank area or press Esc to cancel')}
+        </div>
       )}
 
       {noteHover && (
         <div className="note-tooltip" style={{ left: noteHover.x, top: noteHover.y }}>
-          <div className="note-tooltip-title">{noteHover.title || '未命名主题'}</div>
+          <div className="note-tooltip-title">{noteHover.title || t('未命名主题', 'Untitled topic')}</div>
           <div
             className="note-tooltip-body note-preview"
             dangerouslySetInnerHTML={{ __html: renderNoteHtml(noteHover.note) }}
           />
-          <div className="note-tooltip-hint">点击 ≡ 徽标即可编辑备注</div>
+          <div className="note-tooltip-hint">{t('点击 ≡ 徽标即可编辑备注', 'Click the ≡ badge to edit the note')}</div>
         </div>
       )}
 
@@ -1685,7 +1700,10 @@ export default function MindMap() {
               ref={findInputRef}
               type="text"
               value={query}
-              placeholder="查找节点（标题 / 备注 / 标签 / 链接）…"
+              placeholder={t(
+                '查找节点（标题 / 备注 / 标签 / 链接）…',
+                'Find topics (title / note / label / link)…',
+              )}
               spellCheck={false}
               onChange={(e) => {
                 // 输入阶段只更新草稿，不触发定位/展开；清空已提交的搜索结果
@@ -1711,17 +1729,31 @@ export default function MindMap() {
               className="replace-btn find-search-btn"
               onClick={runSearch}
               disabled={!query.trim()}
-              title="搜索（Enter）"
+              title={t('搜索（Enter）', 'Search (Enter)')}
             >
-              搜索
+              {t('搜索', 'Search')}
             </button>
             <span className="find-count">
-              {searchTerm ? (matches.length ? `${Math.min(activeIdx, matches.length - 1) + 1}/${matches.length}` : '无匹配') : ''}
+              {searchTerm
+                ? matches.length
+                  ? `${Math.min(activeIdx, matches.length - 1) + 1}/${matches.length}`
+                  : t('无匹配', 'No matches')
+                : ''}
             </span>
-            <button className="find-nav" onClick={() => goToMatch(activeIdx - 1)} disabled={matches.length === 0} title="上一个（Shift+Enter）">
+            <button
+              className="find-nav"
+              onClick={() => goToMatch(activeIdx - 1)}
+              disabled={matches.length === 0}
+              title={t('上一个（Shift+Enter）', 'Previous (Shift+Enter)')}
+            >
               <Icon name="chevronUp" size={13} />
             </button>
-            <button className="find-nav" onClick={() => goToMatch(activeIdx + 1)} disabled={matches.length === 0} title="下一个（Enter）">
+            <button
+              className="find-nav"
+              onClick={() => goToMatch(activeIdx + 1)}
+              disabled={matches.length === 0}
+              title={t('下一个（Enter）', 'Next (Enter)')}
+            >
               <Icon name="chevronDown" size={13} />
             </button>
             <button
@@ -1732,11 +1764,11 @@ export default function MindMap() {
                   requestAnimationFrame(() => replaceInputRef.current?.focus())
                 }
               }}
-              title="查找与替换"
+              title={t('查找与替换', 'Find and replace')}
             >
-              替换
+              {t('替换', 'Replace')}
             </button>
-            <button className="find-nav" onClick={closeFind} title="关闭搜索（Esc）">
+            <button className="find-nav" onClick={closeFind} title={t('关闭搜索（Esc）', 'Close search (Esc)')}>
               <Icon name="close" size={13} />
             </button>
           </div>
@@ -1746,7 +1778,7 @@ export default function MindMap() {
                 ref={replaceInputRef}
                 type="text"
                 value={replaceWith}
-                placeholder="替换为…"
+                placeholder={t('替换为…', 'Replace with…')}
                 spellCheck={false}
                 onChange={(e) => setReplaceWith(e.target.value)}
                 onKeyDown={(e) => {
@@ -1759,11 +1791,21 @@ export default function MindMap() {
                   }
                 }}
               />
-              <button className="replace-btn" onClick={doReplaceCurrent} disabled={matches.length === 0} title="替换当前命中项">
-                替换
+              <button
+                className="replace-btn"
+                onClick={doReplaceCurrent}
+                disabled={matches.length === 0}
+                title={t('替换当前命中项', 'Replace current match')}
+              >
+                {t('替换', 'Replace')}
               </button>
-              <button className="replace-btn" onClick={doReplaceAll} disabled={matches.length === 0} title="替换全部命中项">
-                全部替换
+              <button
+                className="replace-btn"
+                onClick={doReplaceAll}
+                disabled={matches.length === 0}
+                title={t('替换全部命中项', 'Replace all matches')}
+              >
+                {t('全部替换', 'Replace all')}
               </button>
             </div>
           )}
@@ -1781,14 +1823,14 @@ export default function MindMap() {
           {ctxTopic ? (
             <>
               <div className="ctx-title" title={ctxTopic.title}>
-                {ctxTopic.title || '未命名主题'}
+                {ctxTopic.title || t('未命名主题', 'Untitled topic')}
               </div>
               <button className="ctx-item" onClick={() => menuNewChild(ctxTopic.id)}>
-                <span>添加子节点</span>
+                <span>{t('添加子节点', 'Add child topic')}</span>
                 <kbd>Tab</kbd>
               </button>
               <button className="ctx-item" disabled={isRootTopic} onClick={() => menuNewSibling(ctxTopic.id)}>
-                <span>添加同级节点</span>
+                <span>{t('添加同级节点', 'Add sibling topic')}</span>
                 <kbd>Enter</kbd>
               </button>
               <button
@@ -1798,7 +1840,7 @@ export default function MindMap() {
                   useStore.getState().requestEdit(ctxTopic.id)
                 }}
               >
-                <span>编辑节点</span>
+                <span>{t('编辑节点', 'Edit topic')}</span>
                 <kbd>F2</kbd>
               </button>
               <button
@@ -1808,7 +1850,7 @@ export default function MindMap() {
                   useStore.getState().requestMetaEdit(ctxTopic.id)
                 }}
               >
-                <span>备注 / 链接 / 标签…</span>
+                <span>{t('备注 / 链接 / 标签…', 'Note / Link / Labels…')}</span>
               </button>
               {ctxTopic.href && (
                 <button
@@ -1818,7 +1860,7 @@ export default function MindMap() {
                     void window.api.openUrl(ctxTopic.href!)
                   }}
                 >
-                  <span>打开链接</span>
+                  <span>{t('打开链接', 'Open link')}</span>
                 </button>
               )}
               <div className="ctx-sep" />
@@ -1829,7 +1871,7 @@ export default function MindMap() {
                   useStore.getState().copySelected()
                 }}
               >
-                <span>复制</span>
+                <span>{t('复制', 'Copy')}</span>
                 <kbd>{shortcutLabel('Ctrl+C')}</kbd>
               </button>
               <button
@@ -1840,7 +1882,7 @@ export default function MindMap() {
                   useStore.getState().cutSelected()
                 }}
               >
-                <span>剪切</span>
+                <span>{t('剪切', 'Cut')}</span>
                 <kbd>{shortcutLabel('Ctrl+X')}</kbd>
               </button>
               <button
@@ -1850,11 +1892,11 @@ export default function MindMap() {
                   void useStore.getState().pasteClipboard()
                 }}
               >
-                <span>粘贴为子节点</span>
+                <span>{t('粘贴为子节点', 'Paste as child topic')}</span>
                 <kbd>{shortcutLabel('Ctrl+V')}</kbd>
               </button>
               <button className="ctx-item danger" disabled={isRootTopic} onClick={() => menuDelete(ctxTopic.id)}>
-                <span>删除</span>
+                <span>{t('删除', 'Delete')}</span>
                 <kbd>Delete</kbd>
               </button>
               <div className="ctx-sep" />
@@ -1866,10 +1908,10 @@ export default function MindMap() {
                   useStore.getState().toggleCollapse(ctxTopic.id)
                 }}
               >
-                <span>{ctxTopic.collapsed ? '展开子节点' : '折叠子节点'}</span>
+                <span>{ctxTopic.collapsed ? t('展开子节点', 'Expand subtopics') : t('折叠子节点', 'Collapse subtopics')}</span>
               </button>
               <div className="ctx-levels">
-                <span>展开到</span>
+                <span>{t('展开到', 'Expand to')}</span>
                 {[1, 2, 3, 4, 5, 6].map((lv) => (
                   <button
                     key={lv}
@@ -1878,7 +1920,7 @@ export default function MindMap() {
                       closeMenu()
                       useStore.getState().expandToLevel(ctxTopic.id, lv)
                     }}
-                    title={`展开到 ${lv} 级`}
+                    title={t(`展开到 ${lv} 级`, `Expand to level ${lv}`)}
                   >
                     {lv}
                   </button>
@@ -1893,7 +1935,7 @@ export default function MindMap() {
                   setRelationFrom(ctxTopic.id)
                 }}
               >
-                <span>添加关系线（指向目标节点）</span>
+                <span>{t('添加关系线（指向目标节点）', 'Add relationship (then pick target)')}</span>
               </button>
               <button
                 className="ctx-item"
@@ -1905,10 +1947,13 @@ export default function MindMap() {
               >
                 <span>
                   {hasBoundary
-                    ? '移除外框'
+                    ? t('移除外框', 'Remove boundary')
                     : groupTargets.length > 1
-                      ? `添加外框（分组 ${groupTargets.length} 个节点）`
-                      : '添加外框（分组）'}
+                      ? t(
+                          `添加外框（分组 ${groupTargets.length} 个节点）`,
+                          `Add boundary (group ${groupTargets.length} topics)`,
+                        )
+                      : t('添加外框（分组）', 'Add boundary (group)')}
                 </span>
               </button>
               <button
@@ -1925,10 +1970,10 @@ export default function MindMap() {
               >
                 <span>
                   {hasSummary
-                    ? '移除概要'
+                    ? t('移除概要', 'Remove summary')
                     : groupTargets.length > 1
-                      ? `添加概要（${groupTargets.length} 个节点）`
-                      : '添加概要'}
+                      ? t(`添加概要（${groupTargets.length} 个节点）`, `Add summary (${groupTargets.length} topics)`)
+                      : t('添加概要', 'Add summary')}
                 </span>
               </button>
               {hasSummary && (
@@ -1939,7 +1984,7 @@ export default function MindMap() {
                     openLabelEdit('summary', ctxTopic.id)
                   }}
                 >
-                  <span>编辑概要文字…</span>
+                  <span>{t('编辑概要文字…', 'Edit summary text…')}</span>
                 </button>
               )}
               {hasBoundary && (
@@ -1950,7 +1995,7 @@ export default function MindMap() {
                     openLabelEdit('boundary', ctxTopic.id)
                   }}
                 >
-                  <span>编辑外框标题…</span>
+                  <span>{t('编辑外框标题…', 'Edit boundary title…')}</span>
                 </button>
               )}
               {hasOffset && (
@@ -1961,17 +2006,17 @@ export default function MindMap() {
                     useStore.getState().resetTopicOffset(ctxTopic.id)
                   }}
                 >
-                  <span>重置节点位置</span>
+                  <span>{t('重置节点位置', 'Reset topic position')}</span>
                 </button>
               )}
             </>
           ) : (
             <>
               <button className="ctx-item" onClick={menuNewCenter}>
-                <span>新建中心主题</span>
+                <span>{t('新建中心主题', 'New central topic')}</span>
               </button>
               <button className="ctx-item" onClick={() => menuNewChild(sheet.root.id)}>
-                <span>在中心主题下新建节点</span>
+                <span>{t('在中心主题下新建节点', 'New topic under central topic')}</span>
               </button>
               <button
                 className="ctx-item"
@@ -1980,7 +2025,7 @@ export default function MindMap() {
                   void useStore.getState().pasteClipboard()
                 }}
               >
-                <span>粘贴</span>
+                <span>{t('粘贴', 'Paste')}</span>
                 <kbd>{shortcutLabel('Ctrl+V')}</kbd>
               </button>
               <div className="ctx-sep" />
@@ -1991,7 +2036,7 @@ export default function MindMap() {
                   useStore.getState().expandAll()
                 }}
               >
-                <span>全部展开</span>
+                <span>{t('全部展开', 'Expand all')}</span>
                 <kbd>{shortcutLabel('Ctrl+Shift+E')}</kbd>
               </button>
               <button
@@ -2001,7 +2046,7 @@ export default function MindMap() {
                   useStore.getState().collapseAll()
                 }}
               >
-                <span>全部折叠</span>
+                <span>{t('全部折叠', 'Collapse all')}</span>
                 <kbd>{shortcutLabel('Ctrl+Shift+C')}</kbd>
               </button>
               <button
@@ -2011,7 +2056,7 @@ export default function MindMap() {
                   fit()
                 }}
               >
-                <span>适应画布</span>
+                <span>{t('适应画布', 'Fit to canvas')}</span>
               </button>
             </>
           )}
@@ -2020,35 +2065,35 @@ export default function MindMap() {
 
       <div className="canvas-bottom-right">
         <div className="canvas-controls">
-          <button className="ctl" onClick={() => zoomBy(1 / 1.2)} title="缩小">
+          <button className="ctl" onClick={() => zoomBy(1 / 1.2)} title={t('缩小', 'Zoom out')}>
           <Icon name="zoomOut" />
         </button>
-        <button className="ctl zoom-text" onClick={fit} title="适应画布">
+        <button className="ctl zoom-text" onClick={fit} title={t('适应画布', 'Fit to canvas')}>
           {Math.round(transform.k * 100)}%
         </button>
-        <button className="ctl" onClick={() => zoomBy(1.2)} title="放大">
+        <button className="ctl" onClick={() => zoomBy(1.2)} title={t('放大', 'Zoom in')}>
           <Icon name="zoomIn" />
         </button>
         <span className="ctl-divider" />
-        <button className="ctl" onClick={fit} title="适应画布">
+        <button className="ctl" onClick={fit} title={t('适应画布', 'Fit to canvas')}>
           <Icon name="fit" />
         </button>
         <div className="export-wrap" ref={exportRef}>
           <button
             className={`ctl${exportOpen ? ' on' : ''}`}
             onClick={() => setExportOpen((v) => !v)}
-            title="导出为 PNG / SVG / PDF / Markdown / OPML"
+            title={t('导出为 PNG / SVG / PDF / Markdown / OPML', 'Export as PNG / SVG / PDF / Markdown / OPML')}
           >
             <Icon name="image" />
           </button>
           {exportOpen && (
             <div className="export-menu">
-              <button onClick={() => { setExportOpen(false); handleExportPng() }}>PNG 图片</button>
-              <button onClick={() => void runExport('svg')}>SVG 矢量图</button>
-              <button onClick={() => void runExport('pdf')}>PDF 文档</button>
+              <button onClick={() => { setExportOpen(false); handleExportPng() }}>{t('PNG 图片', 'PNG image')}</button>
+              <button onClick={() => void runExport('svg')}>{t('SVG 矢量图', 'SVG vector')}</button>
+              <button onClick={() => void runExport('pdf')}>{t('PDF 文档', 'PDF document')}</button>
               <div className="export-sep" />
-              <button onClick={() => void runExport('md')}>Markdown 大纲</button>
-              <button onClick={() => void runExport('opml')}>OPML 大纲</button>
+              <button onClick={() => void runExport('md')}>{t('Markdown 大纲', 'Markdown outline')}</button>
+              <button onClick={() => void runExport('opml')}>{t('OPML 大纲', 'OPML outline')}</button>
             </div>
           )}
         </div>
@@ -2056,38 +2101,38 @@ export default function MindMap() {
         <button
           className={`ctl ctl-text${wheelZoom ? ' on' : ''}`}
           onClick={() => setWheelZoom(!wheelZoom)}
-          title="切换滚轮行为：平移 / 缩放"
+          title={t('切换滚轮行为：平移 / 缩放', 'Toggle wheel behavior: pan / zoom')}
         >
-          {wheelZoom ? '滚轮缩放' : '滚轮平移'}
+          {wheelZoom ? t('滚轮缩放', 'Wheel zoom') : t('滚轮平移', 'Wheel pan')}
         </button>
         <span className="ctl-divider" />
         <button
           className="ctl ctl-text"
           onClick={() => resetAllOffsets()}
-          title="恢复自动布局（清除所有手动拖动位置）"
+          title={t('恢复自动布局（清除所有手动拖动位置）', 'Restore auto layout (clear all manual drag positions)')}
         >
-          自动布局
+          {t('自动布局', 'Auto layout')}
         </button>
         <button
           className={`ctl ctl-text${minimapOpen ? ' on' : ''}`}
           onClick={() => setMinimapOpen((v) => !v)}
-          title="显示/隐藏缩略图"
+          title={t('显示/隐藏缩略图', 'Show/hide minimap')}
         >
-          缩略图
+          {t('缩略图', 'Minimap')}
         </button>
         <button
           className={`ctl ctl-text${outlineOpen ? ' on' : ''}`}
           onClick={() => setOutlineOpen((v) => !v)}
-          title="大纲 / 任务视图"
+          title={t('大纲 / 任务视图', 'Outline / task view')}
         >
-          大纲
+          {t('大纲', 'Outline')}
         </button>
         <button
           className={`ctl ctl-text${focusMode ? ' on' : ''}`}
           onClick={() => toggleFocusMode()}
-          title="专注模式：隐藏界面元素，Esc 退出"
+          title={t('专注模式：隐藏界面元素，Esc 退出', 'Focus mode: hide UI elements, press Esc to exit')}
         >
-          专注
+          {t('专注', 'Focus')}
         </button>
         <span className="ctl-divider" />
         <button
@@ -2099,14 +2144,17 @@ export default function MindMap() {
               findInputRef.current?.select()
             })
           }}
-          title={`查找与替换（${shortcutLabel('Ctrl+F')}）`}
+          title={t(`查找与替换（${shortcutLabel('Ctrl+F')}）`, `Find and replace (${shortcutLabel('Ctrl+F')})`)}
         >
           <Icon name="search" />
           </button>
         </div>
 
         <div className="map-hint">
-          右键节点更多操作 · 悬停/点击 ≡ 查看备注 · 双击空白新建 · 拖动节点自由摆放 · Shift+拖动空白框选 · {shortcutLabel('Ctrl+F')} 查找替换
+          {t(
+            `右键节点更多操作 · 悬停/点击 ≡ 查看备注 · 双击空白新建 · 拖动节点自由摆放 · Shift+拖动空白框选 · ${shortcutLabel('Ctrl+F')} 查找替换`,
+            `Right-click topics for more actions · Hover/click ≡ to view notes · Double-click blank area to create · Drag topics to place freely · Shift+drag blank area to box-select · ${shortcutLabel('Ctrl+F')} find & replace`,
+          )}
         </div>
       </div>
 
@@ -2114,11 +2162,14 @@ export default function MindMap() {
         <div className="drag-tip">
           {dropTargetId
             ? dropPos === 'child'
-              ? '松开：移动为该节点的子节点'
+              ? t('松开：移动为该节点的子节点', 'Release: move as child of this topic')
               : dropPos === 'before'
-                ? '松开：移动到该节点之前'
-                : '松开：移动到该节点之后'
-            : '拖到空白处自由摆放（下级跟随）· 拖到节点上调整层级/顺序'}
+                ? t('松开：移动到该节点之前', 'Release: move before this topic')
+                : t('松开：移动到该节点之后', 'Release: move after this topic')
+            : t(
+                '拖到空白处自由摆放（下级跟随）· 拖到节点上调整层级/顺序',
+                'Drop on blank area to place freely (subtopics follow) · Drop on a topic to change hierarchy/order',
+              )}
         </div>
       )}
     </div>

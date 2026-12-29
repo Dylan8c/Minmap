@@ -48,8 +48,8 @@ button {
 }
 
 button:hover:not(:disabled) {
-  background: var(--panel-2);
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  filter: brightness(0.97);
 }
 
 button:active:not(:disabled) {
@@ -75,6 +75,7 @@ button.primary {
 
 button.primary:hover:not(:disabled) {
   background: var(--accent);
+  border-color: var(--accent);
   filter: brightness(1.07);
 }
 
@@ -803,15 +804,18 @@ kbd {
 
 .sidebar-foot {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 10px;
   border-top: 1px solid var(--border);
 }
 
 .sidebar-foot button {
-  flex: 1;
+  flex: 1 1 auto;
   justify-content: center;
+  min-width: 0;
   padding: 7px 8px;
+  white-space: nowrap;
 }
 
 /* ---------------- 编辑器区域 ---------------- */
@@ -2614,6 +2618,104 @@ kbd {
   color: var(--text-faint);
 }
 
+.danger-btn {
+  border: 1px solid color-mix(in srgb, var(--danger) 50%, var(--border));
+  background: transparent;
+  color: var(--danger);
+  border-radius: 7px;
+  padding: 4px 11px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.danger-btn:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+.danger-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.snapshot-clear {
+  margin-left: auto;
+  padding: 5px 12px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+
+.mcp-log-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.confirm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, var(--panel));
+  font-size: 12px;
+  color: var(--text);
+}
+
+.confirm-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.confirm-cancel {
+  padding: 4px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.confirm-cancel:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.confirm-danger {
+  padding: 4px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--danger);
+  background: var(--danger);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.confirm-danger:hover:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+  filter: brightness(1.08);
+}
+
+.confirm-danger:disabled,
+.confirm-cancel:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.confirm-error {
+  font-size: 11.5px;
+  color: var(--danger);
+}
+
 .snapshot-list {
   display: flex;
   flex-direction: column;
@@ -3049,14 +3151,14 @@ kbd {
   z-index: 88;
   width: 330px;
   max-width: calc(100% - 32px);
-  padding: 12px;
+  padding: 0;
   border-radius: 12px;
   background: var(--panel);
   border: 1px solid var(--border);
   box-shadow: 0 16px 40px rgba(15, 18, 26, 0.22);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  overflow: hidden;
   animation: popIn 0.12s ease-out;
 }
 
@@ -3064,9 +3166,22 @@ kbd {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 12px 12px 10px;
+  border-bottom: 1px solid var(--border);
   font-size: 13px;
   font-weight: 700;
   color: var(--text);
+  flex-shrink: 0;
+}
+
+.meta-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .meta-topic {
@@ -3726,7 +3841,7 @@ kbd {
 /* ---------------- 任务型节点 ---------------- */
 .meta-panel {
   max-height: calc(100% - 120px);
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 .meta-section {
@@ -4049,12 +4164,205 @@ kbd {
   color: var(--danger);
 }
 
-/* 属性面板底部按钮常驻可见 */
+/* 属性面板底部按钮固定，内容区单独滚动，避免附件被按钮遮挡 */
 .meta-panel .meta-actions {
-  position: sticky;
-  bottom: 0;
-  padding: 8px 0 4px;
+  flex-shrink: 0;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border);
   background: var(--panel);
+}
+
+/* 自定义日期选择器 */
+.date-picker {
+  position: relative;
+  min-width: 0;
+}
+
+.date-picker-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 31px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.date-picker-btn.empty {
+  color: var(--text-faint);
+}
+
+.date-picker-btn svg {
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.date-picker-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  filter: none;
+}
+
+.date-picker-btn.open,
+.date-picker-btn:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+  outline: none;
+}
+
+.date-picker-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.date-picker-pop {
+  position: fixed;
+  z-index: 140;
+  width: 252px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: 0 14px 36px rgba(15, 18, 26, 0.24);
+  user-select: none;
+  animation: popIn 0.12s ease-out;
+}
+
+.date-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.date-picker-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.date-picker-nav {
+  display: flex;
+  gap: 3px;
+}
+
+.date-picker-nav button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.date-picker-nav button:hover:not(:disabled) {
+  background: var(--panel-2);
+  border-color: transparent;
+  color: var(--accent);
+  filter: none;
+}
+
+.date-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.date-picker-week {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
+.date-picker-day {
+  height: 27px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.date-picker-day:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+  filter: none;
+}
+
+.date-picker-day.other {
+  color: var(--text-faint);
+  opacity: 0.5;
+}
+
+.date-picker-day.today {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.date-picker-day.selected {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+
+.date-picker-day.selected:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  filter: brightness(1.06);
+}
+
+.date-picker-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.date-picker-foot button {
+  padding: 2px 5px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.date-picker-foot button:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border: none;
+  filter: none;
+}
+
+.date-picker-foot button:disabled {
+  color: var(--text-faint);
+  opacity: 0.6;
 }
 
 /* ---------------- MCP 服务面板 ---------------- */

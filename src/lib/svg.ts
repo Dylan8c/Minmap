@@ -2,6 +2,7 @@ import type { GraphLayout, NodeBox } from './layout'
 import type { NodeShape, Sheet, ThemePalette } from '../types'
 import { branchColor, boxFill, boxTextColor, contrastText, edgeGeometry, hexToRgba, subtreeBounds } from './render'
 import { groupRootIds } from './tree'
+import { t } from './lang'
 
 const FONT_FAMILY = "'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif"
 const EMOJI_FAMILY = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif"
@@ -145,7 +146,7 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
       labelY = by + 22
     }
     out.push(`<path d="${d}" fill="none" stroke="${color}" stroke-opacity="0.85" stroke-width="1.8"/>`)
-    const text = s.title || '概要'
+    const text = s.title || t('概要', 'Summary')
     const tw = text.length * 11 + 14
     out.push(`<rect x="${labelX - tw / 2}" y="${labelY - 10}" width="${tw}" height="20" rx="10" fill="${palette.dark ? '#2a3040' : '#ffffff'}" stroke="${color}" stroke-opacity="0.55"/>`)
     out.push(

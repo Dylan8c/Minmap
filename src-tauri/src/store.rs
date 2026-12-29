@@ -306,6 +306,24 @@ pub fn list_snapshots(dir: &Path) -> Vec<SnapshotMeta> {
     metas
 }
 
+/// 清空全部历史快照，返回删除数量；仅删除可识别的快照文件，避免误删自定义目录里的其他 JSON
+pub fn clear_snapshots(dir: &Path) -> Result<usize, String> {
+    let snap_dir = snapshots_dir(dir);
+    let entries = match fs::read_dir(&snap_dir) {
+        Ok(e) => e,
+        Err(_) => return Ok(0),
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if read_snapshot_file(&path).is_some() {
+            fs::remove_file(&path).map_err(|e| format!("删除快照失败：{e}"))?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 /// 读取指定快照的完整内容（含 tabs 与 activeTabId）；id 仅允许字母数字与 -_
 pub fn read_snapshot(dir: &Path, id: &str) -> Result<Value, String> {
     if id.is_empty()

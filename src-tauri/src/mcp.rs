@@ -126,6 +126,16 @@ pub fn load_call_logs(dir: &Path) -> Vec<McpCallLog> {
         .unwrap_or_default()
 }
 
+/// 清空 AI 连接与调用记录文件，返回清空前的记录数量
+pub fn clear_call_logs(dir: &Path) -> Result<usize, String> {
+    let count = load_call_logs(dir).len();
+    match std::fs::remove_file(dir.join(CALL_LOG_FILE)) {
+        Ok(_) => Ok(count),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(format!("清空调用记录失败：{e}")),
+    }
+}
+
 fn log_mcp_exchange(msg: &Value, resp: &Value) {
     let Some(dir) = data_dir() else { return };
     let method = msg.get("method").and_then(|v| v.as_str()).unwrap_or("");
@@ -326,7 +336,9 @@ fn handle_bridge_conn(mut stream: TcpStream, app: &AppHandle, state: &Arc<McpSta
         write_http_response(&mut stream, 403, "Forbidden", &json!({"ok": false, "error": "invalid token"}).to_string());
         return Ok(());
     }
-    if !state.allow_write.load(Ordering::SeqCst) {
+    let tool = req.get("tool").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    // 仅写操作需要可写权限；界面定位工具（set_view）不修改文档，无需开启
+    if !state.allow_write.load(Ordering::SeqCst) && !UI_TOOLS.contains(&tool.as_str()) {
         write_http_response(
             &mut stream,
             200,
@@ -336,7 +348,6 @@ fn handle_bridge_conn(mut stream: TcpStream, app: &AppHandle, state: &Arc<McpSta
         );
         return Ok(());
     }
-    let tool = req.get("tool").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let args = req.get("args").cloned().unwrap_or_else(|| json!({}));
     let id = uuid::Uuid::new_v4().to_string();
     let (tx, rx) = mpsc::channel();

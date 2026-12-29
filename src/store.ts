@@ -5,6 +5,8 @@ import type {
   Draft,
   DropPosition,
   EdgeStyle,
+  Lang,
+  LangPref,
   LayoutMode,
   MapDoc,
   RecentItem,
@@ -19,6 +21,7 @@ import type {
   TopicTask,
   XmindOpenResult,
 } from './types'
+import { resolveLang, setRuntimeLang, t as tr } from './lib/lang'
 import {
   groupRootIds,
   cleanStyle,
@@ -71,9 +74,11 @@ interface Prefs {
   wheelZoom: boolean
   /** 已保存过的文件定时自动保存 */
   autoSave: boolean
+  /** 界面语言偏好 */
+  lang: LangPref
 }
 
-const DEFAULT_PREFS: Prefs = { theme: 'classic', wheelZoom: false, autoSave: true }
+const DEFAULT_PREFS: Prefs = { theme: 'classic', wheelZoom: false, autoSave: true, lang: 'system' }
 
 function loadPrefs(): Prefs {
   try {
@@ -84,6 +89,7 @@ function loadPrefs(): Prefs {
         theme: isThemeName(p.theme) ? p.theme : DEFAULT_PREFS.theme,
         wheelZoom: typeof p.wheelZoom === 'boolean' ? p.wheelZoom : DEFAULT_PREFS.wheelZoom,
         autoSave: typeof p.autoSave === 'boolean' ? p.autoSave : DEFAULT_PREFS.autoSave,
+        lang: p.lang === 'zh' || p.lang === 'en' || p.lang === 'system' ? p.lang : DEFAULT_PREFS.lang,
       }
     }
   } catch {
@@ -106,7 +112,7 @@ function normalizeDoc(doc: MapDoc): MapDoc {
     .map((s) => {
       const clean: Sheet = {
         id: s.id,
-        title: s.title || '画布',
+        title: s.title || tr('画布', 'Canvas'),
         // 兼容 0.2.4 期间保存的 branch 结构，统一归并为思维导图
         structure: ((s.structure as string | undefined) === 'branch' ? 'mindmap' : s.structure || 'logical-right') as LayoutMode,
         root: normalizeTopic(s.root),
@@ -278,6 +284,9 @@ interface AppState {
   theme: ThemeName
   wheelZoom: boolean
   autoSave: boolean
+  /** 界面语言偏好与解析后的当前语言 */
+  langPref: LangPref
+  lang: Lang
   focusMode: boolean
   /** 本地自动保存的历史快照列表 */
   snapshots: SnapshotMeta[]
@@ -310,9 +319,11 @@ interface AppState {
   setTheme(theme: ThemeName): void
   setWheelZoom(on: boolean): void
   setAutoSave(on: boolean): void
+  setLangPref(pref: LangPref): void
   toggleFocusMode(on?: boolean): void
   refreshSnapshots(): Promise<void>
   saveSnapshotNow(): Promise<void>
+  clearSnapshots(): Promise<number>
   restoreSnapshot(id: string): Promise<boolean>
   dismissNotice(): void
   toggleSidebar(): void
@@ -426,13 +437,15 @@ interface AppState {
   setActiveSheet(sheetId: string): void
 }
 
+const bootPrefs = loadPrefs()
+setRuntimeLang(resolveLang(bootPrefs.lang))
 const initialDoc = createBlankDoc(true)
-const initialTab = createTab(initialDoc, null, '未命名')
+const initialTab = createTab(initialDoc, null, tr('未命名', 'Untitled'))
 
 export const useStore = create<AppState>((set, get) => {
   const savePrefs = () => {
     const s = get()
-    persistPrefs({ theme: s.theme, wheelZoom: s.wheelZoom, autoSave: s.autoSave })
+    persistPrefs({ theme: s.theme, wheelZoom: s.wheelZoom, autoSave: s.autoSave, lang: s.langPref })
   }
 
   const scheduleAutoSaveSoon = () => {
@@ -470,7 +483,7 @@ export const useStore = create<AppState>((set, get) => {
             saveAs: false,
           })
           if (!res.ok) {
-            firstError = firstError || res.error || '写入文件失败'
+            firstError = firstError || res.error || tr('写入文件失败', 'Failed to write file')
             return
           }
           const after = get()
@@ -500,7 +513,12 @@ export const useStore = create<AppState>((set, get) => {
         set({ autoSaveError: firstError })
         if (lastAutoSaveError !== firstError) {
           lastAutoSaveError = firstError
-          set({ notice: `自动保存失败：${firstError}。修改仍保留在文档中，请检查磁盘空间或权限后手动保存。` })
+          set({
+            notice: tr(
+              `自动保存失败：${firstError}。修改仍保留在文档中，请检查磁盘空间或权限后手动保存。`,
+              `Auto-save failed: ${firstError}. Your changes are still in the document — check disk space or permissions, then save manually.`,
+            ),
+          })
         }
       } else {
         lastAutoSaveError = null
@@ -651,13 +669,13 @@ export const useStore = create<AppState>((set, get) => {
   const applyOpenResult = (res: XmindOpenResult | null) => {
     if (!res) return
     if (!res.ok || !res.doc) {
-      window.alert(res.error || '打开 XMind 文件失败')
+      window.alert(res.error || tr('打开 XMind 文件失败', 'Failed to open XMind file'))
       get().refreshRecent()
       return
     }
     const doc = normalizeDoc(res.doc)
     const path = res.path || null
-    const label = res.name || '未命名'
+    const label = res.name || tr('未命名', 'Untitled')
 
     // 文件已在某个标签页打开：有未保存修改则直接切过去，否则按磁盘最新内容刷新
     const existing = path ? get().tabs.find((t) => t.path === path) : undefined
@@ -697,10 +715,15 @@ export const useStore = create<AppState>((set, get) => {
     if (cur.autoSave && cur.path) {
       return await get().save(false)
     }
-    const name = cur.fileLabel || '当前脑图'
+    const name = cur.fileLabel || tr('当前脑图', 'Current mind map')
     const choice = await new Promise<SaveChoice>((resolve) => {
       promptResolver = resolve
-      set({ savePrompt: `「${name}」有未保存的修改，是否先保存？` })
+      set({
+        savePrompt: tr(
+          `「${name}」有未保存的修改，是否先保存？`,
+          `"${name}" has unsaved changes. Save before continuing?`,
+        ),
+      })
     })
     set({ savePrompt: null })
     if (choice === 'cancel') return false
@@ -712,13 +735,15 @@ export const useStore = create<AppState>((set, get) => {
     doc: initialDoc,
     hasDoc: true,
     path: null,
-    fileLabel: '未命名',
+    fileLabel: tr('未命名', 'Untitled'),
     dirty: false,
     selectedId: initialTab.selectedId,
     selectedIds: initialTab.selectedIds || [],
-    theme: 'classic',
-    wheelZoom: false,
-    autoSave: true,
+    theme: bootPrefs.theme,
+    wheelZoom: bootPrefs.wheelZoom,
+    autoSave: bootPrefs.autoSave,
+    langPref: bootPrefs.lang,
+    lang: resolveLang(bootPrefs.lang),
     focusMode: false,
     snapshots: [],
     lastAutoSave: null,
@@ -739,8 +764,10 @@ export const useStore = create<AppState>((set, get) => {
 
     async init() {
       const prefs = loadPrefs()
+      const lang = resolveLang(prefs.lang)
       applyTheme(prefs.theme)
-      set({ theme: prefs.theme, wheelZoom: prefs.wheelZoom, autoSave: prefs.autoSave })
+      setRuntimeLang(lang)
+      set({ theme: prefs.theme, wheelZoom: prefs.wheelZoom, autoSave: prefs.autoSave, langPref: prefs.lang, lang })
       const recent = await window.api.recentList()
       const draft = await window.api.draftGet()
       const rawTabs = draft && Array.isArray(draft.tabs) ? draft.tabs : null
@@ -754,7 +781,7 @@ export const useStore = create<AppState>((set, get) => {
               id: t.id || newTabId(),
               doc,
               path: t.path ?? null,
-              fileLabel: t.fileLabel || '未命名',
+              fileLabel: t.fileLabel || tr('未命名', 'Untitled'),
               dirty: !!t.dirty,
               selectedId: sel.selectedId,
               selectedIds: sel.selectedIds,
@@ -768,10 +795,12 @@ export const useStore = create<AppState>((set, get) => {
           activateTab(active, tabs, {
             recent,
             ready: true,
-            notice: restored ? '已恢复上次未保存的草稿，保存过的文件会自动写回原文件' : null,
+            notice: restored
+              ? tr('已恢复上次未保存的草稿，保存过的文件会自动写回原文件', 'Restored the unsaved draft from last session; previously saved files will still write back to their original files.')
+              : null,
           })
         } else {
-          set({ recent, tabs: [], activeTabId: null, hasDoc: false, path: null, fileLabel: '未命名', dirty: false, selectedId: null, selectedIds: [], past: [], future: [], ready: true })
+          set({ recent, tabs: [], activeTabId: null, hasDoc: false, path: null, fileLabel: tr('未命名', 'Untitled'), dirty: false, selectedId: null, selectedIds: [], past: [], future: [], ready: true })
         }
       } else if (draft && draft.closed) {
         set({
@@ -780,7 +809,7 @@ export const useStore = create<AppState>((set, get) => {
           activeTabId: null,
           hasDoc: false,
           path: null,
-          fileLabel: '未命名',
+          fileLabel: tr('未命名', 'Untitled'),
           dirty: false,
           selectedId: null,
           selectedIds: [],
@@ -791,14 +820,16 @@ export const useStore = create<AppState>((set, get) => {
       } else if (draft && draft.doc && Array.isArray(draft.doc.sheets) && draft.doc.sheets.length > 0) {
         // 兼容旧版单文档草稿
         const doc = normalizeDoc(draft.doc)
-        const tab = createTab(doc, draft.path ?? null, draft.fileLabel || '未命名', !!draft.dirty)
+        const tab = createTab(doc, draft.path ?? null, draft.fileLabel || tr('未命名', 'Untitled'), !!draft.dirty)
         activateTab(tab, [tab], {
           recent,
           ready: true,
-          notice: draft.dirty ? '已恢复上次未保存的草稿，保存过的文件会自动写回原文件' : null,
+          notice: draft.dirty
+            ? tr('已恢复上次未保存的草稿，保存过的文件会自动写回原文件', 'Restored the unsaved draft from last session; previously saved files will still write back to their original files.')
+            : null,
         })
       } else {
-        const tab = createTab(createBlankDoc(true), null, '未命名')
+        const tab = createTab(createBlankDoc(true), null, tr('未命名', 'Untitled'))
         activateTab(tab, [tab], { recent, ready: true })
       }
       if (!draft) scheduleDraft()
@@ -819,6 +850,13 @@ export const useStore = create<AppState>((set, get) => {
 
     setWheelZoom(on) {
       set({ wheelZoom: on })
+      savePrefs()
+    },
+
+    setLangPref(pref) {
+      const lang = resolveLang(pref)
+      setRuntimeLang(lang)
+      set({ langPref: pref, lang })
       savePrefs()
     },
 
@@ -852,6 +890,14 @@ export const useStore = create<AppState>((set, get) => {
       set({ snapshots })
     },
 
+    async clearSnapshots() {
+      const removed = await window.api.snapshotClear()
+      lastSnapshotAt = 0
+      lastSnapshotSig = ''
+      set({ snapshots: [] })
+      return removed
+    },
+
     async restoreSnapshot(id) {
       const data = await window.api.snapshotGet(id)
       if (!data || !Array.isArray(data.tabs) || data.tabs.length === 0) return false
@@ -865,7 +911,7 @@ export const useStore = create<AppState>((set, get) => {
           id: newTabId(),
           doc,
           path: t.path ?? null,
-          fileLabel: t.fileLabel || '未命名',
+          fileLabel: t.fileLabel || tr('未命名', 'Untitled'),
           // 快照内容可能未写入原文件，恢复后标记为已修改，避免误以为已保存
           dirty: true,
           selectedId: sel.selectedId,
@@ -880,7 +926,10 @@ export const useStore = create<AppState>((set, get) => {
       const cur = get()
       const tabs = cur.hasDoc && cur.tabs.length > 0 ? [...cur.tabs, ...restored] : restored
       activateTab(activeRestored || restored[0], tabs, {
-        notice: `已从历史快照恢复 ${restored.length} 个标签页（标记为未保存，确认后请手动保存）`,
+        notice: tr(
+          `已从历史快照恢复 ${restored.length} 个标签页（标记为未保存，确认后请手动保存）`,
+          `Restored ${restored.length} tab(s) from a snapshot (marked as unsaved — save manually after checking).`,
+        ),
         viewNonce: Date.now(),
       })
       return true
@@ -917,7 +966,7 @@ export const useStore = create<AppState>((set, get) => {
     async newDoc() {
       if (!(await ensureSaved())) return
       const doc = createBlankDoc(true)
-      const tab = createTab(doc, null, '未命名')
+      const tab = createTab(doc, null, tr('未命名', 'Untitled'))
       activateTab(tab, [...get().tabs, tab])
       scheduleDraft()
     },
@@ -925,7 +974,7 @@ export const useStore = create<AppState>((set, get) => {
     async newDocFromTemplate(templateId) {
       if (!(await ensureSaved())) return
       const doc = normalizeDoc(buildDocFromTemplate(templateId))
-      const tab = createTab(doc, null, '未命名')
+      const tab = createTab(doc, null, tr('未命名', 'Untitled'))
       activateTab(tab, [...get().tabs, tab])
       scheduleDraft()
     },
@@ -939,19 +988,22 @@ export const useStore = create<AppState>((set, get) => {
         : parseMarkdownOutline(res.content, res.name)
       const sheet: Sheet = {
         id: uid(),
-        title: res.name || '导入的大纲',
+        title: res.name || tr('导入的大纲', 'Imported Outline'),
         structure: 'logical-right',
         root: parsed.root,
       }
       const doc: MapDoc = { sheets: [sheet], activeSheetId: sheet.id }
-      const label = res.name || '导入的大纲'
+      const label = res.name || tr('导入的大纲', 'Imported Outline')
       const tab = createTab(normalizeDoc(doc), null, label, true)
       activateTab(tab, [...get().tabs, tab])
       scheduleDraft()
       set({
         notice: parsed.hints.length
-          ? `已导入「${label}」：${parsed.hints[0]}`
-          : `已从「${label}」导入大纲，保存后会存为 .xmind 文件`,
+          ? tr(`已导入「${label}」：${parsed.hints[0]}`, `Imported "${label}": ${parsed.hints[0]}`)
+          : tr(
+              `已从「${label}」导入大纲，保存后会存为 .xmind 文件`,
+              `Imported outline from "${label}"; save it to store as an .xmind file.`,
+            ),
       })
     },
 
@@ -986,7 +1038,7 @@ export const useStore = create<AppState>((set, get) => {
           activeTabId: null,
           hasDoc: false,
           path: null,
-          fileLabel: '未命名',
+          fileLabel: tr('未命名', 'Untitled'),
           dirty: false,
           selectedId: null,
           selectedIds: [],
@@ -1048,7 +1100,7 @@ export const useStore = create<AppState>((set, get) => {
           }),
         )
         if (!res.ok) {
-          if (!res.canceled) window.alert(res.error || '保存失败')
+          if (!res.canceled) window.alert(res.error || tr('保存失败', 'Save failed'))
           return false
         }
         const cur = get()
@@ -1086,14 +1138,14 @@ export const useStore = create<AppState>((set, get) => {
         scheduleDraft()
         return true
       } catch (err) {
-        window.alert('保存失败：' + String(err instanceof Error ? err.message : err))
+        window.alert(tr('保存失败：', 'Save failed: ') + String(err instanceof Error ? err.message : err))
         return false
       }
     },
 
     async exportPng(dataUrl) {
       const res = await window.api.exportPng(dataUrl, get().fileLabel)
-      if (!res.ok && !res.canceled) window.alert(res.error || '导出 PNG 失败')
+      if (!res.ok && !res.canceled) window.alert(res.error || tr('导出 PNG 失败', 'Failed to export PNG'))
     },
 
     async removeRecent(filePath) {
@@ -1441,7 +1493,7 @@ export const useStore = create<AppState>((set, get) => {
       const doc = cloneDoc(get().doc)
       const sheet = getActiveSheet(doc)
       const parent = findTopic(sheet.root, parentId) || sheet.root
-      const topic = createTopic(title.trim() || '新主题')
+      const topic = createTopic(title.trim() || tr('新主题', 'New Topic'))
       parent.children.push(topic)
       parent.collapsed = false
       commit(doc, topic.id)
@@ -1457,7 +1509,7 @@ export const useStore = create<AppState>((set, get) => {
       // 额外中心主题的同级节点也应是中心主题，放在其下方并略微错开
       const makeCenter = !!target?.floatingCenter
       const topic = createTopic(
-        title.trim() || (makeCenter ? '中心主题' : '新主题'),
+        title.trim() || (makeCenter ? tr('中心主题', 'Central Topic') : tr('新主题', 'New Topic')),
         makeCenter
           ? {
               floatingCenter: true,
@@ -1482,7 +1534,7 @@ export const useStore = create<AppState>((set, get) => {
       if (!get().hasDoc) return null
       const doc = cloneDoc(get().doc)
       const sheet = getActiveSheet(doc)
-      const topic = createTopic(title?.trim() || '中心主题', {
+      const topic = createTopic(title?.trim() || tr('中心主题', 'Central Topic'), {
         floatingCenter: true,
         offsetX: Math.round(offsetX),
         offsetY: Math.round(offsetY),
@@ -1985,7 +2037,7 @@ export const useStore = create<AppState>((set, get) => {
         id: uid(),
         topicId: ids[0],
         ...(ids.length > 1 ? { topicIds: ids } : {}),
-        title: title && title.trim() ? title.trim() : '概要',
+        title: title && title.trim() ? title.trim() : tr('概要', 'Summary'),
       }
       sheet.summaries = [...(sheet.summaries || []), s]
       commit(doc)
@@ -2044,7 +2096,7 @@ export const useStore = create<AppState>((set, get) => {
 
     addSheet() {
       const doc = cloneDoc(get().doc)
-      const sheet = createSheet(`画布 ${doc.sheets.length + 1}`)
+      const sheet = createSheet(tr(`画布 ${doc.sheets.length + 1}`, `Canvas ${doc.sheets.length + 1}`))
       doc.sheets.push(sheet)
       doc.activeSheetId = sheet.id
       commit(doc, sheet.root.id)
@@ -2054,7 +2106,7 @@ export const useStore = create<AppState>((set, get) => {
     deleteSheet(sheetId) {
       const cur = get()
       if (cur.doc.sheets.length <= 1) return
-      if (!window.confirm('删除该画布及其中的所有内容？此操作可通过撤销恢复。')) return
+      if (!window.confirm(tr('删除该画布及其中的所有内容？此操作可通过撤销恢复。', 'Delete this sheet and all of its contents? You can undo this action.'))) return
       const doc = cloneDoc(cur.doc)
       const idx = doc.sheets.findIndex((s) => s.id === sheetId)
       if (idx < 0) return

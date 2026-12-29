@@ -1,3 +1,7 @@
+/** 界面语言偏好：跟随系统 / 简体中文 / English */
+export type LangPref = 'system' | 'zh' | 'en'
+export type Lang = 'zh' | 'en'
+
 export type LayoutMode = 'logical-right' | 'logical-left' | 'mindmap' | 'org' | 'timeline' | 'fishbone'
 
 /** 连线样式：曲线 / 直线 / 折线 */
@@ -135,6 +139,7 @@ export type ThemeName = string
 export interface ThemePalette {
   name: ThemeName
   label: string
+  labelEn?: string
   dark: boolean
   canvasBg: string
   grid: string
@@ -335,6 +340,8 @@ declare global {
       snapshotSettings(): Promise<SnapshotSettings | null>
       snapshotChooseDir(): Promise<SnapshotSettings | null>
       snapshotResetDir(): Promise<SnapshotSettings | null>
+      /** 清空全部历史快照，返回删除数量 */
+      snapshotClear(): Promise<number>
       openUrl(url: string): Promise<boolean>
       takeLaunchFile(): Promise<string | null>
       legacyFolderInfo(): Promise<LegacyFolderInfo | null>
@@ -354,6 +361,8 @@ declare global {
       mcpSetSettings(allowWrite: boolean): Promise<McpSettings>
       /** 读取最近 MCP 连接与工具调用记录 */
       mcpCallLog(): Promise<McpCallLog[]>
+      /** 清空 AI 连接与调用记录，返回清空前的记录数量 */
+      mcpClearCallLog(): Promise<number>
       /** 回传应用侧执行写工具的结果 */
       mcpRespond(id: string, ok: boolean, text: string | null, error: string | null): Promise<void>
     }

@@ -450,6 +450,11 @@ fn snapshot_reset_dir(state: State<'_, AppStore>) -> Result<store::SnapshotSetti
     store::set_snapshot_dir(&store_dir(&state), None)
 }
 
+#[tauri::command]
+fn snapshot_clear(state: State<'_, AppStore>) -> Result<usize, String> {
+    store::clear_snapshots(&store_dir(&state))
+}
+
 /// 检查 GitHub Latest Release 是否有新版本
 /// 记录最近一次确认到的最新 Release 版本（只升不降，回退安装不会把缓存版本降级）
 fn remember_latest_version(state: &State<'_, AppStore>, version: &str) {
@@ -713,6 +718,12 @@ fn mcp_call_log(state: State<'_, AppStore>) -> Vec<mcp::McpCallLog> {
 }
 
 #[tauri::command]
+fn mcp_clear_call_log(state: State<'_, AppStore>) -> Result<usize, String> {
+    let dir = state.path.parent().map(Path::to_path_buf).unwrap_or_default();
+    mcp::clear_call_logs(&dir)
+}
+
+#[tauri::command]
 fn mcp_respond(
     mcp_state: State<'_, std::sync::Arc<mcp::McpState>>,
     id: String,
@@ -816,6 +827,7 @@ pub fn run() {
             snapshot_settings,
             snapshot_choose_dir,
             snapshot_reset_dir,
+            snapshot_clear,
             open_url,
             take_launch_file,
             legacy_folder_info,
@@ -831,6 +843,7 @@ pub fn run() {
             mcp_get_settings,
             mcp_set_settings,
             mcp_call_log,
+            mcp_clear_call_log,
             mcp_respond
         ])
         .build(tauri::generate_context!())

@@ -2,6 +2,7 @@ import type { GraphLayout, NodeBox } from './layout'
 import type { DropPosition, EdgeStyle, LayoutMode, NodeShape, Relationship, Sheet, ThemePalette, Topic } from '../types'
 import { getImage } from './images'
 import { groupRootIds } from './tree'
+import { t } from './lang'
 
 export interface Viewport {
   x: number
@@ -659,7 +660,7 @@ function drawSummaries(ctx: CanvasRenderingContext2D, layout: GraphLayout, palet
     // 概要范围：各根节点 + 全部可见子孙，与外框一致
     const r = subtreeBounds(roots, layout) || { x: box.x, y: box.y, w: box.w, h: box.h }
     const color = branchColor(palette, box)
-    const title = s.title || '概要'
+    const title = s.title || t('概要', 'Summary')
     ctx.save()
     ctx.strokeStyle = hexToRgba(color, 0.85)
     ctx.fillStyle = hexToRgba(color, 0.85)
@@ -980,7 +981,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
         ctx.font = '11px "Segoe UI", "Microsoft YaHei", sans-serif'
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
-        ctx.fillText('图片加载中…', box.x + box.padX + areaW / 2, top + areaH / 2)
+        ctx.fillText(t('图片加载中…', 'Loading image…'), box.x + box.padX + areaW / 2, top + areaH / 2)
         ctx.textAlign = 'left'
       }
       ctx.restore()

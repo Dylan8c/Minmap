@@ -166,6 +166,10 @@ export const api: Window['api'] = {
     }
   },
 
+  async snapshotClear(): Promise<number> {
+    return await invoke<number>('snapshot_clear')
+  },
+
   async takeLaunchFile(): Promise<string | null> {
     try {
       return await invoke<string | null>('take_launch_file')
@@ -286,6 +290,10 @@ export const api: Window['api'] = {
     } catch {
       return []
     }
+  },
+
+  async mcpClearCallLog(): Promise<number> {
+    return await invoke<number>('mcp_clear_call_log')
   },
 
   async mcpRespond(id: string, ok: boolean, text: string | null, error: string | null): Promise<void> {

@@ -4,6 +4,7 @@ export const THEMES: Record<string, ThemePalette> = {
   classic: {
     name: 'classic',
     label: '经典蓝',
+    labelEn: 'Classic Blue',
     dark: false,
     canvasBg: '#f6f7fb',
     grid: '#dfe3ee',
@@ -21,6 +22,7 @@ export const THEMES: Record<string, ThemePalette> = {
   business: {
     name: 'business',
     label: '商务灰',
+    labelEn: 'Business Gray',
     dark: false,
     canvasBg: '#ffffff',
     grid: '#eceef2',
@@ -38,6 +40,7 @@ export const THEMES: Record<string, ThemePalette> = {
   fresh: {
     name: 'fresh',
     label: '清新绿',
+    labelEn: 'Fresh Green',
     dark: false,
     canvasBg: '#f3faf6',
     grid: '#d8ecdf',
@@ -55,6 +58,7 @@ export const THEMES: Record<string, ThemePalette> = {
   dark: {
     name: 'dark',
     label: '暗夜',
+    labelEn: 'Midnight',
     dark: true,
     canvasBg: '#161922',
     grid: '#262c3c',
@@ -72,6 +76,7 @@ export const THEMES: Record<string, ThemePalette> = {
   sunset: {
     name: 'sunset',
     label: '暖阳橙',
+    labelEn: 'Sunset Orange',
     dark: false,
     canvasBg: '#fff9f2',
     grid: '#f3e2d2',
@@ -89,6 +94,7 @@ export const THEMES: Record<string, ThemePalette> = {
   minimal: {
     name: 'minimal',
     label: '极简黑白',
+    labelEn: 'Minimal Mono',
     dark: false,
     canvasBg: '#fafafa',
     grid: '#e5e5e5',

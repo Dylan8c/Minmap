@@ -4,26 +4,10 @@ import type { LayoutMode, Topic, TopicAttachment } from '../types'
 import { useStore, selectedTopicOf } from '../store'
 import { countTopics, findTopic, getActiveSheet } from '../lib/tree'
 import { renderNoteHtml } from '../lib/richtext'
-import { shortcutLabel } from '../lib/platform'
 import MindMap from './MindMap'
 import Icon from './Icons'
 
-type ModalState =
-  | { kind: 'add-child'; topicId: string; text: string }
-  | { kind: 'add-sibling'; topicId: string; text: string }
-  | { kind: 'rename-sheet'; sheetId: string; text: string }
-
-const MODAL_TITLES: Record<ModalState['kind'], string> = {
-  'add-child': '添加子节点',
-  'add-sibling': '添加同级节点',
-  'rename-sheet': '重命名画布',
-}
-
-const MODAL_PLACEHOLDERS: Record<ModalState['kind'], string> = {
-  'add-child': '输入子节点内容（将添加到当前选中节点下）',
-  'add-sibling': '输入同级节点内容（将插入到当前节点之后）',
-  'rename-sheet': '输入画布名称',
-}
+type ModalState = { kind: 'rename-sheet'; sheetId: string; text: string }
 
 const STRUCTURE_LABELS: Record<LayoutMode, string> = {
   'logical-right': '逻辑图（向右）',
@@ -37,8 +21,6 @@ const STRUCTURE_LABELS: Record<LayoutMode, string> = {
 export default function Editor() {
   const doc = useStore((s) => s.doc)
   const selectedId = useStore((s) => s.selectedId)
-  const addChild = useStore((s) => s.addChild)
-  const addSibling = useStore((s) => s.addSibling)
   const expandAll = useStore((s) => s.expandAll)
   const collapseAll = useStore((s) => s.collapseAll)
   const setTopicMeta = useStore((s) => s.setTopicMeta)
@@ -122,18 +104,21 @@ export default function Editor() {
     setMetaOpen(true)
   }, [metaRequest])
 
-  const openAddChild = () => {
+  /** Tab / Enter 直接新增节点并进入内联编辑（不弹窗） */
+  const addChildInline = () => {
     const s = useStore.getState()
     const t = selectedTopicOf(s)
     if (!t) return
-    setModal({ kind: 'add-child', topicId: t.id, text: '' })
+    const id = s.addChild(t.id, '新主题')
+    if (id) s.requestEdit(id)
   }
 
-  const openAddSibling = () => {
+  const addSiblingInline = () => {
     const s = useStore.getState()
     const t = selectedTopicOf(s)
     if (!t) return
-    setModal({ kind: 'add-sibling', topicId: t.id, text: '' })
+    const id = s.addSibling(t.id, '新主题')
+    if (id) s.requestEdit(id)
   }
 
   const openEdit = () => {
@@ -264,10 +249,10 @@ export default function Editor() {
       if (typing || modalOpenRef.current) return
       if (e.key === 'Tab') {
         e.preventDefault()
-        openAddChild()
+        addChildInline()
       } else if (e.key === 'Enter') {
         e.preventDefault()
-        openAddSibling()
+        addSiblingInline()
       } else if (e.key === 'F2') {
         e.preventDefault()
         openEdit()
@@ -285,9 +270,7 @@ export default function Editor() {
     if (!modal) return
     const text = modal.text.trim()
     if (!text) return
-    if (modal.kind === 'add-child') addChild(modal.topicId, text)
-    else if (modal.kind === 'add-sibling') addSibling(modal.topicId, text)
-    else setSheetTitleSafe(modal.sheetId, text)
+    setSheetTitleSafe(modal.sheetId, text)
     setModal(null)
   }
 
@@ -651,38 +634,23 @@ export default function Editor() {
       {modal && (
         <div className="modal-mask" onMouseDown={(e) => e.target === e.currentTarget && setModal(null)}>
           <div className="modal">
-            <h3>{MODAL_TITLES[modal.kind]}</h3>
-            {modal.kind === 'rename-sheet' ? (
-              <input
-                type="text"
-                autoFocus
-                value={modal.text}
-                placeholder={MODAL_PLACEHOLDERS[modal.kind]}
-                onChange={(e) => setModal({ ...modal, text: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') submitModal()
-                  if (e.key === 'Escape') setModal(null)
-                }}
-              />
-            ) : (
-              <textarea
-                autoFocus
-                value={modal.text}
-                placeholder={MODAL_PLACEHOLDERS[modal.kind]}
-                onChange={(e) => setModal({ ...modal, text: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submitModal()
-                  if (e.key === 'Escape') setModal(null)
-                }}
-              />
-            )}
-            <div className="modal-hint">
-              {modal.kind === 'rename-sheet' ? 'Enter 确认 · Esc 取消' : `${shortcutLabel('Ctrl + Enter')} 确认 · Esc 取消`}
-            </div>
+            <h3>重命名画布</h3>
+            <input
+              type="text"
+              autoFocus
+              value={modal.text}
+              placeholder="输入画布名称"
+              onChange={(e) => setModal({ ...modal, text: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') submitModal()
+                if (e.key === 'Escape') setModal(null)
+              }}
+            />
+            <div className="modal-hint">Enter 确认 · Esc 取消</div>
             <div className="actions">
               <button onClick={() => setModal(null)}>取消</button>
               <button className="primary" onClick={submitModal} disabled={!modal.text.trim()}>
-                {modal.kind === 'rename-sheet' ? '保存' : '添加'}
+                保存
               </button>
             </div>
           </div>

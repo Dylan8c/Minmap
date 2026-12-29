@@ -232,20 +232,20 @@ async function main() {
     await shot('1c-mcp-modal')
     await js(`(async () => { document.querySelector('.mcp-modal .mcp-close')?.click(); await new Promise(r => setTimeout(r, 160)); return !document.querySelector('.mcp-modal') })()`)
 
-    // 1) 通过工具栏添加子节点
+    // 1) Tab 直接内联添加子节点（不弹窗）
     results.afterAddChild = await js(`(async () => {
       const setVal = (el, v) => { const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+      const hasTitle = (title) => { const s = window.__xmindStore.getState(); const sheet = s.doc.sheets.find(x => x.id === s.doc.activeSheetId); const walk = (t) => t.title === title || (t.children || []).some(walk); return walk(sheet.root); };
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-      await new Promise(r => setTimeout(r, 150));
-      const ta = document.querySelector('.modal textarea');
-      if (!ta) return 'no-modal';
+      await new Promise(r => setTimeout(r, 200));
+      if (document.querySelector('.modal')) return 'modal-should-not-show';
+      const ta = document.querySelector('.inline-editor');
+      if (!ta) return 'no-inline-editor';
       setVal(ta, '新增主题');
-      await new Promise(r => setTimeout(r, 60));
-      [...document.querySelectorAll('.modal .actions button')].find(b => b.textContent.trim() === '添加').click();
+      await new Promise(r => setTimeout(r, 80));
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       await new Promise(r => setTimeout(r, 250));
-      const s = window.__xmindStore.getState();
-      const sheet = s.doc.sheets.find(x => x.id === s.doc.activeSheetId);
-      return sheet.root.children.some(c => c.title === '新增主题') ? 'ok' : 'missing';
+      return hasTitle('新增主题') ? 'ok' : 'missing';
     })()`)
 
     // 2) 节点内联编辑（无弹窗确认）+ 撤销/重做
@@ -424,20 +424,20 @@ async function main() {
     await js(`(() => { if (document.querySelector('.style-popover')) { const b = document.querySelector('.titlebar .style-picker-wrap > button'); if (b) b.click(); } })()`)
     await sleep(120)
 
-    // 3) Enter 快捷键添加同级节点
+    // 3) Enter 直接内联添加同级节点（不弹窗）
     results.addSibling = await js(`(async () => {
       const setVal = (el, v) => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+      const hasTitle = (title) => { const s = window.__xmindStore.getState(); const sheet = s.doc.sheets.find(x => x.id === s.doc.activeSheetId); const walk = (t) => t.title === title || (t.children || []).some(walk); return walk(sheet.root); };
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      await new Promise(r => setTimeout(r, 150));
-      const ta = document.querySelector('.modal textarea');
-      if (!ta) return 'no-modal';
+      await new Promise(r => setTimeout(r, 200));
+      if (document.querySelector('.modal')) return 'modal-should-not-show';
+      const ta = document.querySelector('.inline-editor');
+      if (!ta) return 'no-inline-editor';
       setVal(ta, '同级主题');
-      await new Promise(r => setTimeout(r, 60));
-      [...document.querySelectorAll('.modal .actions button')].find(b => b.textContent.trim() === '添加').click();
+      await new Promise(r => setTimeout(r, 80));
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       await new Promise(r => setTimeout(r, 250));
-      const s = window.__xmindStore.getState();
-      const sh = s.doc.sheets.find(x => x.id === s.doc.activeSheetId);
-      return sh.root.children.some(c => c.title === '同级主题') ? 'ok' : 'missing';
+      return hasTitle('同级主题') ? 'ok' : 'missing';
     })()`)
 
     // 4) 拖拽调整层级（moveTopic 逻辑）

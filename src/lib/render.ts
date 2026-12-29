@@ -1,6 +1,7 @@
 import type { GraphLayout, NodeBox } from './layout'
 import type { DropPosition, EdgeStyle, LayoutMode, NodeShape, Relationship, Sheet, ThemePalette, Topic } from '../types'
 import { getImage } from './images'
+import { boundaryRootIds } from './tree'
 
 export interface Viewport {
   x: number
@@ -561,19 +562,21 @@ function drawBoundaries(ctx: CanvasRenderingContext2D, layout: GraphLayout, pale
     parentOf.set(b.topic.id, b.parentId)
   }
   for (const boundary of sheet.boundaries) {
-    const rootBox = byId.get(boundary.topicId)
+    const roots = boundaryRootIds(boundary)
+    const rootSet = new Set(roots)
+    const rootBox = roots.map((id) => byId.get(id)).find(Boolean)
     if (!rootBox) continue
     let minX = rootBox.x
     let minY = rootBox.y
     let maxX = rootBox.x + rootBox.w
     let maxY = rootBox.y + rootBox.h
-    // 包含该节点及其全部可见子孙节点
+    // 包含各根节点及其全部可见子孙节点
     for (const b of layout.boxes) {
-      let inBranch = b.topic.id === boundary.topicId
+      let inBranch = rootSet.has(b.topic.id)
       let cur: string | null = parentOf.get(b.topic.id) || null
       let guard = 0
       while (!inBranch && cur && guard++ < 1000) {
-        if (cur === boundary.topicId) inBranch = true
+        if (rootSet.has(cur)) inBranch = true
         cur = parentOf.get(cur) || null
       }
       if (!inBranch) continue

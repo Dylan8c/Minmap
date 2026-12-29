@@ -1,6 +1,7 @@
 import type { GraphLayout, NodeBox } from './layout'
 import type { NodeShape, Sheet, ThemePalette } from '../types'
 import { branchColor, boxFill, boxTextColor, contrastText, edgeGeometry, hexToRgba, subtreeBounds } from './render'
+import { boundaryRootIds } from './tree'
 
 const FONT_FAMILY = "'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif"
 const EMOJI_FAMILY = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif"
@@ -60,18 +61,20 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
 
   // 1. 外框（分组）
   for (const boundary of sheet?.boundaries || []) {
-    const rootBox = byId.get(boundary.topicId)
+    const roots = boundaryRootIds(boundary)
+    const rootSet = new Set(roots)
+    const rootBox = roots.map((id) => byId.get(id)).find(Boolean)
     if (!rootBox) continue
     let minX = rootBox.x
     let minY = rootBox.y
     let maxX = rootBox.x + rootBox.w
     let maxY = rootBox.y + rootBox.h
     for (const b of layout.boxes) {
-      let inBranch = b.topic.id === boundary.topicId
+      let inBranch = rootSet.has(b.topic.id)
       let cur: string | null = parentOf.get(b.topic.id) || null
       let guard = 0
       while (!inBranch && cur && guard++ < 1000) {
-        if (cur === boundary.topicId) inBranch = true
+        if (rootSet.has(cur)) inBranch = true
         cur = parentOf.get(cur) || null
       }
       if (!inBranch) continue

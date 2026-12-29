@@ -95,6 +95,8 @@ export interface Relationship {
 export interface Boundary {
   id: string
   topicId: string
+  /** 多选分组时包含的全部根节点 id（topicId 为其中第一个） */
+  topicIds?: string[]
   title?: string
 }
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import type { DropPosition, Topic } from '../types'
 import { useStore } from '../store'
-import { getActiveSheet, findTopic, isDescendant } from '../lib/tree'
+import { boundaryRootIds, getActiveSheet, findTopic, isDescendant } from '../lib/tree'
 import { THEMES } from '../lib/themes'
 import { shortcutLabel } from '../lib/platform'
 import { computeSheetLayout, type NodeBox } from '../lib/layout'
@@ -1399,14 +1399,14 @@ export default function MindMap() {
     let item =
       kind === 'summary'
         ? curSheet.summaries?.find((s) => s.topicId === topicId)
-        : curSheet.boundaries?.find((b) => b.topicId === topicId)
+        : curSheet.boundaries?.find((b) => boundaryRootIds(b).includes(topicId))
     if (!item) {
       // 刚添加的概要 / 外框可能还没随渲染同步到 sheetRef，回退到最新 store 状态
       const latest = getActiveSheet(useStore.getState().doc)
       item =
         kind === 'summary'
           ? latest.summaries?.find((s) => s.topicId === topicId)
-          : latest.boundaries?.find((b) => b.topicId === topicId)
+          : latest.boundaries?.find((b) => boundaryRootIds(b).includes(topicId))
     }
     if (!item) return
     const box = layoutRef.current.boxes.find((b) => b.topic.id === topicId)
@@ -1431,7 +1431,13 @@ export default function MindMap() {
   const editingBox = editing ? layout.boxes.find((b) => b.topic.id === editing.id) : undefined
   const ctxTopic = ctxMenu?.topicId ? findTopic(sheet.root, ctxMenu.topicId) : null
   const isRootTopic = !!ctxTopic && ctxTopic.id === sheet.root.id
-  const hasBoundary = !!ctxTopic && !!sheet.boundaries?.some((b) => b.topicId === ctxTopic.id)
+  const hasBoundary = !!ctxTopic && !!sheet.boundaries?.some((b) => boundaryRootIds(b).includes(ctxTopic.id))
+  /** 多选时右键任一选中节点，外框作用于全部选中节点；否则仅当前节点 */
+  const boundaryTargets = ctxTopic
+    ? selectedIds.length > 1 && selectedIds.includes(ctxTopic.id)
+      ? [ctxTopic.id, ...selectedIds.filter((id) => id !== ctxTopic.id)]
+      : [ctxTopic.id]
+    : []
   const hasSummary = !!ctxTopic && !!sheet.summaries?.some((s) => s.topicId === ctxTopic.id)
   const hasOffset = !!ctxTopic && ((ctxTopic.offsetX || 0) !== 0 || (ctxTopic.offsetY || 0) !== 0)
 
@@ -1893,10 +1899,16 @@ export default function MindMap() {
                 onClick={() => {
                   closeMenu()
                   if (hasBoundary) useStore.getState().removeBoundaryByTopic(ctxTopic.id)
-                  else useStore.getState().addBoundary(ctxTopic.id)
+                  else useStore.getState().addBoundary(boundaryTargets)
                 }}
               >
-                <span>{hasBoundary ? '移除外框' : '添加外框（分组）'}</span>
+                <span>
+                  {hasBoundary
+                    ? '移除外框'
+                    : boundaryTargets.length > 1
+                      ? `添加外框（分组 ${boundaryTargets.length} 个节点）`
+                      : '添加外框（分组）'}
+                </span>
               </button>
               <button
                 className="ctx-item"

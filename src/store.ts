@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type {
+  Boundary,
   DocTab,
   Draft,
   DropPosition,
@@ -18,6 +19,7 @@ import type {
   XmindOpenResult,
 } from './types'
 import {
+  boundaryRootIds,
   cleanStyle,
   cloneDoc,
   createBlankDoc,
@@ -42,6 +44,25 @@ const HISTORY_LIMIT = 80
 const AUTOSAVE_INTERVAL = 45000
 /** 自动历史快照最短间隔：文档有变化时最多每分钟生成一份本地快照 */
 const SNAPSHOT_INTERVAL = 60000
+
+/** 从外框根节点列表中剔除被删除的节点，无剩余根节点的分组一并移除 */
+function dropBoundaryRoots(bs: Boundary[], removed: Set<string>): Boundary[] {
+  const out: Boundary[] = []
+  for (const b of bs) {
+    const roots = boundaryRootIds(b)
+    const kept = roots.filter((id) => !removed.has(id))
+    if (!kept.length) continue
+    if (kept.length === roots.length) {
+      out.push(b)
+      continue
+    }
+    const next: Boundary = { ...b, topicId: kept[0] }
+    if (kept.length > 1) next.topicIds = kept
+    else delete next.topicIds
+    out.push(next)
+  }
+  return out
+}
 
 interface Prefs {
   theme: ThemeName
@@ -366,7 +387,7 @@ interface AppState {
   addRelationship(from: string, to: string, label?: string): string | null
   updateRelationship(id: string, label: string): void
   removeRelationship(id: string): void
-  addBoundary(topicId: string, title?: string): void
+  addBoundary(topicIds: string[], title?: string): void
   removeBoundaryByTopic(topicId: string): void
   /** 修改外框标题（空字符串表示清除标题） */
   setBoundaryTitle(id: string, title: string): void
@@ -1513,7 +1534,7 @@ export const useStore = create<AppState>((set, get) => {
         else delete sheet.relationships
       }
       if (sheet.boundaries) {
-        const bs = sheet.boundaries.filter((b) => b.topicId !== id)
+        const bs = dropBoundaryRoots(sheet.boundaries, new Set([id]))
         if (bs.length) sheet.boundaries = bs
         else delete sheet.boundaries
       }
@@ -1559,7 +1580,7 @@ export const useStore = create<AppState>((set, get) => {
         else delete sheet.relationships
       }
       if (sheet.boundaries) {
-        const bs = sheet.boundaries.filter((b) => !removed.has(b.topicId))
+        const bs = dropBoundaryRoots(sheet.boundaries, removed)
         if (bs.length) sheet.boundaries = bs
         else delete sheet.boundaries
       }
@@ -1875,13 +1896,23 @@ export const useStore = create<AppState>((set, get) => {
       commit(doc)
     },
 
-    addBoundary(topicId, title) {
+    addBoundary(topicIds, title) {
       const doc = cloneDoc(get().doc)
       const sheet = getActiveSheet(doc)
-      if (!findTopic(sheet.root, topicId)) return
-      const existing = sheet.boundaries?.find((b) => b.topicId === topicId)
+      const ids = [...new Set(topicIds)].filter((id) => !!findTopic(sheet.root, id))
+      if (!ids.length) return
+      // 根节点集合完全相同的分组不重复添加
+      const existing = sheet.boundaries?.some((b) => {
+        const roots = boundaryRootIds(b)
+        return roots.length === ids.length && ids.every((id) => roots.includes(id))
+      })
       if (existing) return
-      const b = { id: uid(), topicId, ...(title && title.trim() ? { title: title.trim() } : {}) }
+      const b: Boundary = {
+        id: uid(),
+        topicId: ids[0],
+        ...(ids.length > 1 ? { topicIds: ids } : {}),
+        ...(title && title.trim() ? { title: title.trim() } : {}),
+      }
       sheet.boundaries = [...(sheet.boundaries || []), b]
       commit(doc)
     },
@@ -1890,7 +1921,7 @@ export const useStore = create<AppState>((set, get) => {
       const doc = cloneDoc(get().doc)
       const sheet = getActiveSheet(doc)
       if (!sheet.boundaries) return
-      const bs = sheet.boundaries.filter((b) => b.topicId !== topicId)
+      const bs = sheet.boundaries.filter((b) => !boundaryRootIds(b).includes(topicId))
       if (bs.length) sheet.boundaries = bs
       else delete sheet.boundaries
       commit(doc)

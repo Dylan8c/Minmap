@@ -1,9 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $pidToWait = __PID__
 $srcExe = '__SRC_EXE__'
-$srcDll = '__SRC_DLL__'
 $dstExe = '__DST_EXE__'
-$dstDll = '__DST_DLL__'
 $dstDir = '__DST_DIR__'
 $zip = '__ZIP__'
 $script = '__SCRIPT__'
@@ -42,7 +40,6 @@ try {
             Rename-Item -LiteralPath $dstDir -NewName $targetName -ErrorAction Stop
             $dstDir = $targetDir
             $dstExe = Join-Path $dstDir (Split-Path -Leaf $dstExe)
-            $dstDll = Join-Path $dstDir 'WebView2Loader.dll'
             break
           } catch {
             Start-Sleep -Milliseconds 300
@@ -55,9 +52,6 @@ try {
     Copy-Item -LiteralPath $dstExe -Destination $bak -Force
   }
   Copy-Item -LiteralPath $srcExe -Destination $dstExe -Force
-  if ($srcDll -and (Test-Path -LiteralPath $srcDll)) {
-    Copy-Item -LiteralPath $srcDll -Destination $dstDll -Force
-  }
   Start-Process -FilePath $dstExe -WorkingDirectory $dstDir
 } catch {
   try {

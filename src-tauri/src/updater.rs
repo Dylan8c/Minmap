@@ -1,6 +1,6 @@
 //! 便携版在线更新：读取 GitHub Releases Atom 源（不走 API，避免 60 次/小时的限流），
 //! 下载便携 zip，解压后通过临时脚本等待当前进程退出并替换应用文件，再重启应用。
-//! Windows 使用 PowerShell 替换 exe（更新包含 WebView2Loader.dll 时一并替换）；macOS 解压出新的 Minmap.app，
+//! Windows 使用 PowerShell 替换 exe；macOS 解压出新的 Minmap.app，
 //! 由 /bin/sh 脚本原子替换当前 .app 并重新打开。
 use serde::Serialize;
 #[cfg(any(windows, target_os = "macos"))]
@@ -1052,39 +1052,27 @@ fn now_ms() -> u128 {
         .unwrap_or(0)
 }
 
-/// 提取便携 zip 中的 Minmap.exe 与可选的 WebView2Loader.dll
+/// 提取便携 zip 中的 Minmap.exe
 #[cfg(windows)]
-fn extract_portable_zip(zip_path: &Path, out_dir: &Path) -> Result<(PathBuf, Option<PathBuf>), String> {
+fn extract_portable_zip(zip_path: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(out_dir).map_err(|e| format!("创建临时目录失败：{e}"))?;
     let file = File::open(zip_path).map_err(|e| format!("打开更新包失败：{e}"))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("更新包不是有效的 zip：{e}"))?;
     let mut exe_out: Option<PathBuf> = None;
-    let mut dll_out: Option<PathBuf> = None;
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
             .map_err(|e| format!("读取更新包条目失败：{e}"))?;
         let entry_name = entry.name().to_string();
         let base = entry_name.rsplit('/').next().unwrap_or("").to_lowercase();
-        let target = if base == "minmap.exe" {
-            Some(out_dir.join("Minmap.exe"))
-        } else if base == "webview2loader.dll" {
-            Some(out_dir.join("WebView2Loader.dll"))
-        } else {
-            None
-        };
-        if let Some(target) = target {
+        if base == "minmap.exe" {
+            let target = out_dir.join("Minmap.exe");
             let mut out = File::create(&target).map_err(|e| format!("释放更新文件失败：{e}"))?;
             copy(&mut entry, &mut out).map_err(|e| format!("写入更新文件失败：{e}"))?;
-            if base == "minmap.exe" {
-                exe_out = Some(target);
-            } else {
-                dll_out = Some(target);
-            }
+            exe_out = Some(target);
         }
     }
-    let exe = exe_out.ok_or_else(|| "更新包中未找到 Minmap.exe".to_string())?;
-    Ok((exe, dll_out))
+    exe_out.ok_or_else(|| "更新包中未找到 Minmap.exe".to_string())
 }
 
 #[cfg(windows)]
@@ -1106,20 +1094,15 @@ fn write_update_script(
     script_path: &Path,
     pid: u32,
     src_exe: &Path,
-    src_dll: Option<&Path>,
     dst_exe: &Path,
     dst_dir: &Path,
     zip_path: &Path,
 ) -> Result<(), String> {
-    let dst_dll = dst_dir.join("WebView2Loader.dll");
-    let src_dll_str = src_dll.map(ps_quote).unwrap_or_default();
     let work_dir = zip_path.parent().unwrap_or_else(|| Path::new(""));
     let script = include_str!("update_helper.ps1")
         .replace("__PID__", &pid.to_string())
         .replace("__SRC_EXE__", &ps_quote(src_exe))
-        .replace("__SRC_DLL__", &src_dll_str)
         .replace("__DST_EXE__", &ps_quote(dst_exe))
-        .replace("__DST_DLL__", &ps_quote(&dst_dll))
         .replace("__DST_DIR__", &ps_quote(dst_dir))
         .replace("__ZIP__", &ps_quote(zip_path))
         .replace("__SCRIPT__", &ps_quote(script_path))
@@ -1336,13 +1319,12 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
 
         #[cfg(windows)]
         {
-            let (src_exe, src_dll) = extract_portable_zip(&zip_path, &work_dir.join("new"))?;
+            let src_exe = extract_portable_zip(&zip_path, &work_dir.join("new"))?;
             let script_path = work_dir.join("apply-update.ps1");
             write_update_script(
                 &script_path,
                 std::process::id(),
                 &src_exe,
-                src_dll.as_deref(),
                 &dst_exe,
                 &dst_dir,
                 &zip_path,
@@ -1372,7 +1354,7 @@ pub fn install_update_impl(url: &str, version: &str) -> Result<(), String> {
         }
     })();
     // 准备阶段失败（下载/校验/解压/启动脚本失败）时立即清理临时目录；
-    // 成功时不能删除，因为已启动的更新脚本后续还要从该目录读取新 exe/dll，
+    // 成功时不能删除，因为已启动的更新脚本后续还要从该目录读取新 exe，
     // 脚本执行完会自动清理，异常残留则由下次启动时的 cleanup_stale_update_files 兜底。
     if result.is_err() {
         let _ = fs::remove_dir_all(&work_dir);
@@ -1454,7 +1436,6 @@ mod tests {
             &script,
             123,
             Path::new("C:/tmp/new/Minmap.exe"),
-            None,
             Path::new("C:/apps/Minmap-0.2.0-win-x64/Minmap.exe"),
             Path::new("C:/apps/Minmap-0.2.0-win-x64"),
             Path::new("C:/tmp/minmap-update/update.zip"),

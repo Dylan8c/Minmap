@@ -245,7 +245,7 @@ bash scripts/build-macos.sh
 #### 自动更新说明（macOS / Windows 差异）
 
 - 应用内「检查更新」与版本回退在 Windows 和 macOS 上均可用：下载对应平台的 `Minmap-*.zip` 与 `.sha256`，校验通过后由更新脚本替换并重启。
-- Windows 替换 `Minmap.exe`（更新包中若带 `WebView2Loader.dll` 会一并替换，兼容旧版 GNU 包）；macOS 则原子替换整个 `Minmap.app`（应用需放在「应用程序」等可写位置，不能直接从 DMG 卷更新）。
+- Windows 替换 `Minmap.exe`；macOS 则原子替换整个 `Minmap.app`（应用需放在「应用程序」等可写位置，不能直接从 DMG 卷更新）。
 - 未签名/未公证的 macOS 包被浏览器或系统加上隔离属性（quarantine）后，新版本替换完成首次打开仍可能需要用户手动放行；使用 Developer ID 签名并公证的包则可正常通过 Gatekeeper。
 - 菜单与快捷键已统一：macOS 界面文案中的 `Ctrl` 自动映射为 `⌘`，`Alt` 映射为 `⌥`，`Shift` 映射为 `⇧`；顶栏菜单、右键菜单与快捷键一览使用同一套平台映射。
 

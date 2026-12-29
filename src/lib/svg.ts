@@ -1,7 +1,7 @@
 import type { GraphLayout, NodeBox } from './layout'
 import type { NodeShape, Sheet, ThemePalette } from '../types'
 import { branchColor, boxFill, boxTextColor, contrastText, edgeGeometry, hexToRgba, subtreeBounds } from './render'
-import { boundaryRootIds } from './tree'
+import { groupRootIds } from './tree'
 
 const FONT_FAMILY = "'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif"
 const EMOJI_FAMILY = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif"
@@ -61,7 +61,7 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
 
   // 1. 外框（分组）
   for (const boundary of sheet?.boundaries || []) {
-    const roots = boundaryRootIds(boundary)
+    const roots = groupRootIds(boundary)
     const rootSet = new Set(roots)
     const rootBox = roots.map((id) => byId.get(id)).find(Boolean)
     if (!rootBox) continue
@@ -118,10 +118,11 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
 
   // 3. 概要括号
   for (const s of sheet?.summaries || []) {
-    const box = byId.get(s.topicId)
+    const roots = groupRootIds(s)
+    const box = roots.map((id) => byId.get(id)).find(Boolean)
     if (!box) continue
-    // 概要范围与画布一致：目标节点 + 全部可见子孙
-    const r = subtreeBounds(s.topicId, layout) || { x: box.x, y: box.y, w: box.w, h: box.h }
+    // 概要范围与画布一致：各根节点 + 全部可见子孙
+    const r = subtreeBounds(roots, layout) || { x: box.x, y: box.y, w: box.w, h: box.h }
     const color = branchColor(palette, box)
     const horizontal = layout.mode !== 'org'
     let d = ''

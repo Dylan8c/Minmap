@@ -1,7 +1,7 @@
 import type { GraphLayout, NodeBox } from './layout'
 import type { DropPosition, EdgeStyle, LayoutMode, NodeShape, Relationship, Sheet, ThemePalette, Topic } from '../types'
 import { getImage } from './images'
-import { boundaryRootIds } from './tree'
+import { groupRootIds } from './tree'
 
 export interface Viewport {
   x: number
@@ -562,7 +562,7 @@ function drawBoundaries(ctx: CanvasRenderingContext2D, layout: GraphLayout, pale
     parentOf.set(b.topic.id, b.parentId)
   }
   for (const boundary of sheet.boundaries) {
-    const roots = boundaryRootIds(boundary)
+    const roots = groupRootIds(boundary)
     const rootSet = new Set(roots)
     const rootBox = roots.map((id) => byId.get(id)).find(Boolean)
     if (!rootBox) continue
@@ -617,13 +617,14 @@ function drawBoundaries(ctx: CanvasRenderingContext2D, layout: GraphLayout, pale
   }
 }
 
-/** 计算某节点及其全部可见子孙的包围盒（世界坐标），概要 / 外框共用 */
+/** 计算一个或多个节点及其全部可见子孙的联合包围盒（世界坐标），概要 / 外框共用 */
 export function subtreeBounds(
-  topicId: string,
+  topicId: string | string[],
   layout: GraphLayout,
 ): { x: number; y: number; w: number; h: number } | null {
   const parentOf = new Map<string, string | null>()
   for (const b of layout.boxes) parentOf.set(b.topic.id, b.parentId)
+  const roots = Array.isArray(topicId) ? new Set(topicId) : null
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity
@@ -633,7 +634,7 @@ export function subtreeBounds(
     let cur: string | null = b.topic.id
     let guard = 0
     while (cur && guard++ < 5000) {
-      if (cur === topicId) {
+      if (roots ? roots.has(cur) : cur === topicId) {
         found = true
         minX = Math.min(minX, b.x)
         minY = Math.min(minY, b.y)
@@ -652,10 +653,11 @@ function drawSummaries(ctx: CanvasRenderingContext2D, layout: GraphLayout, palet
   const byId = new Map<string, NodeBox>()
   for (const b of layout.boxes) byId.set(b.topic.id, b)
   for (const s of sheet.summaries) {
-    const box = byId.get(s.topicId)
+    const roots = groupRootIds(s)
+    const box = roots.map((id) => byId.get(id)).find(Boolean)
     if (!box) continue
-    // 概要范围：目标节点 + 全部可见子孙，与外框一致
-    const r = subtreeBounds(s.topicId, layout) || { x: box.x, y: box.y, w: box.w, h: box.h }
+    // 概要范围：各根节点 + 全部可见子孙，与外框一致
+    const r = subtreeBounds(roots, layout) || { x: box.x, y: box.y, w: box.w, h: box.h }
     const color = branchColor(palette, box)
     const title = s.title || '概要'
     ctx.save()

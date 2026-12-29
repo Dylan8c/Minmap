@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import type { DropPosition, Topic } from '../types'
 import { useStore } from '../store'
-import { boundaryRootIds, getActiveSheet, findTopic, isDescendant } from '../lib/tree'
+import { groupRootIds, getActiveSheet, findTopic, isDescendant } from '../lib/tree'
 import { THEMES } from '../lib/themes'
 import { shortcutLabel } from '../lib/platform'
 import { computeSheetLayout, type NodeBox } from '../lib/layout'
@@ -727,9 +727,10 @@ export default function MindMap() {
     const byId = new Map<string, NodeBox>()
     for (const b of layout.boxes) byId.set(b.topic.id, b)
     for (const s of cur.summaries) {
-      const box = byId.get(s.topicId)
+      const roots = groupRootIds(s)
+      const box = roots.map((id) => byId.get(id)).find(Boolean)
       if (!box) continue
-      const r = subtreeBounds(s.topicId, layout) || { x: box.x, y: box.y, w: box.w, h: box.h }
+      const r = subtreeBounds(roots, layout) || { x: box.x, y: box.y, w: box.w, h: box.h }
       const title = s.title || '概要'
       const w = Math.max(46, title.length * 11 + 14)
       let lx: number
@@ -1398,15 +1399,15 @@ export default function MindMap() {
     const curSheet = sheetRef.current
     let item =
       kind === 'summary'
-        ? curSheet.summaries?.find((s) => s.topicId === topicId)
-        : curSheet.boundaries?.find((b) => boundaryRootIds(b).includes(topicId))
+        ? curSheet.summaries?.find((s) => groupRootIds(s).includes(topicId))
+        : curSheet.boundaries?.find((b) => groupRootIds(b).includes(topicId))
     if (!item) {
       // 刚添加的概要 / 外框可能还没随渲染同步到 sheetRef，回退到最新 store 状态
       const latest = getActiveSheet(useStore.getState().doc)
       item =
         kind === 'summary'
-          ? latest.summaries?.find((s) => s.topicId === topicId)
-          : latest.boundaries?.find((b) => boundaryRootIds(b).includes(topicId))
+          ? latest.summaries?.find((s) => groupRootIds(s).includes(topicId))
+          : latest.boundaries?.find((b) => groupRootIds(b).includes(topicId))
     }
     if (!item) return
     const box = layoutRef.current.boxes.find((b) => b.topic.id === topicId)
@@ -1431,14 +1432,14 @@ export default function MindMap() {
   const editingBox = editing ? layout.boxes.find((b) => b.topic.id === editing.id) : undefined
   const ctxTopic = ctxMenu?.topicId ? findTopic(sheet.root, ctxMenu.topicId) : null
   const isRootTopic = !!ctxTopic && ctxTopic.id === sheet.root.id
-  const hasBoundary = !!ctxTopic && !!sheet.boundaries?.some((b) => boundaryRootIds(b).includes(ctxTopic.id))
-  /** 多选时右键任一选中节点，外框作用于全部选中节点；否则仅当前节点 */
-  const boundaryTargets = ctxTopic
+  const hasBoundary = !!ctxTopic && !!sheet.boundaries?.some((b) => groupRootIds(b).includes(ctxTopic.id))
+  /** 多选时右键任一选中节点，外框 / 概要用全部选中节点；否则仅当前节点 */
+  const groupTargets = ctxTopic
     ? selectedIds.length > 1 && selectedIds.includes(ctxTopic.id)
       ? [ctxTopic.id, ...selectedIds.filter((id) => id !== ctxTopic.id)]
       : [ctxTopic.id]
     : []
-  const hasSummary = !!ctxTopic && !!sheet.summaries?.some((s) => s.topicId === ctxTopic.id)
+  const hasSummary = !!ctxTopic && !!sheet.summaries?.some((s) => groupRootIds(s).includes(ctxTopic.id))
   const hasOffset = !!ctxTopic && ((ctxTopic.offsetX || 0) !== 0 || (ctxTopic.offsetY || 0) !== 0)
 
   const closeMenu = () => setCtxMenu(null)
@@ -1899,14 +1900,14 @@ export default function MindMap() {
                 onClick={() => {
                   closeMenu()
                   if (hasBoundary) useStore.getState().removeBoundaryByTopic(ctxTopic.id)
-                  else useStore.getState().addBoundary(boundaryTargets)
+                  else useStore.getState().addBoundary(groupTargets)
                 }}
               >
                 <span>
                   {hasBoundary
                     ? '移除外框'
-                    : boundaryTargets.length > 1
-                      ? `添加外框（分组 ${boundaryTargets.length} 个节点）`
+                    : groupTargets.length > 1
+                      ? `添加外框（分组 ${groupTargets.length} 个节点）`
                       : '添加外框（分组）'}
                 </span>
               </button>
@@ -1916,13 +1917,19 @@ export default function MindMap() {
                   closeMenu()
                   if (hasSummary) useStore.getState().removeSummaryByTopic(ctxTopic.id)
                   else {
-                    useStore.getState().addSummary(ctxTopic.id, '')
+                    useStore.getState().addSummary(groupTargets, '')
                     // 添加后直接进入文字编辑，不用再右键一次
                     setTimeout(() => openLabelEdit('summary', ctxTopic.id), 0)
                   }
                 }}
               >
-                <span>{hasSummary ? '移除概要' : '添加概要'}</span>
+                <span>
+                  {hasSummary
+                    ? '移除概要'
+                    : groupTargets.length > 1
+                      ? `添加概要（${groupTargets.length} 个节点）`
+                      : '添加概要'}
+                </span>
               </button>
               {hasSummary && (
                 <button

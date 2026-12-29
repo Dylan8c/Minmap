@@ -10,6 +10,7 @@ import type {
   RecentItem,
   Sheet,
   SnapshotMeta,
+  Summary,
   ThemeName,
   Topic,
   TopicAttachment,
@@ -19,7 +20,7 @@ import type {
   XmindOpenResult,
 } from './types'
 import {
-  boundaryRootIds,
+  groupRootIds,
   cleanStyle,
   cloneDoc,
   createBlankDoc,
@@ -45,21 +46,21 @@ const AUTOSAVE_INTERVAL = 45000
 /** 自动历史快照最短间隔：文档有变化时最多每分钟生成一份本地快照 */
 const SNAPSHOT_INTERVAL = 60000
 
-/** 从外框根节点列表中剔除被删除的节点，无剩余根节点的分组一并移除 */
-function dropBoundaryRoots(bs: Boundary[], removed: Set<string>): Boundary[] {
-  const out: Boundary[] = []
-  for (const b of bs) {
-    const roots = boundaryRootIds(b)
+/** 从外框 / 概要的根节点列表中剔除被删除的节点，无剩余根节点时一并移除 */
+function dropGroupRoots<T extends { topicId: string; topicIds?: string[] }>(list: T[], removed: Set<string>): T[] {
+  const out: T[] = []
+  for (const item of list) {
+    const roots = groupRootIds(item)
     const kept = roots.filter((id) => !removed.has(id))
     if (!kept.length) continue
     if (kept.length === roots.length) {
-      out.push(b)
+      out.push(item)
       continue
     }
-    const next: Boundary = { ...b, topicId: kept[0] }
+    const next: { topicId: string; topicIds?: string[] } = { ...item, topicId: kept[0] }
     if (kept.length > 1) next.topicIds = kept
     else delete next.topicIds
-    out.push(next)
+    out.push(next as T)
   }
   return out
 }
@@ -127,13 +128,33 @@ function normalizeDoc(doc: MapDoc): MapDoc {
       if (Array.isArray(s.boundaries)) {
         const bs = s.boundaries
           .filter((b) => b && b.id && b.topicId)
-          .map((b) => ({ id: b.id, topicId: b.topicId, ...(b.title && b.title.trim() ? { title: b.title.trim() } : {}) }))
+          .map((b) => {
+            const ids = Array.isArray(b.topicIds)
+              ? b.topicIds.filter((id): id is string => typeof id === 'string' && !!id)
+              : []
+            return {
+              id: b.id,
+              topicId: b.topicId,
+              ...(ids.length > 1 ? { topicIds: ids } : {}),
+              ...(b.title && b.title.trim() ? { title: b.title.trim() } : {}),
+            }
+          })
         if (bs.length) clean.boundaries = bs
       }
       if (Array.isArray(s.summaries)) {
         const ss = s.summaries
           .filter((x) => x && x.id && x.topicId)
-          .map((x) => ({ id: x.id, topicId: x.topicId, ...(x.title && x.title.trim() ? { title: x.title.trim() } : {}) }))
+          .map((x) => {
+            const ids = Array.isArray(x.topicIds)
+              ? x.topicIds.filter((id): id is string => typeof id === 'string' && !!id)
+              : []
+            return {
+              id: x.id,
+              topicId: x.topicId,
+              ...(ids.length > 1 ? { topicIds: ids } : {}),
+              ...(x.title && x.title.trim() ? { title: x.title.trim() } : {}),
+            }
+          })
         if (ss.length) clean.summaries = ss
       }
       return clean
@@ -391,7 +412,7 @@ interface AppState {
   removeBoundaryByTopic(topicId: string): void
   /** 修改外框标题（空字符串表示清除标题） */
   setBoundaryTitle(id: string, title: string): void
-  addSummary(topicId: string, title?: string): void
+  addSummary(topicIds: string[], title?: string): void
   removeSummaryByTopic(topicId: string): void
   /** 修改概要文字（空字符串表示恢复默认「概要」） */
   setSummaryTitle(id: string, title: string): void
@@ -1534,12 +1555,12 @@ export const useStore = create<AppState>((set, get) => {
         else delete sheet.relationships
       }
       if (sheet.boundaries) {
-        const bs = dropBoundaryRoots(sheet.boundaries, new Set([id]))
+        const bs = dropGroupRoots(sheet.boundaries, new Set([id]))
         if (bs.length) sheet.boundaries = bs
         else delete sheet.boundaries
       }
       if (sheet.summaries) {
-        const ss = sheet.summaries.filter((x) => x.topicId !== id)
+        const ss = dropGroupRoots(sheet.summaries, new Set([id]))
         if (ss.length) sheet.summaries = ss
         else delete sheet.summaries
       }
@@ -1580,12 +1601,12 @@ export const useStore = create<AppState>((set, get) => {
         else delete sheet.relationships
       }
       if (sheet.boundaries) {
-        const bs = dropBoundaryRoots(sheet.boundaries, removed)
+        const bs = dropGroupRoots(sheet.boundaries, removed)
         if (bs.length) sheet.boundaries = bs
         else delete sheet.boundaries
       }
       if (sheet.summaries) {
-        const ss = sheet.summaries.filter((x) => !removed.has(x.topicId))
+        const ss = dropGroupRoots(sheet.summaries, removed)
         if (ss.length) sheet.summaries = ss
         else delete sheet.summaries
       }
@@ -1903,7 +1924,7 @@ export const useStore = create<AppState>((set, get) => {
       if (!ids.length) return
       // 根节点集合完全相同的分组不重复添加
       const existing = sheet.boundaries?.some((b) => {
-        const roots = boundaryRootIds(b)
+        const roots = groupRootIds(b)
         return roots.length === ids.length && ids.every((id) => roots.includes(id))
       })
       if (existing) return
@@ -1921,7 +1942,7 @@ export const useStore = create<AppState>((set, get) => {
       const doc = cloneDoc(get().doc)
       const sheet = getActiveSheet(doc)
       if (!sheet.boundaries) return
-      const bs = sheet.boundaries.filter((b) => !boundaryRootIds(b).includes(topicId))
+      const bs = sheet.boundaries.filter((b) => !groupRootIds(b).includes(topicId))
       if (bs.length) sheet.boundaries = bs
       else delete sheet.boundaries
       commit(doc)
@@ -1949,12 +1970,23 @@ export const useStore = create<AppState>((set, get) => {
       commit(doc)
     },
 
-    addSummary(topicId, title) {
+    addSummary(topicIds, title) {
       const doc = cloneDoc(get().doc)
       const sheet = getActiveSheet(doc)
-      if (!findTopic(sheet.root, topicId)) return
-      if (sheet.summaries?.some((s) => s.topicId === topicId)) return
-      const s = { id: uid(), topicId, ...(title && title.trim() ? { title: title.trim() } : { title: '概要' }) }
+      const ids = [...new Set(topicIds)].filter((id) => !!findTopic(sheet.root, id))
+      if (!ids.length) return
+      // 根节点集合完全相同的概要分组不重复添加
+      const existing = sheet.summaries?.some((s) => {
+        const roots = groupRootIds(s)
+        return roots.length === ids.length && ids.every((id) => roots.includes(id))
+      })
+      if (existing) return
+      const s: Summary = {
+        id: uid(),
+        topicId: ids[0],
+        ...(ids.length > 1 ? { topicIds: ids } : {}),
+        title: title && title.trim() ? title.trim() : '概要',
+      }
       sheet.summaries = [...(sheet.summaries || []), s]
       commit(doc)
     },
@@ -1963,7 +1995,7 @@ export const useStore = create<AppState>((set, get) => {
       const doc = cloneDoc(get().doc)
       const sheet = getActiveSheet(doc)
       if (!sheet.summaries) return
-      const ss = sheet.summaries.filter((s) => s.topicId !== topicId)
+      const ss = sheet.summaries.filter((s) => !groupRootIds(s).includes(topicId))
       if (ss.length) sheet.summaries = ss
       else delete sheet.summaries
       commit(doc)

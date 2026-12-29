@@ -133,6 +133,9 @@ pub struct Boundary {
 pub struct Summary {
     pub id: String,
     pub topic_id: String,
+    /// 多选概要时包含的全部根节点 id（topic_id 为其中第一个）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic_ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
 }

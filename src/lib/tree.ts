@@ -58,9 +58,9 @@ export function isDescendant(ancestor: Topic, id: string): boolean {
   return false
 }
 
-/** 外框包含的根节点 id 列表（兼容旧版仅 topicId 的单节点外框） */
-export function boundaryRootIds(b: { topicId: string; topicIds?: string[] }): string[] {
-  return b.topicIds?.length ? b.topicIds : [b.topicId]
+/** 外框 / 概要包含的根节点 id 列表（兼容旧版仅 topicId 的单节点数据） */
+export function groupRootIds(g: { topicId: string; topicIds?: string[] }): string[] {
+  return g.topicIds?.length ? g.topicIds : [g.topicId]
 }
 
 export function countTopics(topic: Topic): number {

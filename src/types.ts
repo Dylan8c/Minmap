@@ -103,6 +103,8 @@ export interface Boundary {
 export interface Summary {
   id: string
   topicId: string
+  /** 多选概要时包含的全部根节点 id（topicId 为其中第一个） */
+  topicIds?: string[]
   title?: string
 }
 

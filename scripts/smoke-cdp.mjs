@@ -767,7 +767,7 @@ async function main() {
       // 4) 关系线 / 外框 / 概要
       s().addRelationship(child.id, child2.id, '关联');
       s().addBoundary(child.id, '分组');
-      s().addSummary(child.id, '总结');
+      s().addSummary([child.id], '总结');
       await wait(220);
       const sh2 = s().doc.sheets.find(x => x.id === s().doc.activeSheetId);
       const decorOk = (sh2.relationships || []).length === 1 && (sh2.boundaries || []).length === 1 && (sh2.summaries || []).length === 1;

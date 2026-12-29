@@ -220,12 +220,12 @@ npm run release  # 构建 Release 并打包便携版
 
 `npm run release` 调用 [scripts/build.ps1](scripts/build.ps1)，产物输出到 `release/`：
 
-- `Minmap-win-x64/`（`Minmap.exe` + `WebView2Loader.dll`）
+- `Minmap-win-x64/`（`Minmap.exe`；本地 MinGW 构建时还会包含 `WebView2Loader.dll`）
 - `Minmap-win-x64.zip`（及同名 `.sha256` 校验文件，上传 Release 时两者都要带上）
 
-> 脚本默认使用项目内 `.toolchain` 下的 MinGW 工具链；使用 MSVC 工具链时可直接运行 `npx tauri build`。
+> 脚本默认使用项目内 `.toolchain` 下的 MinGW 工具链；GNU 工具链构建的 `Minmap.exe` 依赖同目录的 `WebView2Loader.dll`，本地分发时请一并携带。
 >
-> GNU 工具链构建的 `Minmap.exe` 依赖同目录的 `WebView2Loader.dll`，分发时请一并携带。
+> 正式发布推荐使用 GitHub Actions 的 [Windows Release](.github/workflows/windows-release.yml) 工作流：在 `windows-latest` 上用 MSVC 工具链构建，WebView2Loader 会被静态链接进可执行文件，产物只有 `Minmap-win-x64.zip`（内含单个 `Minmap.exe`）和 `.sha256`。在 Actions 页面下载 Artifact 后，把这两个文件上传到 GitHub Release 即可（推送 `v*` tag 或手动触发均可）。
 
 ### macOS（Apple Silicon）
 
@@ -245,7 +245,7 @@ bash scripts/build-macos.sh
 #### 自动更新说明（macOS / Windows 差异）
 
 - 应用内「检查更新」与版本回退在 Windows 和 macOS 上均可用：下载对应平台的 `Minmap-*.zip` 与 `.sha256`，校验通过后由更新脚本替换并重启。
-- Windows 替换 `Minmap.exe` / `WebView2Loader.dll`；macOS 则原子替换整个 `Minmap.app`（应用需放在「应用程序」等可写位置，不能直接从 DMG 卷更新）。
+- Windows 替换 `Minmap.exe`（更新包中若带 `WebView2Loader.dll` 会一并替换，兼容旧版 GNU 包）；macOS 则原子替换整个 `Minmap.app`（应用需放在「应用程序」等可写位置，不能直接从 DMG 卷更新）。
 - 未签名/未公证的 macOS 包被浏览器或系统加上隔离属性（quarantine）后，新版本替换完成首次打开仍可能需要用户手动放行；使用 Developer ID 签名并公证的包则可正常通过 Gatekeeper。
 - 菜单与快捷键已统一：macOS 界面文案中的 `Ctrl` 自动映射为 `⌘`，`Alt` 映射为 `⌥`，`Shift` 映射为 `⇧`；顶栏菜单、右键菜单与快捷键一览使用同一套平台映射。
 

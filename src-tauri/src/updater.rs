@@ -1,6 +1,6 @@
 //! 便携版在线更新：读取 GitHub Releases Atom 源（不走 API，避免 60 次/小时的限流），
 //! 下载便携 zip，解压后通过临时脚本等待当前进程退出并替换应用文件，再重启应用。
-//! Windows 使用 PowerShell 替换 exe / WebView2Loader.dll；macOS 解压出新的 Minmap.app，
+//! Windows 使用 PowerShell 替换 exe（更新包含 WebView2Loader.dll 时一并替换）；macOS 解压出新的 Minmap.app，
 //! 由 /bin/sh 脚本原子替换当前 .app 并重新打开。
 use serde::Serialize;
 #[cfg(any(windows, target_os = "macos"))]

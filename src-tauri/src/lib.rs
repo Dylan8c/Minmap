@@ -356,7 +356,9 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// 旧版本应用标识符；首次启动新版时自动迁移本地数据到 com.minmap.desktop
+/// 上一版应用标识符；首次启动新版时自动迁移本地数据到 com.minmap
+const PREVIOUS_APP_IDENTIFIER: &str = "com.minmap.desktop";
+/// 更早版本应用标识符；首次启动新版时自动迁移本地数据到 com.minmap
 const LEGACY_APP_IDENTIFIER: &str = "com.xmindeditor.desktop";
 
 fn migrate_legacy_data_dir(new_dir: &Path, old_dir: &Path) {
@@ -776,13 +778,15 @@ pub fn run() {
                         base.clone()
                     };
                     if let Some(root) = base.parent() {
-                        let old_base = root.join(LEGACY_APP_IDENTIFIER);
-                        let old_dir = if cfg!(debug_assertions) {
-                            old_base.join("debug")
-                        } else {
-                            old_base
-                        };
-                        migrate_legacy_data_dir(&new_dir, &old_dir);
+                        for old_id in [PREVIOUS_APP_IDENTIFIER, LEGACY_APP_IDENTIFIER] {
+                            let old_base = root.join(old_id);
+                            let old_dir = if cfg!(debug_assertions) {
+                                old_base.join("debug")
+                            } else {
+                                old_base
+                            };
+                            migrate_legacy_data_dir(&new_dir, &old_dir);
+                        }
                     }
                     new_dir
                 }

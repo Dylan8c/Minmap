@@ -214,15 +214,18 @@ pub fn data_dir() -> Option<PathBuf> {
             root
         }
     };
-    let current = with_debug(base_root.join("com.minmap.desktop"));
-    let legacy = with_debug(base_root.join("com.xmindeditor.desktop"));
-    // 兼容尚未迁移的旧版数据目录
-    // 兼容旧版标识符目录：新版目录尚未创建时回退读取旧版目录
-    Some(if current.exists() || !legacy.exists() {
-        current
-    } else {
-        legacy
-    })
+    let current = with_debug(base_root.join("com.minmap"));
+    if current.exists() {
+        return Some(current);
+    }
+    // 兼容尚未迁移的旧版数据目录：依次回退 com.minmap.desktop 与旧项目名目录
+    for old_id in ["com.minmap.desktop", "com.xmindeditor.desktop"] {
+        let old_dir = with_debug(base_root.join(old_id));
+        if old_dir.exists() {
+            return Some(old_dir);
+        }
+    }
+    Some(current)
 }
 
 // ---------------- 应用侧回环桥接（写操作实时进入当前文档） ----------------

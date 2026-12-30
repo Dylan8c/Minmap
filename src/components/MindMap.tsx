@@ -22,6 +22,7 @@ import {
   taskProgressTextRect,
   resizeHandleRect,
   subtreeBounds,
+  imageBoxRect,
 } from '../lib/render'
 import { exportDoc, type ExportKind } from '../lib/exporters'
 import { renderNoteHtml } from '../lib/richtext'
@@ -154,6 +155,10 @@ export default function MindMap() {
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   const [minimapOpen, setMinimapOpen] = useState(false)
   const [outlineOpen, setOutlineOpen] = useState(false)
+  // 节点图片异步加载完成后触发重绘与自适应布局
+  const [imgNonce, setImgNonce] = useState(0)
+  // 双击或右键查看大图弹层
+  const [imagePreview, setImagePreview] = useState<{ topicId: string; title: string; src: string } | null>(null)
   const layout = useMemo(
     () =>
       computeSheetLayout(sheet, {
@@ -161,7 +166,7 @@ export default function MindMap() {
         ...(liveResize ? { widthOverride: { [liveResize.id]: liveResize.w } } : {}),
         ...(freeDrag ? { dragMove: freeDrag } : {}),
       }),
-    [sheet, sheet.root, sheet.structure, sheet.fontFamily, liveResize, freeDrag],
+    [sheet, sheet.root, sheet.structure, sheet.fontFamily, liveResize, freeDrag, imgNonce],
   )
   const layoutRef = useRef(layout)
   layoutRef.current = layout
@@ -237,8 +242,6 @@ export default function MindMap() {
   // 导出菜单
   const [exportOpen, setExportOpen] = useState(false)
   const exportRef = useRef<HTMLDivElement>(null)
-  // 节点图片异步加载完成后触发重绘
-  const [imgNonce, setImgNonce] = useState(0)
 
   useEffect(() => onImageLoaded(() => setImgNonce((n) => n + 1)), [])
 
@@ -565,6 +568,10 @@ export default function MindMap() {
           findInputRef.current?.select()
         })
       } else if (e.key === 'Escape') {
+        if (imagePreview) {
+          setImagePreview(null)
+          return
+        }
         if (findOpen) closeFind()
         if (relationFrom) setRelationFrom(null)
         if (ctxMenu) setCtxMenu(null)
@@ -573,7 +580,20 @@ export default function MindMap() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [findOpen, relationFrom, ctxMenu, closeFind, focusMode, toggleFocusMode])
+  }, [imagePreview, findOpen, relationFrom, ctxMenu, closeFind, focusMode, toggleFocusMode])
+
+  // 图片编辑窗打开时，节点图片被粘贴/拖入/撤销等替换或移除后同步更新
+  useEffect(() => {
+    if (!imagePreview) return
+    const topic = findTopic(getActiveSheet(doc).root, imagePreview.topicId)
+    if (!topic?.image?.src) {
+      setImagePreview(null)
+      return
+    }
+    if (topic.image.src !== imagePreview.src || topic.title !== imagePreview.title) {
+      setImagePreview({ topicId: topic.id, title: topic.title, src: topic.image.src })
+    }
+  }, [doc, imagePreview])
 
   // 右键菜单点击外部 / Escape 关闭
   useEffect(() => {
@@ -632,9 +652,9 @@ export default function MindMap() {
     clientX: number,
     clientY: number,
     ignoreId?: string,
-  ): { box: NodeBox | null; toggle: NodeBox | null; link: boolean; note: boolean; task: boolean; resize: NodeBox | null } => {
+  ): { box: NodeBox | null; toggle: NodeBox | null; link: boolean; note: boolean; task: boolean; image: boolean; resize: NodeBox | null } => {
     const canvas = canvasRef.current
-    if (!canvas) return { box: null, toggle: null, link: false, note: false, task: false, resize: null }
+    if (!canvas) return { box: null, toggle: null, link: false, note: false, task: false, image: false, resize: null }
     const rect = canvas.getBoundingClientRect()
     const t = transformRef.current
     const wx = (clientX - rect.left - t.x) / t.k
@@ -648,7 +668,7 @@ export default function MindMap() {
       if (!b.hasChildren) continue
       const p = togglePosition(b, mode)
       if (Math.hypot(wx - p.x, wy - p.y) <= TOGGLE_RADIUS + 3 / t.k) {
-        return { box: b, toggle: b, link: false, note: false, task: false, resize: null }
+        return { box: b, toggle: b, link: false, note: false, task: false, image: false, resize: null }
       }
     }
     // 选中节点的宽度手柄（拖动改变换行宽度）
@@ -657,7 +677,7 @@ export default function MindMap() {
       const hr = resizeHandleRect(selectedBox)
       const pad = 3 / t.k
       if (wx >= hr.x - pad && wx <= hr.x + hr.w + pad && wy >= hr.y - pad && wy <= hr.y + hr.h + pad) {
-        return { box: selectedBox, toggle: null, link: false, note: false, task: false, resize: selectedBox }
+        return { box: selectedBox, toggle: null, link: false, note: false, task: false, image: false, resize: selectedBox }
       }
     }
     for (let i = boxes.length - 1; i >= 0; i--) {
@@ -667,6 +687,7 @@ export default function MindMap() {
         let link = false
         let note = false
         let task = false
+        let image = false
         if (b.topic.href) {
           const c = linkBadgeCenter(b)
           link = Math.hypot(wx - c.x, wy - c.y) <= LINK_BADGE_RADIUS + 2 / t.k
@@ -680,10 +701,14 @@ export default function MindMap() {
           const pad = 3 / t.k
           task = wx >= tr.x - pad && wx <= tr.x + tr.w + pad && wy >= tr.y - pad && wy <= tr.y + tr.h + pad
         }
-        return { box: b, toggle: null, link, note, task, resize: null }
+        const ir = imageBoxRect(b)
+        if (ir) {
+          image = wx >= ir.x && wx <= ir.x + ir.w && wy >= ir.y && wy <= ir.y + ir.h
+        }
+        return { box: b, toggle: null, link, note, task, image, resize: null }
       }
     }
-    return { box: null, toggle: null, link: false, note: false, task: false, resize: null }
+    return { box: null, toggle: null, link: false, note: false, task: false, image: false, resize: null }
   }
 
   // 命中关系线（返回关系 id 及屏幕坐标）
@@ -1066,7 +1091,7 @@ export default function MindMap() {
       const canvas = canvasRef.current
       if (canvas) {
         const h = hitTest(e.clientX, e.clientY)
-        canvas.style.cursor = h.resize ? 'ew-resize' : ''
+        canvas.style.cursor = h.resize ? 'ew-resize' : h.image ? 'zoom-in' : ''
         const nextHint = h.resize ? h.resize.topic.id : null
         if (nextHint !== resizeHintId) setResizeHintId(nextHint)
       }
@@ -1288,6 +1313,14 @@ export default function MindMap() {
       }
       if (hit.note && hit.box.topic.note) {
         useStore.getState().requestMetaEdit(hit.box.topic.id)
+        return
+      }
+      if (hit.image && hit.box.topic.image?.src) {
+        setImagePreview({
+          topicId: hit.box.topic.id,
+          title: hit.box.topic.title,
+          src: hit.box.topic.image.src,
+        })
         return
       }
       beginInlineEdit(hit.box.topic)
@@ -1852,6 +1885,20 @@ export default function MindMap() {
               >
                 <span>{t('备注 / 链接 / 标签…', 'Note / Link / Labels…')}</span>
               </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const image = ctxTopic.image
+                  closeMenu()
+                  if (image) {
+                    setImagePreview({ topicId: ctxTopic.id, title: ctxTopic.title, src: image.src })
+                  } else {
+                    void useStore.getState().insertImageFromDialog(ctxTopic.id)
+                  }
+                }}
+              >
+                <span>{ctxTopic.image ? t('图片编辑', 'Image editor') : t('插入图片…', 'Insert image…')}</span>
+              </button>
               {ctxTopic.href && (
                 <button
                   className="ctx-item"
@@ -2157,6 +2204,116 @@ export default function MindMap() {
           )}
         </div>
       </div>
+
+      {imagePreview && (
+        <div
+          className="image-lightbox-mask"
+          role="dialog"
+          aria-modal="true"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setImagePreview(null)
+          }}
+        >
+          <div className="image-lightbox" onMouseDown={(e) => e.stopPropagation()}>
+            <div className="image-lightbox-head">
+              <span className="image-lightbox-title" title={imagePreview.title}>
+                {imagePreview.title || t('节点图片', 'Topic image')}
+              </span>
+              <div className="image-lightbox-actions">
+                <div className="image-lightbox-sizes">
+                  {[
+                    { label: t('小', 'S'), w: 120 },
+                    { label: t('中', 'M'), w: 200 },
+                    { label: t('大', 'L'), w: 300 },
+                  ].map((preset) => {
+                    const curImage = findTopic(sheet.root, imagePreview.topicId)?.image
+                    return (
+                      <button
+                        key={preset.w}
+                        type="button"
+                        className={`meta-size-chip${Math.abs((curImage?.width || 0) - preset.w) <= 15 ? ' on' : ''}`}
+                        onClick={() => {
+                          const image = findTopic(getActiveSheet(useStore.getState().doc).root, imagePreview.topicId)?.image
+                          if (!image?.src) return
+                          const curW = image.width || 180
+                          const curH = image.height || 120
+                          const ratio = curW > 0 && curH > 0 ? curW / curH : 1.5
+                          let width = Math.max(80, Math.min(360, preset.w))
+                          let height = width / ratio
+                          // 高度超限时按原始比例回算宽度，避免竖图被压成宽扁形
+                          if (height > 320) {
+                            height = 320
+                            width = Math.max(48, height * ratio)
+                          }
+                          if (height < 48) {
+                            height = 48
+                            width = Math.max(48, height * ratio)
+                          }
+                          useStore.getState().setTopicImage(imagePreview.topicId, {
+                            ...image,
+                            width: Math.round(width),
+                            height: Math.round(height),
+                          })
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    )
+                  })}
+                </div>
+                <button
+                  className="link-btn"
+                  onClick={async () => {
+                    const ok = await useStore.getState().insertImageFromDialog(imagePreview.topicId)
+                    if (ok) {
+                      const updated = findTopic(getActiveSheet(useStore.getState().doc).root, imagePreview.topicId)
+                      if (updated?.image?.src) {
+                        setImagePreview({ topicId: updated.id, title: updated.title, src: updated.image.src })
+                      }
+                    }
+                  }}
+                >
+                  {t('更换图片', 'Replace')}
+                </button>
+                <button
+                  className="link-btn"
+                  onClick={async () => {
+                    const m = /^data:image\/([a-z0-9+.-]+);base64,(.+)$/i.exec(imagePreview.src)
+                    if (!m) return
+                    const rawExt = m[1].toLowerCase()
+                    const ext = rawExt === 'jpeg' ? 'jpg' : rawExt.replace(/[^a-z0-9]/g, '') || 'png'
+                    const safeName = (imagePreview.title || 'image').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) || 'image'
+                    const res = await window.api.exportFile({
+                      base64: m[2],
+                      name: safeName,
+                      ext,
+                      filterLabel: t('图片文件', 'Image file'),
+                    })
+                    if (!res.ok && !res.canceled) window.alert(res.error || t('保存图片失败', 'Failed to save image'))
+                  }}
+                >
+                  {t('另存为', 'Save as')}
+                </button>
+                <button
+                  className="link-btn danger"
+                  onClick={() => {
+                    useStore.getState().setTopicImage(imagePreview.topicId, null)
+                    setImagePreview(null)
+                  }}
+                >
+                  {t('移除', 'Remove')}
+                </button>
+                <button className="meta-close" onClick={() => setImagePreview(null)} title={t('关闭（Esc）', 'Close (Esc)')}>
+                  <Icon name="close" size={13} />
+                </button>
+              </div>
+            </div>
+            <div className="image-lightbox-body">
+              <img src={imagePreview.src} alt={imagePreview.title || t('节点图片', 'Topic image')} />
+            </div>
+          </div>
+        </div>
+      )}
 
       {dragId && (
         <div className="drag-tip">

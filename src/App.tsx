@@ -4,6 +4,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useStore } from './store'
 import { bytesToBase64 } from './lib/pdf'
+import { isImageFilePath } from './lib/images'
 import type { ReleaseInfo, UpdateInfo, VersionList } from './types'
 import Sidebar from './components/Sidebar'
 import Editor from './components/Editor'
@@ -36,7 +37,7 @@ const SHORTCUT_GROUPS: { title: string; titleEn: string; items: [string, string,
     items: [
       ['Ctrl + C', '复制节点', 'Copy node'],
       ['Ctrl + X', '剪切节点', 'Cut node'],
-      ['Ctrl + V', '粘贴节点', 'Paste node'],
+      ['Ctrl + V', '粘贴节点或图片', 'Paste node or image'],
       ['Ctrl + F', '查找 / 替换', 'Find / Replace'],
     ],
   },
@@ -107,7 +108,7 @@ export default function App() {
   const redo = useStore((s) => s.redo)
   const toggleSidebar = useStore((s) => s.toggleSidebar)
 
-  const [dragging, setDragging] = useState(false)
+  const [dragMode, setDragMode] = useState<'xmind' | 'image' | null>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [templateOpen, setTemplateOpen] = useState(false)
   const [mcpOpen, setMcpOpen] = useState(false)
@@ -476,24 +477,69 @@ export default function App() {
     }
   }, [ready, openPath])
 
-  // 原生文件拖放（Tauri webview 事件）：拖入 .xmind 直接打开
+  // 原生文件拖放（Tauri webview 事件）：拖入 .xmind 直接打开；拖入图片插入到落点节点或当前选中节点
   useEffect(() => {
     let unlisten: (() => void) | undefined
     let disposed = false
+    const findDroppedTopicId = (pos?: { x: number; y: number }): string | undefined => {
+      if (!pos) return undefined
+      const canvas = document.querySelector<HTMLCanvasElement>('.map-wrap canvas')
+      const state = (
+        window as unknown as {
+          __xmindLayout?: {
+            layout: { boxes: { x: number; y: number; w: number; h: number; topic: { id: string } }[] }
+            transform: { x: number; y: number; k: number }
+          }
+        }
+      ).__xmindLayout
+      if (!canvas || !state) return undefined
+      const rect = canvas.getBoundingClientRect()
+      const dpr = window.devicePixelRatio || 1
+      const cx = pos.x / dpr
+      const cy = pos.y / dpr
+      if (cx < rect.left || cx > rect.right || cy < rect.top || cy > rect.bottom) return undefined
+      const wx = (cx - rect.left - state.transform.x) / state.transform.k
+      const wy = (cy - rect.top - state.transform.y) / state.transform.k
+      const boxes = state.layout.boxes
+      for (let i = boxes.length - 1; i >= 0; i--) {
+        const b = boxes[i]
+        if (wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h) {
+          return b.topic.id
+        }
+      }
+      return undefined
+    }
     const setup = async () => {
       try {
         const wv = getCurrentWebview()
         const off = await wv.onDragDropEvent((event) => {
           const p = event.payload
-          if (p.type === 'enter' || p.type === 'over') {
-            setDragging(true)
+          if (p.type === 'enter') {
+            const paths: string[] = p.paths || []
+            if (paths.some((f) => f.toLowerCase().endsWith('.xmind'))) {
+              setDragMode('xmind')
+            } else if (useStore.getState().hasDoc && paths.some((f) => isImageFilePath(f))) {
+              setDragMode('image')
+            } else {
+              setDragMode('xmind')
+            }
+          } else if (p.type === 'over') {
+            setDragMode((prev) => prev || 'xmind')
           } else if (p.type === 'drop') {
-            setDragging(false)
+            setDragMode(null)
             const paths: string[] = p.paths || []
             const xmind = paths.find((f) => f.toLowerCase().endsWith('.xmind'))
-            if (xmind) openPath(xmind)
+            if (xmind) {
+              openPath(xmind)
+              return
+            }
+            const img = paths.find((f) => isImageFilePath(f))
+            if (img && useStore.getState().hasDoc) {
+              const targetId = findDroppedTopicId(p.position)
+              void useStore.getState().insertImageFromFile(img, targetId)
+            }
           } else if (p.type === 'leave') {
-            setDragging(false)
+            setDragMode(null)
           }
         })
         if (disposed) off()
@@ -748,12 +794,20 @@ export default function App() {
         </div>
       </div>
 
-      {dragging && (
+      {dragMode && (
         <div className="drop-overlay">
           <div className="drop-box">
-            <Icon name="folderOpen" size={30} />
-            <div>{t('松开以打开 .xmind 文件', 'Drop to open the .xmind file')}</div>
-            <span>{t('支持 XMind 8 与 XMind 2020+ 格式', 'Supports XMind 8 and XMind 2020+ formats')}</span>
+            <Icon name={dragMode === 'image' ? 'image' : 'folderOpen'} size={30} />
+            <div>
+              {dragMode === 'image'
+                ? t('松开以插入图片到节点', 'Drop to insert image into topic')
+                : t('松开以打开 .xmind 文件', 'Drop to open the .xmind file')}
+            </div>
+            <span>
+              {dragMode === 'image'
+                ? t('支持 PNG / JPEG / GIF / WebP，拖到具体节点上可直接插入该节点', 'Supports PNG / JPEG / GIF / WebP — drop on a specific topic or canvas')
+                : t('支持 XMind 8 与 XMind 2020+ 格式', 'Supports XMind 8 and XMind 2020+ formats')}
+            </span>
           </div>
         </div>
       )}

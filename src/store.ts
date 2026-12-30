@@ -22,6 +22,7 @@ import type {
   XmindOpenResult,
 } from './types'
 import { resolveLang, setRuntimeLang, t as tr } from './lib/lang'
+import { loadImageMeta } from './lib/images'
 import {
   groupRootIds,
   cleanStyle,
@@ -399,9 +400,17 @@ interface AppState {
   setTopicTask(id: string, patch: Partial<TopicTask> | null): void
   /** 设置 / 移除节点图片（src 为 dataURL） */
   setTopicImage(id: string, image: TopicImage | null): void
+  /** 通过系统文件对话框为节点插入图片（默认当前选中节点） */
+  insertImageFromDialog(topicId?: string): Promise<boolean>
+  /** 从本地文件路径读取图片并插入节点（默认当前选中节点） */
+  insertImageFromFile(filePath: string, topicId?: string): Promise<boolean>
+  /** 从 dataURL 插入图片到节点并自动计算展示尺寸 */
+  insertImageFromDataUrl(dataUrl: string, topicId?: string): Promise<boolean>
   /** 追加附件 */
   addAttachments(id: string, list: TopicAttachment[]): void
   removeAttachment(id: string, attachmentId: string): void
+  /** 整体替换节点附件列表（属性面板保存时使用） */
+  setTopicAttachments(id: string, list: TopicAttachment[]): void
   expandToLevel(id: string, level: number): void
   expandAll(): void
   collapseAll(): void
@@ -1419,21 +1428,37 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     async pasteClipboard() {
-      let topics: Topic[] = topicClipboard || []
-      if (topics.length === 0) {
-        try {
-          const text = await window.api.clipboardReadText()
-          topics = parseClipboardTopics(text)
-        } catch {
-          /* 读取系统剪贴板失败时忽略 */
-        }
-      }
-      if (topics.length === 0) return false
       const cur = get()
       if (!cur.hasDoc || !cur.activeTabId) return false
-      const doc = cloneDoc(cur.doc)
+      let topics: Topic[] = []
+      // 1. 优先检查系统剪贴板文本是否为 Minmap 节点数据
+      try {
+        const text = await window.api.clipboardReadText()
+        topics = parseClipboardTopics(text)
+      } catch {
+        /* 读取系统剪贴板失败时忽略 */
+      }
+      // 2. 非节点文本时，尝试读取系统剪贴板中的图片（截图 / 复制图片 / 复制图片文件）
+      if (topics.length === 0) {
+        try {
+          const imgDataUrl = await window.api.clipboardReadImage()
+          if (imgDataUrl) {
+            return await get().insertImageFromDataUrl(imgDataUrl)
+          }
+        } catch {
+          /* 读取剪贴板图片失败时忽略 */
+        }
+      }
+      // 3. 兜底：若系统剪贴板写入曾失败，回退使用应用内剪贴板
+      if (topics.length === 0 && topicClipboard?.length) {
+        topics = topicClipboard
+      }
+      if (topics.length === 0) return false
+      const latest = get()
+      if (!latest.hasDoc || !latest.activeTabId) return false
+      const doc = cloneDoc(latest.doc)
       const sheet = getActiveSheet(doc)
-      const parent = findTopic(sheet.root, cur.selectedId) || sheet.root
+      const parent = findTopic(sheet.root, latest.selectedId) || sheet.root
       const copies = topics.map((t) => reIdTopic(t))
       parent.children.push(...copies)
       delete parent.collapsed
@@ -1532,6 +1557,40 @@ export const useStore = create<AppState>((set, get) => {
       commit(doc, id)
     },
 
+    async insertImageFromDataUrl(dataUrl, topicId) {
+      const cur = get()
+      if (!cur.hasDoc || !dataUrl) return false
+      const sheet = getActiveSheet(cur.doc)
+      const targetId = topicId || cur.selectedId || sheet.root.id
+      if (!findTopic(sheet.root, targetId)) return false
+      const { width, height } = await loadImageMeta(dataUrl)
+      get().setTopicImage(targetId, { src: dataUrl, width, height })
+      return true
+    },
+
+    async insertImageFromDialog(topicId) {
+      const cur = get()
+      if (!cur.hasDoc) return false
+      const res = await window.api.pickImageDialog()
+      if (!res.ok) {
+        if (!res.canceled && res.error) set({ notice: res.error })
+        return false
+      }
+      if (!res.dataUrl) return false
+      return await get().insertImageFromDataUrl(res.dataUrl, topicId)
+    },
+
+    async insertImageFromFile(filePath, topicId) {
+      const cur = get()
+      if (!cur.hasDoc || !filePath) return false
+      const res = await window.api.readImageFile(filePath)
+      if (!res.ok || !res.dataUrl) {
+        if (res.error) set({ notice: res.error })
+        return false
+      }
+      return await get().insertImageFromDataUrl(res.dataUrl, topicId)
+    },
+
     addAttachments(id, list) {
       if (!list.length) return
       const doc = cloneDoc(get().doc)
@@ -1549,6 +1608,16 @@ export const useStore = create<AppState>((set, get) => {
       if (!topic?.attachments) return
       const rest = topic.attachments.filter((a) => a.id !== attachmentId)
       if (rest.length) topic.attachments = rest
+      else delete topic.attachments
+      commit(doc, id)
+    },
+
+    setTopicAttachments(id, list) {
+      const doc = cloneDoc(get().doc)
+      const sheet = getActiveSheet(doc)
+      const topic = findTopic(sheet.root, id)
+      if (!topic) return
+      if (list.length) topic.attachments = list
       else delete topic.attachments
       commit(doc, id)
     },

@@ -1,6 +1,7 @@
 mod store;
 mod clipboard;
 mod mcp;
+mod titlebar_hook;
 mod updater;
 mod xmind;
 
@@ -245,6 +246,48 @@ struct ImportedText {
     content: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PickedImage {
+    data_url: String,
+    name: String,
+}
+
+const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+
+fn image_mime_from_path(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_string_lossy().to_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    }
+}
+
+fn read_image_path_impl(path: &Path) -> Result<PickedImage, String> {
+    let mime = image_mime_from_path(path)
+        .ok_or_else(|| "仅支持 PNG / JPEG / GIF / WebP 格式的图片".to_string())?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("读取图片失败：{e}"))?;
+    if meta.len() == 0 {
+        return Err("图片文件为空".to_string());
+    }
+    if meta.len() > MAX_IMAGE_BYTES {
+        return Err("图片超过 8 MB，请压缩后再插入".to_string());
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("读取图片失败：{e}"))?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "image".to_string());
+    Ok(PickedImage {
+        data_url: format!("data:{mime};base64,{b64}"),
+        name,
+    })
+}
+
 /// 导出任意格式文件（SVG / Markdown / OPML / PDF / 主题包等，内容以 base64 传入）
 #[tauri::command]
 async fn export_file(
@@ -298,6 +341,29 @@ async fn import_text_dialog(app: tauri::AppHandle) -> Result<Option<ImportedText
         name,
         content,
     }))
+}
+
+/// 选择本地图片文件并读取为 dataURL（用于节点插图）
+#[tauri::command]
+async fn pick_image_dialog(app: tauri::AppHandle) -> Result<Option<PickedImage>, String> {
+    let (tx, rx) = mpsc::channel();
+    app.dialog()
+        .file()
+        .add_filter("图片文件", &["png", "jpg", "jpeg", "gif", "webp"])
+        .pick_file(move |fp| {
+            let _ = tx.send(fp);
+        });
+    let Some(picked) = rx.recv().ok().flatten() else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    Ok(Some(read_image_path_impl(&path)?))
+}
+
+/// 读取指定路径的本地图片文件为 dataURL（用于拖拽插图）
+#[tauri::command]
+async fn read_image_file(path: String) -> Result<PickedImage, String> {
+    read_image_path_impl(Path::new(&path))
 }
 
 #[tauri::command]
@@ -626,6 +692,12 @@ fn clipboard_write_text(text: String) -> Result<(), String> {
     clipboard::write_text(&text)
 }
 
+/// 读取系统剪贴板中的图片（截图、复制图片或复制图片文件），返回 dataURL
+#[tauri::command]
+async fn clipboard_read_image() -> Result<Option<String>, String> {
+    clipboard::read_image()
+}
+
 /// 使用系统默认浏览器打开超链接（仅允许 http(s) / mailto）
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
@@ -836,7 +908,9 @@ pub fn run() {
             if isolate_webview {
                 builder = builder.data_directory(dir.join("webview2"));
             }
-            builder.build()?;
+            let window = builder.build()?;
+            #[cfg(target_os = "windows")]
+            titlebar_hook::install(window.hwnd()?.0 as isize);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -846,6 +920,8 @@ pub fn run() {
             export_png,
             export_file,
             import_text_dialog,
+            pick_image_dialog,
+            read_image_file,
             recent_list,
             recent_remove,
             draft_get,
@@ -869,6 +945,7 @@ pub fn run() {
             quit_app,
             clipboard_read_text,
             clipboard_write_text,
+            clipboard_read_image,
             mcp_info,
             mcp_get_settings,
             mcp_set_settings,
@@ -944,6 +1021,27 @@ mod tests {
         let backup = dir.join("demo.xmind.bak");
         assert_eq!(std::fs::read(&backup).unwrap(), b"old");
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_valid_image_and_rejects_invalid_format() {
+        let dir = std::env::temp_dir().join(format!("minmap-img-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png_path = dir.join("pixel.png");
+        std::fs::write(&png_path, [0x89, b'P', b'N', b'G']).unwrap();
+        let img = read_image_path_impl(&png_path).unwrap();
+        assert_eq!(img.name, "pixel.png");
+        assert!(img.data_url.starts_with("data:image/png;base64,"));
+
+        let txt_path = dir.join("note.txt");
+        std::fs::write(&txt_path, b"hello").unwrap();
+        assert!(read_image_path_impl(&txt_path).is_err());
+
+        let empty_path = dir.join("empty.jpg");
+        std::fs::write(&empty_path, b"").unwrap();
+        assert!(read_image_path_impl(&empty_path).is_err());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

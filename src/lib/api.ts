@@ -85,6 +85,25 @@ export const api: Window['api'] = {
     }
   },
 
+  async pickImageDialog() {
+    try {
+      const res = await invoke<{ dataUrl: string; name: string } | null>('pick_image_dialog')
+      if (!res) return { ok: false, canceled: true }
+      return { ok: true, dataUrl: res.dataUrl, name: res.name }
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
+  },
+
+  async readImageFile(filePath: string) {
+    try {
+      const res = await invoke<{ dataUrl: string; name: string }>('read_image_file', { path: filePath })
+      return { ok: true, dataUrl: res.dataUrl, name: res.name }
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
+  },
+
   async recentList(): Promise<RecentItem[]> {
     try {
       return await invoke<RecentItem[]>('recent_list')
@@ -265,6 +284,15 @@ export const api: Window['api'] = {
       await invoke('clipboard_write_text', { text })
     } catch {
       /* 系统剪贴板不可用时仅使用应用内剪贴板 */
+    }
+  },
+
+  async clipboardReadImage(): Promise<string | null> {
+    try {
+      const res = await invoke<string | null>('clipboard_read_image')
+      return res && res.startsWith('data:image/') ? res : null
+    } catch {
+      return null
     }
   },
 

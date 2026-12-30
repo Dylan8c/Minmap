@@ -1,5 +1,6 @@
 import type { LayoutMode, Sheet, Topic } from '../types'
 import { resolveFontStack } from './fonts'
+import { computeImageBoxSize } from './images'
 
 export interface LayoutOptions {
   hGap: number
@@ -52,6 +53,8 @@ export interface NodeBox {
   taskRowHeight: number
   /** 图片区域高度（无图片为 0） */
   imageHeight: number
+  /** 图片实际展示宽度（按比例适配后，无图片为 0） */
+  imageWidth: number
 }
 
 export interface GraphLayout {
@@ -170,6 +173,7 @@ interface Meta {
   labelFontSize: number
   taskRowHeight: number
   imageHeight: number
+  imageWidth: number
   children: Meta[]
   x: number
   y: number
@@ -251,9 +255,16 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
     const taskRowH = topic.task ? 18 : 0
     if (taskRowH && !manualW) w = Math.max(w, 204)
 
-    // 图片区域：节点内展示缩略图
-    const imageH = topic.image?.src ? 96 : 0
-    if (imageH && !manualW) w = Math.max(w, 188)
+    // 图片区域：节点内按比例展示缩略图（支持随手动宽度等比缩放）
+    let imageH = 0
+    let imageW = 0
+    if (topic.image?.src) {
+      const manualContentW = manualW ? Math.max(48, manualW - padX * 2) : undefined
+      const sz = computeImageBoxSize(topic.image, manualContentW)
+      imageW = sz.width
+      imageH = sz.height + 6
+      if (!manualW) w = Math.max(w, sz.width + padX * 2)
+    }
 
     const h = lines.length * lineHeight + padY * 2 + labelHeight + taskRowH + imageH
 
@@ -302,6 +313,7 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
       labelFontSize,
       taskRowHeight: taskRowH,
       imageHeight: imageH,
+      imageWidth: imageW,
       children: kids,
       x: 0,
       y: 0,
@@ -536,6 +548,7 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
       labelFontSize: m.labelFontSize,
       taskRowHeight: m.taskRowHeight,
       imageHeight: m.imageHeight,
+      imageWidth: m.imageWidth,
     }
     boxByMeta.set(m, box)
     boxes.push(box)

@@ -47,10 +47,11 @@ export default function Editor() {
   const [metaProgress, setMetaProgress] = useState(0)
   const [metaAssignee, setMetaAssignee] = useState('')
   const [metaDue, setMetaDue] = useState('')
+  // 附件修改先暂存在面板内，点「保存」才写入节点（取消/关闭则丢弃）
+  const [metaAttachments, setMetaAttachments] = useState<TopicAttachment[]>([])
   const metaRef = useRef<HTMLDivElement>(null)
   const lastMetaReqRef = useRef<number | null>(null)
-  // 图片 / 附件
-  const imageInputRef = useRef<HTMLInputElement>(null)
+  // 附件
   const attachInputRef = useRef<HTMLInputElement>(null)
   // 备注预览（Markdown 渲染）
   const [metaNotePreview, setMetaNotePreview] = useState(false)
@@ -88,6 +89,7 @@ export default function Editor() {
     setMetaProgress(typeof t?.task?.progress === 'number' ? t.task.progress : t?.task?.done ? 100 : 0)
     setMetaAssignee(t?.task?.assignee || '')
     setMetaDue(t?.task?.due || '')
+    setMetaAttachments(t?.attachments ? [...t.attachments] : [])
   }
 
   // 选中节点变化时同步属性面板字段（仅切换节点时同步，避免编辑中被覆盖）
@@ -302,26 +304,6 @@ export default function Editor() {
       reader.readAsDataURL(file)
     })
 
-  const onImageFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file || !selected) return
-    if (!/^image\/(png|jpeg|gif|webp)$/i.test(file.type)) {
-      window.alert(t('仅支持 PNG / JPEG / GIF / WebP 格式的图片', 'Only PNG / JPEG / GIF / WebP images are supported'))
-      return
-    }
-    if (file.size > MAX_FILE) {
-      window.alert(t('图片超过 8 MB，请压缩后再插入', 'Image exceeds 8 MB, please compress it before inserting'))
-      return
-    }
-    try {
-      const src = await readAsDataUrl(file)
-      if (src) useStore.getState().setTopicImage(selected.id, { src })
-    } catch {
-      window.alert(t('读取图片失败', 'Failed to read image'))
-    }
-  }
-
   const onAttachFiles = async (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || [])
     e.target.value = ''
@@ -345,7 +327,7 @@ export default function Editor() {
         window.alert(t(`读取「${file.name}」失败`, `Failed to read "${file.name}"`))
       }
     }
-    if (list.length) useStore.getState().addAttachments(selected.id, list)
+    if (list.length) setMetaAttachments((prev) => [...prev, ...list])
   }
 
   const saveAttachment = async (att: TopicAttachment) => {
@@ -386,6 +368,13 @@ export default function Editor() {
     if (JSON.stringify(cur) !== JSON.stringify(nextTask)) {
       useStore.getState().setTopicTask(selected.id, nextTask)
     }
+    const curAttachments = selected.attachments || []
+    const attachmentsChanged =
+      curAttachments.length !== metaAttachments.length ||
+      curAttachments.some((att, i) => att.id !== metaAttachments[i]?.id)
+    if (attachmentsChanged) {
+      useStore.getState().setTopicAttachments(selected.id, metaAttachments)
+    }
     setMetaOpen(false)
   }
 
@@ -403,6 +392,12 @@ export default function Editor() {
             </button>
           </div>
           <div className="meta-body">
+          <div className="meta-save-hint">
+            {t(
+              '以下所有修改（备注、链接、标签、任务、附件）都需点击底部「保存」才生效',
+              'All changes below (notes, links, labels, tasks, attachments) take effect only after clicking Save',
+            )}
+          </div>
           <div className="meta-field">
             <div className="meta-field-head">
               <span>{t('备注', 'Notes')}</span>
@@ -535,57 +530,19 @@ export default function Editor() {
           </div>
           <div className="meta-section">
             <div className="meta-field-head">
-              <span>{t('图片', 'Image')}</span>
-              <div className="meta-inline-actions">
-                <button className="link-btn" onClick={() => imageInputRef.current?.click()}>
-                  {selected.image ? t('更换图片', 'Replace image') : t('插入图片', 'Insert image')}
-                </button>
-                {selected.image && (
-                  <button
-                    className="link-btn danger"
-                    onClick={() => useStore.getState().setTopicImage(selected.id, null)}
-                  >
-                    {t('移除', 'Remove')}
-                  </button>
-                )}
-              </div>
-            </div>
-            {selected.image ? (
-              <div className="meta-image-preview">
-                <img src={selected.image.src} alt={t('节点图片', 'Topic image')} />
-              </div>
-            ) : (
-              <span className="meta-hint">
-                {t(
-                  '支持 PNG / JPEG / GIF / WebP，单张不超过 8 MB，会随 .xmind 一起保存',
-                  'Supports PNG / JPEG / GIF / WebP, up to 8 MB each; saved with the .xmind file',
-                )}
-              </span>
-            )}
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp"
-              hidden
-              onChange={(e) => void onImageFile(e)}
-            />
-          </div>
-
-          <div className="meta-section">
-            <div className="meta-field-head">
               <span>
                 {t(
-                  `附件（${selected.attachments?.length || 0}）`,
-                  `Attachments (${selected.attachments?.length || 0})`,
+                  `附件（${metaAttachments.length}）`,
+                  `Attachments (${metaAttachments.length})`,
                 )}
               </span>
               <button className="link-btn" onClick={() => attachInputRef.current?.click()}>
                 {t('添加附件', 'Add attachment')}
               </button>
             </div>
-            {selected.attachments?.length ? (
+            {metaAttachments.length ? (
               <div className="meta-attach-list">
-                {selected.attachments.map((att) => (
+                {metaAttachments.map((att) => (
                   <div key={att.id} className="meta-attach-item">
                     <span className="meta-attach-name" title={att.name}>
                       {att.name}
@@ -596,7 +553,7 @@ export default function Editor() {
                     </button>
                     <button
                       className="link-btn danger"
-                      onClick={() => useStore.getState().removeAttachment(selected.id, att.id)}
+                      onClick={() => setMetaAttachments((prev) => prev.filter((x) => x.id !== att.id))}
                     >
                       {t('移除', 'Remove')}
                     </button>

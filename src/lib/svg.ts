@@ -1,6 +1,6 @@
 import type { GraphLayout, NodeBox } from './layout'
 import type { NodeShape, Sheet, ThemePalette } from '../types'
-import { branchColor, boxFill, boxTextColor, contrastText, edgeGeometry, hexToRgba, subtreeBounds } from './render'
+import { branchColor, boxFill, boxTextColor, contrastText, edgeGeometry, hexToRgba, imageBoxRect, subtreeBounds } from './render'
 import { groupRootIds } from './tree'
 import { t } from './lang'
 
@@ -312,6 +312,18 @@ export function renderToSvg(layout: GraphLayout, palette: ThemePalette, sheet?: 
           out.push(`<text x="${pctX}" y="${cy + 3.4}" ${textAttrs(10, true, false, accent)}>${esc(pctText)}</text>`)
         }
       }
+    }
+
+    // 节点图片
+    const imgRect = imageBoxRect(box)
+    if (imgRect && box.topic.image?.src) {
+      const clipId = `img-clip-${box.topic.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+      out.push(
+        `<defs><clipPath id="${clipId}"><rect x="${imgRect.x}" y="${imgRect.y}" width="${imgRect.w}" height="${imgRect.h}" rx="6"/></clipPath></defs>`,
+      )
+      out.push(
+        `<image href="${esc(box.topic.image.src)}" x="${imgRect.x}" y="${imgRect.y}" width="${imgRect.w}" height="${imgRect.h}" preserveAspectRatio="xMidYMid meet" clip-path="url(#${clipId})"/>`,
+      )
     }
   }
 

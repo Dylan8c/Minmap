@@ -35,6 +35,15 @@ export interface DrawOptions {
 export const TOGGLE_RADIUS = 7.5
 export const LINK_BADGE_RADIUS = 10
 
+/** 节点内图片展示区域矩形（世界坐标），供画布绘制、点击命中测试与 SVG 导出共用 */
+export function imageBoxRect(box: NodeBox): { x: number; y: number; w: number; h: number } | null {
+  if (box.imageHeight <= 0 || !box.topic.image?.src) return null
+  const top = box.y + box.padY + box.lines.length * box.lineHeight + box.labelHeight + box.taskRowHeight + 6
+  const w = Math.max(1, box.w - box.padX * 2)
+  const h = Math.max(1, box.imageHeight - 6)
+  return { x: box.x + box.padX, y: top, w, h }
+}
+
 export function branchColor(palette: ThemePalette, box: NodeBox): string {
   if (box.depth === 0) return palette.rootFill
   if (box.branchColor) return box.branchColor
@@ -956,32 +965,37 @@ export function drawScene(ctx: CanvasRenderingContext2D, layout: GraphLayout, pa
     if (box.taskRowHeight > 0) drawTaskRow(ctx, box, color, palette)
 
     // 图片区域（底部缩略图，等比缩放并居中）
-    if (box.imageHeight > 0 && box.topic.image?.src) {
-      const top = box.y + box.padY + box.lines.length * box.lineHeight + box.labelHeight + box.taskRowHeight
-      const areaW = box.w - box.padX * 2
-      const areaH = box.imageHeight - 4
+    const imgRect = imageBoxRect(box)
+    if (imgRect && box.topic.image?.src) {
       const img = getImage(box.topic.image.src)
       ctx.save()
       ctx.beginPath()
-      ctx.roundRect(box.x + box.padX, top, areaW, areaH, 6)
+      ctx.roundRect(imgRect.x, imgRect.y, imgRect.w, imgRect.h, 6)
       ctx.clip()
       if (img) {
         const ratio = img.naturalWidth / img.naturalHeight || 1
-        let dw = areaW
+        let dw = imgRect.w
         let dh = dw / ratio
-        if (dh > areaH) {
-          dh = areaH
+        if (dh > imgRect.h) {
+          dh = imgRect.h
           dw = dh * ratio
         }
-        ctx.drawImage(img, box.x + box.padX + (areaW - dw) / 2, top + (areaH - dh) / 2, dw, dh)
+        const dx = imgRect.x + (imgRect.w - dw) / 2
+        const dy = imgRect.y + (imgRect.h - dh) / 2
+        ctx.drawImage(img, dx, dy, dw, dh)
+        ctx.strokeStyle = palette.dark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.08)'
+        ctx.lineWidth = 1
+        ctx.beginPath()
+        ctx.roundRect(dx + 0.5, dy + 0.5, Math.max(0, dw - 1), Math.max(0, dh - 1), 5)
+        ctx.stroke()
       } else {
         ctx.fillStyle = palette.dark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)'
-        ctx.fillRect(box.x + box.padX, top, areaW, areaH)
+        ctx.fillRect(imgRect.x, imgRect.y, imgRect.w, imgRect.h)
         ctx.fillStyle = palette.dark ? '#93a0bb' : '#8a94a8'
         ctx.font = '11px "Segoe UI", "Microsoft YaHei", sans-serif'
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
-        ctx.fillText(t('图片加载中…', 'Loading image…'), box.x + box.padX + areaW / 2, top + areaH / 2)
+        ctx.fillText(t('图片加载中…', 'Loading image…'), imgRect.x + imgRect.w / 2, imgRect.y + imgRect.h / 2)
         ctx.textAlign = 'left'
       }
       ctx.restore()

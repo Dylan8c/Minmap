@@ -109,6 +109,59 @@ mod imp {
         // 此处绝对不能调用 GlobalFree，否则会造成悬空指针/双重释放。
         Ok(())
     }
+
+    pub fn read_image() -> Result<Option<String>, String> {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let ps = r#"
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$max = 8 * 1024 * 1024
+$files = [System.Windows.Forms.Clipboard]::GetFileDropList()
+if ($files -and $files.Count -gt 0) {
+  $p = $files[0]
+  if ($p -match '\.(png|jpe?g|gif|webp)$' -and (Test-Path -LiteralPath $p)) {
+    $fi = Get-Item -LiteralPath $p
+    if ($fi.Length -gt 0 -and $fi.Length -le $max) {
+      $ext = $fi.Extension.ToLowerInvariant().TrimStart('.')
+      $mime = switch ($ext) { 'png' { 'image/png' } 'gif' { 'image/gif' } 'webp' { 'image/webp' } default { 'image/jpeg' } }
+      $b64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($p))
+      Write-Output ("data:" + $mime + ";base64," + $b64)
+    }
+  }
+  exit 0
+}
+if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
+  $img = [System.Windows.Forms.Clipboard]::GetImage()
+  if ($img) {
+    $ms = New-Object System.IO.MemoryStream
+    $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bytes = $ms.ToArray()
+    $ms.Dispose()
+    $img.Dispose()
+    if ($bytes.Length -gt 0 -and $bytes.Length -le $max) {
+      Write-Output ("data:image/png;base64," + [Convert]::ToBase64String($bytes))
+    }
+  }
+}
+"#;
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", ps])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("读取 Windows 剪贴板图片失败：{e}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if text.starts_with("data:image/") {
+            Ok(Some(text))
+        } else {
+            Ok(None)
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -145,6 +198,77 @@ mod imp {
             Err("写入 macOS 剪贴板失败".to_string())
         }
     }
+
+    pub fn read_image() -> Result<Option<String>, String> {
+        let jxa = r#"
+ObjC.import('AppKit');
+ObjC.import('Foundation');
+var pb = $.NSPasteboard.generalPasteboard;
+var MAX = 8 * 1024 * 1024;
+function emit(mime, nsData) {
+  if (!nsData || nsData.isNil()) return '';
+  var len = Number(nsData.length);
+  if (len <= 0 || len > MAX) return '';
+  var b64 = ObjC.unwrap(nsData.base64EncodedStringWithOptions(0));
+  return b64 ? ('data:' + mime + ';base64,' + b64) : '';
+}
+var out = '';
+var hasFileUrl = false;
+var rawUrl = pb.stringForType('public.file-url');
+if (rawUrl && !rawUrl.isNil()) {
+  hasFileUrl = true;
+  var u = $.NSURL.URLWithString(rawUrl);
+  var p = (u && !u.isNil()) ? ObjC.unwrap(u.path) : '';
+  if (p) {
+    var m = /\.(png|jpe?g|gif|webp)$/i.exec(p);
+    if (m) {
+      var ext = m[1].toLowerCase();
+      var mime = ext === 'png' ? 'image/png' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+      out = emit(mime, $.NSData.dataWithContentsOfFile(p));
+    }
+  }
+}
+if (!out && !hasFileUrl) {
+  var direct = [
+    ['public.png', 'image/png'],
+    ['public.jpeg', 'image/jpeg'],
+    ['com.compuserve.gif', 'image/gif'],
+    ['org.webmproject.webp', 'image/webp'],
+  ];
+  for (var i = 0; i < direct.length; i++) {
+    var d = pb.dataForType(direct[i][0]);
+    if (d && !d.isNil() && Number(d.length) > 0) {
+      out = emit(direct[i][1], d);
+      if (out) break;
+    }
+  }
+  if (!out) {
+    var tiff = pb.dataForType('public.tiff');
+    if (tiff && !tiff.isNil() && Number(tiff.length) > 0) {
+      var rep = $.NSBitmapImageRep.imageRepWithData(tiff);
+      if (rep && !rep.isNil()) {
+        var png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $());
+        out = emit('image/png', png);
+      }
+    }
+  }
+}
+out;
+"#;
+        let output = Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", jxa])
+            .output()
+            .map_err(|e| format!("调用 osascript 读取剪贴板图片失败：{e}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if text.starts_with("data:image/") {
+            Ok(Some(text))
+        } else {
+            Ok(None)
+        }
+    }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -155,6 +279,9 @@ mod imp {
     pub fn write_text(_text: &str) -> Result<(), String> {
         Err("当前系统暂不支持原生剪贴板读写".to_string())
     }
+    pub fn read_image() -> Result<Option<String>, String> {
+        Ok(None)
+    }
 }
 
-pub use imp::{read_text, write_text};
+pub use imp::{read_image, read_text, write_text};

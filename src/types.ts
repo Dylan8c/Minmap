@@ -327,6 +327,10 @@ declare global {
       }): Promise<{ ok: boolean; path?: string; error?: string; canceled?: boolean }>
       /** 选择文本文件并读取内容（Markdown / OPML 导入） */
       importTextDialog(): Promise<{ path: string; name: string; content: string } | null>
+      /** 选择本地图片文件并读取为 dataURL（用于节点插图） */
+      pickImageDialog(): Promise<{ ok: boolean; dataUrl?: string; name?: string; canceled?: boolean; error?: string }>
+      /** 读取指定路径的本地图片文件为 dataURL（用于拖拽插图） */
+      readImageFile(filePath: string): Promise<{ ok: boolean; dataUrl?: string; name?: string; error?: string }>
       recentList(): Promise<RecentItem[]>
       recentRemove(filePath: string): Promise<RecentItem[]>
       draftGet(): Promise<Draft | null>
@@ -353,6 +357,8 @@ declare global {
       quitApp(): Promise<void>
       clipboardReadText(): Promise<string>
       clipboardWriteText(text: string): Promise<void>
+      /** 读取系统剪贴板中的图片（截图/复制图片/复制图片文件），无图片时返回 null */
+      clipboardReadImage(): Promise<string | null>
       /** MCP 服务接入信息（--mcp stdio 服务） */
       mcpInfo(): Promise<McpInfo>
       /** 读取 MCP 写入权限开关 */

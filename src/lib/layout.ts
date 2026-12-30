@@ -1,5 +1,6 @@
 import type { LayoutMode, Sheet, Topic } from '../types'
 import { resolveFontStack } from './fonts'
+import { computeImageBoxSize } from './images'
 
 export interface LayoutOptions {
   hGap: number
@@ -251,9 +252,14 @@ export function computeLayout(rootTopic: Topic, mode: LayoutMode, partial: Parti
     const taskRowH = topic.task ? 18 : 0
     if (taskRowH && !manualW) w = Math.max(w, 204)
 
-    // 图片区域：节点内展示缩略图
-    const imageH = topic.image?.src ? 96 : 0
-    if (imageH && !manualW) w = Math.max(w, 188)
+    // 图片区域：节点内按比例展示缩略图（支持随手动宽度等比缩放）
+    let imageH = 0
+    if (topic.image?.src) {
+      const manualContentW = manualW ? Math.max(48, manualW - padX * 2) : undefined
+      const sz = computeImageBoxSize(topic.image, manualContentW)
+      imageH = sz.height + 6
+      if (!manualW) w = Math.max(w, sz.width + padX * 2)
+    }
 
     const h = lines.length * lineHeight + padY * 2 + labelHeight + taskRowH + imageH
 

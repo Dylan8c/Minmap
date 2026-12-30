@@ -49,8 +49,7 @@ export default function Editor() {
   const [metaDue, setMetaDue] = useState('')
   const metaRef = useRef<HTMLDivElement>(null)
   const lastMetaReqRef = useRef<number | null>(null)
-  // 图片 / 附件
-  const imageInputRef = useRef<HTMLInputElement>(null)
+  // 附件
   const attachInputRef = useRef<HTMLInputElement>(null)
   // 备注预览（Markdown 渲染）
   const [metaNotePreview, setMetaNotePreview] = useState(false)
@@ -302,24 +301,14 @@ export default function Editor() {
       reader.readAsDataURL(file)
     })
 
-  const onImageFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file || !selected) return
-    if (!/^image\/(png|jpeg|gif|webp)$/i.test(file.type)) {
-      window.alert(t('仅支持 PNG / JPEG / GIF / WebP 格式的图片', 'Only PNG / JPEG / GIF / WebP images are supported'))
-      return
-    }
-    if (file.size > MAX_FILE) {
-      window.alert(t('图片超过 8 MB，请压缩后再插入', 'Image exceeds 8 MB, please compress it before inserting'))
-      return
-    }
-    try {
-      const src = await readAsDataUrl(file)
-      if (src) useStore.getState().setTopicImage(selected.id, { src })
-    } catch {
-      window.alert(t('读取图片失败', 'Failed to read image'))
-    }
+  const resizeSelectedImage = (targetWidth: number) => {
+    if (!selected?.image?.src) return
+    const curW = selected.image.width || 180
+    const curH = selected.image.height || 120
+    const ratio = curW > 0 && curH > 0 ? curW / curH : 1.5
+    const width = Math.max(80, Math.min(360, targetWidth))
+    const height = Math.max(48, Math.min(320, Math.round(width / ratio)))
+    useStore.getState().setTopicImage(selected.id, { ...selected.image, width, height })
   }
 
   const onAttachFiles = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -537,7 +526,10 @@ export default function Editor() {
             <div className="meta-field-head">
               <span>{t('图片', 'Image')}</span>
               <div className="meta-inline-actions">
-                <button className="link-btn" onClick={() => imageInputRef.current?.click()}>
+                <button
+                  className="link-btn"
+                  onClick={() => void useStore.getState().insertImageFromDialog(selected.id)}
+                >
                   {selected.image ? t('更换图片', 'Replace image') : t('插入图片', 'Insert image')}
                 </button>
                 {selected.image && (
@@ -551,24 +543,38 @@ export default function Editor() {
               </div>
             </div>
             {selected.image ? (
-              <div className="meta-image-preview">
-                <img src={selected.image.src} alt={t('节点图片', 'Topic image')} />
-              </div>
+              <>
+                <div className="meta-image-preview">
+                  <img src={selected.image.src} alt={t('节点图片', 'Topic image')} />
+                </div>
+                <div className="meta-image-sizes">
+                  <span className="meta-hint">{t('显示尺寸', 'Display size')}</span>
+                  <div className="meta-inline-actions">
+                    {[
+                      { label: t('小', 'S'), w: 120 },
+                      { label: t('中', 'M'), w: 200 },
+                      { label: t('大', 'L'), w: 300 },
+                    ].map((preset) => (
+                      <button
+                        key={preset.w}
+                        type="button"
+                        className={`meta-size-chip${Math.abs((selected.image?.width || 0) - preset.w) <= 15 ? ' on' : ''}`}
+                        onClick={() => resizeSelectedImage(preset.w)}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
             ) : (
               <span className="meta-hint">
                 {t(
-                  '支持 PNG / JPEG / GIF / WebP，单张不超过 8 MB，会随 .xmind 一起保存',
-                  'Supports PNG / JPEG / GIF / WebP, up to 8 MB each; saved with the .xmind file',
+                  '支持 PNG / JPEG / GIF / WebP（≤ 8 MB），也可直接粘贴截图或拖拽图片到节点上',
+                  'Supports PNG / JPEG / GIF / WebP (≤ 8 MB); you can also paste screenshots or drag images onto a topic',
                 )}
               </span>
             )}
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp"
-              hidden
-              onChange={(e) => void onImageFile(e)}
-            />
           </div>
 
           <div className="meta-section">

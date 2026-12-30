@@ -226,6 +226,11 @@ export interface McpInfo {
   version: string
 }
 
+/** 草稿/快照上传时附带的去重资产包：hash → dataURL（仅包含后端尚未保存的图片/附件） */
+export interface AssetBundle {
+  assets?: Record<string, string>
+}
+
 /** MCP 写入权限设置 */
 export interface McpSettings {
   allowWrite: boolean
@@ -330,9 +335,11 @@ declare global {
       recentList(): Promise<RecentItem[]>
       recentRemove(filePath: string): Promise<RecentItem[]>
       draftGet(): Promise<Draft | null>
-      draftSave(draft: Draft): Promise<boolean>
+      draftSave(draft: Draft & AssetBundle): Promise<boolean>
+      /** 列出本地已保存的图片/附件资产 hash */
+      assetsList(): Promise<string[]>
       /** 保存一条自动历史快照 */
-      snapshotSave(payload: SnapshotPayload): Promise<SnapshotMeta | null>
+      snapshotSave(payload: SnapshotPayload & AssetBundle): Promise<SnapshotMeta | null>
       /** 列出本地历史快照（按时间倒序） */
       snapshotList(): Promise<SnapshotMeta[]>
       /** 读取指定快照的完整内容 */

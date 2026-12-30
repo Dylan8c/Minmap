@@ -109,7 +109,7 @@ export const api: Window['api'] = {
     }
   },
 
-  async draftSave(draft: Draft): Promise<boolean> {
+  async draftSave(draft): Promise<boolean> {
     try {
       await invoke('draft_save', { draft })
       return true
@@ -118,7 +118,15 @@ export const api: Window['api'] = {
     }
   },
 
-  async snapshotSave(payload: SnapshotPayload): Promise<SnapshotMeta | null> {
+  async assetsList(): Promise<string[]> {
+    try {
+      return await invoke<string[]>('assets_list')
+    } catch {
+      return []
+    }
+  },
+
+  async snapshotSave(payload): Promise<SnapshotMeta | null> {
     try {
       return await invoke<SnapshotMeta>('snapshot_save', { payload })
     } catch {

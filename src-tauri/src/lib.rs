@@ -324,17 +324,28 @@ fn recent_remove(state: State<'_, AppStore>, path: String) -> Vec<RecentItemView
 
 #[tauri::command]
 fn draft_get(state: State<'_, AppStore>) -> Option<Value> {
-    state.data.lock().ok().and_then(|d| d.draft.clone())
+    let base = store_dir(&state);
+    let mut draft = state.data.lock().ok().and_then(|d| d.draft.clone())?;
+    store::resolve_asset_refs(&base, &mut draft);
+    Some(draft)
 }
 
 #[tauri::command]
-fn draft_save(state: State<'_, AppStore>, draft: Value) -> Result<(), String> {
+fn draft_save(state: State<'_, AppStore>, mut draft: Value) -> Result<(), String> {
+    let base = store_dir(&state);
+    let assets = store::take_assets(&mut draft);
+    store::store_assets(&base, &assets);
     {
         let mut data = state.data.lock().map_err(|_| "本地存储锁定失败".to_string())?;
         data.draft = Some(draft);
     }
     state.save();
     Ok(())
+}
+
+#[tauri::command]
+fn assets_list(state: State<'_, AppStore>) -> Vec<String> {
+    store::list_assets(&store_dir(&state))
 }
 
 fn store_dir(state: &State<'_, AppStore>) -> PathBuf {
@@ -396,10 +407,13 @@ fn migrate_legacy_data_dir(new_dir: &Path, old_dir: &Path) {
 #[tauri::command]
 fn snapshot_save(
     state: State<'_, AppStore>,
-    payload: Value,
+    mut payload: Value,
 ) -> Result<store::SnapshotMeta, String> {
+    let base = store_dir(&state);
+    let assets = store::take_assets(&mut payload);
+    store::store_assets(&base, &assets);
     let suffix = uuid::Uuid::new_v4().to_string();
-    store::save_snapshot(&store_dir(&state), &payload, now_ms(), &suffix[..8])
+    store::save_snapshot(&base, &payload, now_ms(), &suffix[..8])
 }
 
 #[tauri::command]
@@ -836,6 +850,7 @@ pub fn run() {
             recent_remove,
             draft_get,
             draft_save,
+            assets_list,
             snapshot_save,
             snapshot_list,
             snapshot_get,

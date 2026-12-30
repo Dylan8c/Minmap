@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -69,6 +70,113 @@ impl AppStore {
             }
         }
     }
+}
+
+/// 草稿/快照中图片与附件数据的引用前缀，形如 `asset:<sha256>`，实际内容存放在数据目录的 assets/ 下
+pub const ASSET_REF_PREFIX: &str = "asset:";
+
+/// 内容寻址资产目录：草稿与快照共用，同一张图片只保存一份
+pub fn assets_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("assets")
+}
+
+pub fn is_valid_asset_hash(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// 从上传载荷中取出 assets 字段（hash → dataURL），避免写入草稿/快照正文
+pub fn take_assets(payload: &mut Value) -> Value {
+    payload
+        .as_object_mut()
+        .and_then(|o| o.remove("assets"))
+        .unwrap_or(Value::Null)
+}
+
+/// 写入新资产：按内容 hash 去重，文件已存在则跳过；先写临时文件再原子重命名
+pub fn store_assets(data_dir: &Path, assets: &Value) {
+    let Some(map) = assets.as_object() else { return };
+    if map.is_empty() {
+        return;
+    }
+    let dir = assets_dir(data_dir);
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    for (hash, value) in map {
+        if !is_valid_asset_hash(hash) {
+            continue;
+        }
+        let Some(text) = value.as_str() else { continue };
+        let target = dir.join(hash);
+        if target.is_file() {
+            continue;
+        }
+        let tmp = dir.join(format!("{}.{}.tmp", hash, uuid::Uuid::new_v4()));
+        if fs::write(&tmp, text).is_ok() && fs::rename(&tmp, &target).is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+}
+
+/// 列出数据目录中已存在的资产 hash
+pub fn list_assets(data_dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = fs::read_dir(assets_dir(data_dir))
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().to_string_lossy().to_string();
+            if is_valid_asset_hash(&name) {
+                Some(name)
+            } else {
+                None
+            }
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn resolve_asset_refs_inner(
+    data_dir: &Path,
+    value: &mut Value,
+    cache: &mut HashMap<String, Option<String>>,
+) {
+    match value {
+        Value::Object(map) => {
+            for (key, item) in map.iter_mut() {
+                if key == "src" || key == "data" {
+                    if let Some(raw) = item.as_str() {
+                        if let Some(hash) = raw.strip_prefix(ASSET_REF_PREFIX) {
+                            if is_valid_asset_hash(hash) {
+                                if !cache.contains_key(hash) {
+                                    let content = fs::read_to_string(assets_dir(data_dir).join(hash)).ok();
+                                    cache.insert(hash.to_string(), content);
+                                }
+                                if let Some(Some(text)) = cache.get(hash) {
+                                    *item = Value::String(text.clone());
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+                resolve_asset_refs_inner(data_dir, item, cache);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                resolve_asset_refs_inner(data_dir, item, cache);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 将草稿/快照载荷中的 asset:<hash> 引用还原为本地资产内容（dataURL）
+pub fn resolve_asset_refs(data_dir: &Path, value: &mut Value) {
+    let mut cache = HashMap::new();
+    resolve_asset_refs_inner(data_dir, value, &mut cache);
 }
 
 /// 自动保存历史快照：每个快照是某一时刻所有打开标签页的文档内容，
@@ -336,7 +444,9 @@ pub fn read_snapshot(dir: &Path, id: &str) -> Result<Value, String> {
     }
     let path = snapshots_dir(dir).join(format!("{id}.json"));
     let raw = fs::read_to_string(&path).map_err(|e| format!("读取快照失败：{e}"))?;
-    serde_json::from_str(&raw).map_err(|e| format!("快照内容无效：{e}"))
+    let mut value: Value = serde_json::from_str(&raw).map_err(|e| format!("快照内容无效：{e}"))?;
+    resolve_asset_refs(dir, &mut value);
+    Ok(value)
 }
 
 #[cfg(test)]
@@ -454,6 +564,78 @@ mod tests {
         let metas = list_snapshots(&dir);
         assert_eq!(metas.len(), MAX_SNAPSHOTS);
         assert!(!metas.iter().any(|m| m.time < 3000));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn asset_store_dedupe_and_resolve() {
+        let dir = std::env::temp_dir().join(format!("minmap-asset-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let hash = "a".repeat(64);
+        let data_url = "data:image/png;base64,AAAA";
+        let mut payload = serde_json::json!({
+            "assets": { (hash.clone()): data_url },
+            "tabs": [{
+                "doc": {
+                    "image": { "src": format!("asset:{hash}") },
+                    "attachments": [{ "data": format!("asset:{hash}") }],
+                    "root": { "title": "asset-not-a-ref" }
+                }
+            }]
+        });
+
+        let assets = take_assets(&mut payload);
+        assert!(payload.get("assets").is_none());
+        store_assets(&dir, &assets);
+        let stored = assets_dir(&dir).join(&hash);
+        assert!(stored.is_file());
+
+        // 相同 hash 再次上传不会覆盖已有内容（去重）
+        let other = serde_json::json!({ (hash.clone()): "data:image/png;base64,BBBB" });
+        store_assets(&dir, &other);
+        assert_eq!(fs::read_to_string(&stored).unwrap(), data_url);
+        assert_eq!(list_assets(&dir), vec![hash.clone()]);
+
+        // 非法 hash 不落盘
+        store_assets(&dir, &serde_json::json!({ "../evil": "data:x" }));
+        assert_eq!(list_assets(&dir).len(), 1);
+
+        resolve_asset_refs(&dir, &mut payload);
+        assert_eq!(payload["tabs"][0]["doc"]["image"]["src"], data_url);
+        assert_eq!(payload["tabs"][0]["doc"]["attachments"][0]["data"], data_url);
+        assert_eq!(payload["tabs"][0]["doc"]["root"]["title"], "asset-not-a-ref");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshot_stores_asset_refs_and_resolves_on_read() {
+        let dir = std::env::temp_dir().join(format!("minmap-snapshot-asset-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let hash = "b".repeat(64);
+        let data_url = "data:image/png;base64,BBBB";
+        store_assets(&dir, &serde_json::json!({ (hash.clone()): data_url }));
+        let payload = serde_json::json!({
+            "tabs": [{
+                "fileLabel": "带图文档",
+                "doc": {
+                    "sheets": [{
+                        "root": {
+                            "id": "r", "title": "根", "children": [],
+                            "image": { "src": format!("asset:{hash}") }
+                        }
+                    }]
+                }
+            }],
+            "activeTabId": "t1"
+        });
+        let meta = save_snapshot(&dir, &payload, 1000, "abcd1234").unwrap();
+        let raw = fs::read_to_string(dir.join("snapshots").join(format!("{}.json", meta.id))).unwrap();
+        // 快照文件里只存引用，不含整段 base64
+        assert!(raw.contains(&format!("asset:{hash}")));
+        assert!(!raw.contains(data_url));
+
+        let data = read_snapshot(&dir, &meta.id).unwrap();
+        assert_eq!(data["tabs"][0]["doc"]["sheets"][0]["root"]["image"]["src"], data_url);
         let _ = fs::remove_dir_all(&dir);
     }
 }

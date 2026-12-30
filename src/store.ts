@@ -42,6 +42,7 @@ import { applyTheme, isThemeName } from './lib/themes'
 import { FONT_IDS } from './lib/fonts'
 import { buildDocFromTemplate } from './lib/templates'
 import { parseMarkdownOutline, parseOpmlOutline } from './lib/markdown'
+import { confirmStoredAssets, prepareForStorage } from './lib/assets'
 
 const PREFS_KEY = 'minmap-prefs'
 const HISTORY_LIMIT = 80
@@ -180,6 +181,18 @@ let lastAutoSaveError: string | null = null
 let saveQueue: Promise<void> = Promise.resolve()
 let lastSnapshotAt = 0
 let lastSnapshotSig = ''
+let draftRevision = 0
+let snapshotQueue: Promise<unknown> = Promise.resolve()
+
+/** 快照保存串行执行，避免并发写入同一个快照签名与历史列表 */
+function enqueueSnapshot<T>(task: () => Promise<T>): Promise<T> {
+  const run = snapshotQueue.then(task, task)
+  snapshotQueue = run.then(
+    () => {},
+    () => {},
+  )
+  return run
+}
 
 /** 所有写回 .xmind 的操作串行执行，避免自动保存与手动保存同时覆盖同一文件 */
 function enqueueSave<T>(task: () => Promise<T>): Promise<T> {
@@ -567,29 +580,39 @@ export const useStore = create<AppState>((set, get) => {
     }
   }
 
+  /** 剥离图片/附件 dataURL 并保存快照；签名基于剥离后的轻量 JSON，避免常驻大字符串 */
+  const persistSnapshot = async (payload: ReturnType<typeof buildSnapshotPayload>) => {
+    const prepared = await prepareForStorage(payload)
+    const sig = JSON.stringify(prepared.value)
+    if (sig === lastSnapshotSig) return null
+    const stored = prepared.assets ? { ...prepared.value, assets: prepared.assets } : prepared.value
+    const meta = await window.api.snapshotSave(stored)
+    if (!meta) return null
+    confirmStoredAssets(prepared)
+    lastSnapshotSig = sig
+    return meta
+  }
+
   /** 文档有变化时按固定间隔写入一条本地历史快照 */
   const maybeSnapshot = () => {
     const s = get()
     if (!s.hasDoc || s.tabs.length === 0) return
     const now = Date.now()
     if (now - lastSnapshotAt < SNAPSHOT_INTERVAL) return
-    const payload = buildSnapshotPayload()
-    const sig = JSON.stringify(payload)
-    if (sig === lastSnapshotSig) return
     lastSnapshotAt = now
-    lastSnapshotSig = sig
-    void window.api.snapshotSave(payload).then((meta) => {
+    const payload = buildSnapshotPayload()
+    void enqueueSnapshot(() => persistSnapshot(payload)).then((meta) => {
       if (!meta) return
       set((cur) => ({ snapshots: [meta, ...cur.snapshots.filter((x) => x.id !== meta.id)].slice(0, 20) }))
     })
   }
 
-  const writeDraft = () => {
+  const buildDraft = (): Draft => {
     const s = get()
     // 草稿不保存撤销/重做历史，避免 store.json 过大
     const tabs = s.tabs.map((t) => ({ ...t, past: [], future: [] }))
     const closed = !s.hasDoc || tabs.length === 0
-    const draft: Draft = {
+    return {
       // 空状态下不把已丢弃的文档内容写进草稿
       doc: closed ? createBlankDoc(false) : s.doc,
       path: closed ? null : s.path,
@@ -599,14 +622,28 @@ export const useStore = create<AppState>((set, get) => {
       tabs,
       activeTabId: s.activeTabId,
     }
-    return window.api.draftSave(draft)
+  }
+
+  const persistDraft = async (draft: Draft, revision: number) => {
+    const prepared = await prepareForStorage(draft)
+    // 准备或防抖期间又有新的编辑/立即落盘，丢弃过期草稿
+    if (revision !== draftRevision) return
+    const stored = prepared.assets ? { ...prepared.value, assets: prepared.assets } : prepared.value
+    const ok = await window.api.draftSave(stored)
+    if (ok) confirmStoredAssets(prepared)
+  }
+
+  const writeDraft = async () => {
+    draftRevision++
+    await persistDraft(buildDraft(), draftRevision)
   }
 
   const scheduleDraft = () => {
+    const revision = ++draftRevision
     if (draftTimer) clearTimeout(draftTimer)
     draftTimer = setTimeout(() => {
       draftTimer = null
-      void writeDraft()
+      void persistDraft(buildDraft(), revision)
       maybeSnapshot()
     }, 300)
     const s = get()
@@ -959,12 +996,9 @@ export const useStore = create<AppState>((set, get) => {
       const s = get()
       if (!s.hasDoc || s.tabs.length === 0) return
       const payload = buildSnapshotPayload()
-      const sig = JSON.stringify(payload)
-      if (sig === lastSnapshotSig) return
-      const meta = await window.api.snapshotSave(payload)
+      const meta = await enqueueSnapshot(() => persistSnapshot(payload))
       if (!meta) return
       lastSnapshotAt = Date.now()
-      lastSnapshotSig = sig
       const snapshots = await window.api.snapshotList()
       set({ snapshots })
     },
